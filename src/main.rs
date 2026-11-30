@@ -1,4 +1,5 @@
 mod gguf;
+mod gpu;
 mod model;
 mod quant;
 mod tables;
@@ -58,6 +59,49 @@ fn main() -> Result<()> {
                     eprintln!("  decode {:.2?}", t1.elapsed());
                 }
             }
+            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            Ok(())
+        }
+        Some("gpu-check") => {
+            // gpu-check <model> <tokens> <n_gen>: GPU logits vs CPU reference, step by step
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let m = model::Model::load(g)?;
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            if std::env::var("INKLING_NO_GRAPH").is_err() {
+                eng.capture()?;
+            }
+            let mut st = m.new_state();
+            let mut seq = toks.clone();
+            let mut i = 0;
+            while i < seq.len() {
+                let t = seq[i];
+                let lg = eng.forward_logits(t)?;
+                let lc = m.forward(&mut st, t);
+                let maxdiff = lg.iter().zip(&lc).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+                let am = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+                let (ag, ac) = (am(&lg), am(&lc));
+                println!("pos {i:3} tok {t:6}: max|dlogit| {maxdiff:.4}  argmax gpu {ag} cpu {ac}");
+                if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
+                    seq.push(ac as u32);
+                }
+                i += 1;
+            }
+            Ok(())
+        }
+        Some("bench") => {
+            // bench <model> <tokens> <n_gen>
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(128);
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 8192)?;
+            eng.capture()?;
+            let (out, tpp, ttg) = eng.generate(&toks, n_gen)?;
+            println!("prefill {} tok: {:.1} tok/s", toks.len(), toks.len() as f64 / tpp);
+            println!("decode {} tok: {:.1} tok/s", n_gen - 1, (n_gen - 1) as f64 / ttg);
             println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
             Ok(())
         }

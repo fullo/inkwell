@@ -19,6 +19,10 @@ pub struct W {
 }
 
 impl W {
+    pub fn from_tensor(g: &'static Gguf, t: &TensorInfo) -> Self {
+        Self::new(g, t)
+    }
+
     fn new(g: &'static Gguf, t: &TensorInfo) -> Self {
         let cols = t.dims[0] as usize;
         let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
