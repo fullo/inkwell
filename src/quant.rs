@@ -1,0 +1,288 @@
+//! Scalar reference dequantization for every ggml type used by the model.
+//! Ported from ggml-quants.c (MIT, The ggml authors); kept simple and exact,
+//! the fast paths live in the GPU kernels.
+
+use crate::gguf::GgmlType;
+use crate::tables::*;
+
+#[inline]
+pub fn f16_to_f32(h: u16) -> f32 {
+    let sign = ((h >> 15) & 1) as u32;
+    let exp = ((h >> 10) & 0x1f) as u32;
+    let man = (h & 0x3ff) as u32;
+    let bits = if exp == 0 {
+        if man == 0 {
+            sign << 31
+        } else {
+            // subnormal
+            let mut e = 0i32;
+            let mut m = man;
+            while m & 0x400 == 0 {
+                m <<= 1;
+                e -= 1;
+            }
+            m &= 0x3ff;
+            (sign << 31) | (((127 - 15 + 1 + e) as u32) << 23) | (m << 13)
+        }
+    } else if exp == 31 {
+        (sign << 31) | (0xff << 23) | (man << 13)
+    } else {
+        (sign << 31) | ((exp + 127 - 15) << 23) | (man << 13)
+    };
+    f32::from_bits(bits)
+}
+
+#[inline]
+pub fn bf16_to_f32(h: u16) -> f32 {
+    f32::from_bits((h as u32) << 16)
+}
+
+#[inline]
+fn rd16(b: &[u8], o: usize) -> u16 {
+    u16::from_le_bytes([b[o], b[o + 1]])
+}
+
+#[inline]
+fn hf(b: &[u8], o: usize) -> f32 {
+    f16_to_f32(rd16(b, o))
+}
+
+/// Unsigned E4M3 scale as in ggml_ue4m3_to_fp32 (includes the 0.5 that undoes the doubled FP4 table).
+#[inline]
+pub fn ue4m3_to_f32(x: u8) -> f32 {
+    if x == 0 || x == 0x7f {
+        return 0.0;
+    }
+    let exp = ((x >> 3) & 0xf) as i32;
+    let man = (x & 7) as f32;
+    let raw = if exp == 0 { man * (2f32).powi(-9) } else { (1.0 + man / 8.0) * (2f32).powi(exp - 7) };
+    raw * 0.5
+}
+
+#[inline]
+fn scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
+    if j < 4 {
+        (q[j] & 63, q[j + 4] & 63)
+    } else {
+        ((q[j + 4] & 0xf) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
+    }
+}
+
+/// Dequantize `n` consecutive elements (a multiple of the block size) from `src` into `y`.
+pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
+    let n = y.len();
+    match ty {
+        GgmlType::F32 => {
+            for i in 0..n {
+                y[i] = f32::from_le_bytes(src[4 * i..4 * i + 4].try_into().unwrap());
+            }
+        }
+        GgmlType::F16 => (0..n).for_each(|i| y[i] = hf(src, 2 * i)),
+        GgmlType::BF16 => (0..n).for_each(|i| y[i] = bf16_to_f32(rd16(src, 2 * i))),
+        GgmlType::Q8_0 => {
+            for (bi, (b, yb)) in src.chunks_exact(34).zip(y.chunks_exact_mut(32)).enumerate() {
+                let _ = bi;
+                let d = hf(b, 0);
+                for j in 0..32 {
+                    yb[j] = (b[2 + j] as i8) as f32 * d;
+                }
+            }
+        }
+        GgmlType::IQ4_NL => {
+            for (b, yb) in src.chunks_exact(18).zip(y.chunks_exact_mut(32)) {
+                let d = hf(b, 0);
+                for j in 0..16 {
+                    yb[j] = d * KVALUES_IQ4NL[(b[2 + j] & 0xf) as usize] as f32;
+                    yb[j + 16] = d * KVALUES_IQ4NL[(b[2 + j] >> 4) as usize] as f32;
+                }
+            }
+        }
+        GgmlType::NVFP4 => {
+            // 4 UE4M3 sub-block scales, then 32 bytes of packed E2M1
+            for (b, yb) in src.chunks_exact(36).zip(y.chunks_exact_mut(64)) {
+                for s in 0..4 {
+                    let d = ue4m3_to_f32(b[s]);
+                    let q = &b[4 + s * 8..4 + s * 8 + 8];
+                    let ys = &mut yb[s * 16..s * 16 + 16];
+                    for j in 0..8 {
+                        ys[j] = KVALUES_FP4[(q[j] & 0xf) as usize] as f32 * d;
+                        ys[j + 8] = KVALUES_FP4[(q[j] >> 4) as usize] as f32 * d;
+                    }
+                }
+            }
+        }
+        GgmlType::Q4_K => {
+            for (b, yb) in src.chunks_exact(144).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let dmin = hf(b, 2);
+                let sc = &b[4..16];
+                let mut q = &b[16..144];
+                let mut yo = 0;
+                let mut is = 0;
+                for _ in 0..4 {
+                    let (s1, m1) = scale_min_k4(is, sc);
+                    let (s2, m2) = scale_min_k4(is + 1, sc);
+                    let (d1, m1) = (d * s1 as f32, dmin * m1 as f32);
+                    let (d2, m2) = (d * s2 as f32, dmin * m2 as f32);
+                    for l in 0..32 {
+                        yb[yo + l] = d1 * (q[l] & 0xf) as f32 - m1;
+                        yb[yo + 32 + l] = d2 * (q[l] >> 4) as f32 - m2;
+                    }
+                    yo += 64;
+                    q = &q[32..];
+                    is += 2;
+                }
+            }
+        }
+        GgmlType::Q5_K => {
+            for (b, yb) in src.chunks_exact(176).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let dmin = hf(b, 2);
+                let sc = &b[4..16];
+                let qh = &b[16..48];
+                let mut ql = &b[48..176];
+                let (mut u1, mut u2) = (1u8, 2u8);
+                let mut yo = 0;
+                let mut is = 0;
+                for _ in 0..4 {
+                    let (s1, m1) = scale_min_k4(is, sc);
+                    let (s2, m2) = scale_min_k4(is + 1, sc);
+                    let (d1, m1) = (d * s1 as f32, dmin * m1 as f32);
+                    let (d2, m2) = (d * s2 as f32, dmin * m2 as f32);
+                    for l in 0..32 {
+                        let h1 = if qh[l] & u1 != 0 { 16 } else { 0 };
+                        let h2 = if qh[l] & u2 != 0 { 16 } else { 0 };
+                        yb[yo + l] = d1 * ((ql[l] & 0xf) + h1) as f32 - m1;
+                        yb[yo + 32 + l] = d2 * ((ql[l] >> 4) + h2) as f32 - m2;
+                    }
+                    yo += 64;
+                    ql = &ql[32..];
+                    is += 2;
+                    u1 <<= 2;
+                    u2 <<= 2;
+                }
+            }
+        }
+        GgmlType::Q6_K => {
+            for (b, yb) in src.chunks_exact(210).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 208);
+                for half in 0..2 {
+                    let ql = &b[half * 64..half * 64 + 64];
+                    let qh = &b[128 + half * 32..128 + half * 32 + 32];
+                    let sc = &b[192 + half * 8..192 + half * 8 + 8];
+                    let y = &mut yb[half * 128..half * 128 + 128];
+                    for l in 0..32 {
+                        let is = l / 16;
+                        let q1 = ((ql[l] & 0xf) | ((qh[l] & 3) << 4)) as i32 - 32;
+                        let q2 = ((ql[l + 32] & 0xf) | (((qh[l] >> 2) & 3) << 4)) as i32 - 32;
+                        let q3 = ((ql[l] >> 4) | (((qh[l] >> 4) & 3) << 4)) as i32 - 32;
+                        let q4 = ((ql[l + 32] >> 4) | (((qh[l] >> 6) & 3) << 4)) as i32 - 32;
+                        y[l] = d * (sc[is] as i8) as f32 * q1 as f32;
+                        y[l + 32] = d * (sc[is + 2] as i8) as f32 * q2 as f32;
+                        y[l + 64] = d * (sc[is + 4] as i8) as f32 * q3 as f32;
+                        y[l + 96] = d * (sc[is + 6] as i8) as f32 * q4 as f32;
+                    }
+                }
+            }
+        }
+        GgmlType::IQ2_XXS => {
+            for (b, yb) in src.chunks_exact(66).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                for ib in 0..8 {
+                    let o = 2 + ib * 8;
+                    let a0 = u32::from_le_bytes(b[o..o + 4].try_into().unwrap());
+                    let a1 = u32::from_le_bytes(b[o + 4..o + 8].try_into().unwrap());
+                    let db = d * (0.5 + (a1 >> 28) as f32) * 0.25;
+                    for l in 0..4 {
+                        let gi = ((a0 >> (8 * l)) & 0xff) as usize;
+                        let grid = IQ2XXS_GRID[gi].to_le_bytes();
+                        let signs = KSIGNS_IQ2XS[((a1 >> (7 * l)) & 127) as usize];
+                        for j in 0..8 {
+                            let s = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            yb[ib * 32 + l * 8 + j] = db * grid[j] as f32 * s;
+                        }
+                    }
+                }
+            }
+        }
+        GgmlType::IQ2_XS => {
+            for (b, yb) in src.chunks_exact(74).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let scales = &b[66..74];
+                for ib in 0..8 {
+                    let db = [
+                        d * (0.5 + (scales[ib] & 0xf) as f32) * 0.25,
+                        d * (0.5 + (scales[ib] >> 4) as f32) * 0.25,
+                    ];
+                    for l in 0..4 {
+                        let q = rd16(b, 2 + 2 * (4 * ib + l));
+                        let grid = IQ2XS_GRID[(q & 511) as usize].to_le_bytes();
+                        let signs = KSIGNS_IQ2XS[(q >> 9) as usize];
+                        for j in 0..8 {
+                            let s = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            yb[ib * 32 + l * 8 + j] = db[l / 2] * grid[j] as f32 * s;
+                        }
+                    }
+                }
+            }
+        }
+        GgmlType::IQ2_S => {
+            for (b, yb) in src.chunks_exact(82).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let qs = &b[2..34];
+                let signs = &b[34..66];
+                let qh = &b[66..74];
+                let scales = &b[74..82];
+                for ib in 0..8 {
+                    let db = [
+                        d * (0.5 + (scales[ib] & 0xf) as f32) * 0.25,
+                        d * (0.5 + (scales[ib] >> 4) as f32) * 0.25,
+                    ];
+                    for l in 0..4 {
+                        let gi = qs[4 * ib + l] as usize | (((qh[ib] as usize) << (8 - 2 * l)) & 0x300);
+                        let grid = IQ2S_GRID[gi].to_le_bytes();
+                        let sg = signs[4 * ib + l];
+                        for j in 0..8 {
+                            let s = if sg & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            yb[ib * 32 + l * 8 + j] = db[l / 2] * grid[j] as f32 * s;
+                        }
+                    }
+                }
+            }
+        }
+        GgmlType::IQ3_XXS => {
+            for (b, yb) in src.chunks_exact(98).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let qs = &b[2..66];
+                let ss = &b[66..98];
+                for ib in 0..8 {
+                    let a = u32::from_le_bytes(ss[4 * ib..4 * ib + 4].try_into().unwrap());
+                    let db = d * (0.5 + (a >> 28) as f32) * 0.5;
+                    for l in 0..4 {
+                        let signs = KSIGNS_IQ2XS[((a >> (7 * l)) & 127) as usize];
+                        let g1 = IQ3XXS_GRID[qs[8 * ib + 2 * l] as usize].to_le_bytes();
+                        let g2 = IQ3XXS_GRID[qs[8 * ib + 2 * l + 1] as usize].to_le_bytes();
+                        for j in 0..4 {
+                            let s1 = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            let s2 = if signs & KMASK_IQ2XS[j + 4] != 0 { -1.0 } else { 1.0 };
+                            yb[ib * 32 + l * 8 + j] = db * g1[j] as f32 * s1;
+                            yb[ib * 32 + l * 8 + j + 4] = db * g2[j] as f32 * s2;
+                        }
+                    }
+                }
+            }
+        }
+        GgmlType::Other(t) => panic!("unsupported ggml type {t}"),
+    }
+}
+
+/// Bytes occupied by `n` elements of `ty`.
+pub fn row_bytes(ty: GgmlType, n: usize) -> usize {
+    match ty {
+        GgmlType::NVFP4 => n / 64 * 36,
+        _ => {
+            let (be, bb) = ty.block().expect("block layout");
+            n / be * bb
+        }
+    }
+}
