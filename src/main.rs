@@ -1,4 +1,5 @@
 mod gguf;
+mod model;
 mod quant;
 mod tables;
 
@@ -26,6 +27,38 @@ fn main() -> Result<()> {
             quant::dequant(t.ty, &data[row * rb..(row + 1) * rb], &mut y);
             let bytes: Vec<u8> = y.iter().flat_map(|v| v.to_le_bytes()).collect();
             std::fs::write(&args[5], bytes)?;
+            Ok(())
+        }
+        Some("ref") => {
+            // ref <model> <comma-separated token ids> <n_gen>: CPU reference, greedy decoding
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let m = model::Model::load(g)?;
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let mut st = m.new_state();
+            let mut logits = Vec::new();
+            let t0 = std::time::Instant::now();
+            for &t in &toks {
+                logits = m.forward(&mut st, t);
+            }
+            eprintln!("prefill {} tok in {:.2?}", toks.len(), t0.elapsed());
+            let mut out = Vec::new();
+            for step in 0..n_gen {
+                let mut idx: Vec<usize> = (0..logits.len()).collect();
+                idx.sort_by(|&a, &b| logits[b].partial_cmp(&logits[a]).unwrap());
+                let mx = logits[idx[0]];
+                let z: f32 = logits.iter().map(|v| (v - mx).exp()).sum();
+                let top: Vec<String> = idx[..5].iter().map(|&i| format!("{i}:{:.4}", (logits[i] - mx).exp() / z)).collect();
+                println!("step {step}: {}", top.join(" "));
+                let next = idx[0] as u32;
+                out.push(next);
+                if step + 1 < n_gen {
+                    let t1 = std::time::Instant::now();
+                    logits = m.forward(&mut st, next);
+                    eprintln!("  decode {:.2?}", t1.elapsed());
+                }
+            }
+            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
             Ok(())
         }
         Some(c) => anyhow::bail!("unknown command {c}"),
