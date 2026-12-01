@@ -102,6 +102,42 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("pcheck") => {
+            // pcheck <model> <tokens> <n_gen>: batched GPU prefill + decode vs CPU reference
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let m = model::Model::load(g)?;
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
+            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            let mut st = m.new_state();
+            let mut lc = Vec::new();
+            for &t in &toks {
+                lc = m.forward(&mut st, t);
+            }
+            eng.prefill(&toks)?;
+            let mut lg = eng.logits()?;
+            for step in 0..=n_gen {
+                let lse = |v: &[f32]| {
+                    let mx = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    mx + v.iter().map(|x| (x - mx).exp()).sum::<f32>().ln()
+                };
+                let (zc, zg) = (lse(&lc), lse(&lg));
+                let kl: f64 = lc.iter().zip(&lg).map(|(c, g)| {
+                    let pc = ((c - zc) as f64).exp();
+                    pc * ((c - zc) as f64 - (g - zg) as f64)
+                }).sum();
+                let am = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+                let (ag, ac) = (am(&lg), am(&lc));
+                println!("step {step}: KL {kl:.5} argmax gpu {ag} cpu {ac}");
+                if step == n_gen {
+                    break;
+                }
+                lc = m.forward(&mut st, ac as u32);
+                lg = eng.forward_logits(ac as u32)?;
+            }
+            Ok(())
+        }
         Some("profile") => {
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));

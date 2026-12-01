@@ -17,6 +17,11 @@ const KERNELS: &str = include_str!("kernels.cu");
 const KERNELS2: &str = include_str!("kernels2.cu");
 const KERNELS3: &str = include_str!("kernels3.cu");
 const KERNELS4: &str = include_str!("kernels4.cu");
+const KERNELS5: &str = include_str!("kernels5.cu");
+
+#[path = "prefill.rs"]
+mod prefill;
+pub use prefill::PT;
 const POOL: usize = 16;
 const QRPC: usize = 32;
 
@@ -191,6 +196,7 @@ pub struct Engine {
     loops: Vec<GLoop>,
     slots: Vec<GSlot>,
     b: Bufs,
+    pb: prefill::PBufs,
     n_vocab_pad: usize,
     pub max_ctx: usize,
     graph: Option<CudaGraph>,
@@ -205,7 +211,7 @@ impl Engine {
         let stream = ctx.new_stream()?;
 
         let t0 = std::time::Instant::now();
-        let src = format!("{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4);
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4, KERNELS5);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
             cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() },
@@ -220,7 +226,10 @@ impl Engine {
             "copy_f32", "logits_argmax", "mix2", "ctl_down", "ctl_up", "gemv_multi", "qkv_conv_post",
             "down_situ_nvfp4", "down_situ_iq4_nl", "conv_moe", "quant_q8", "situ_q8", "moe_q8_iq2_xxs", "moe_q8_iq2_xs", "moe_q8_iq2_s",
             "moe_q8_iq3_xxs", "moe_q8_nvfp4", "moe_q8_iq4_nl", "moe_q8s_iq2_xxs", "moe_q8s_iq2_xs", "moe_q8s_iq2_s",
-            "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk",
+            "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk", "embed_b", "mix2_b", "ctl_down_b", "ctl_up_b",
+            "gemm_f32", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq2_xxs", "gemm_iq2_xs",
+            "gemm_iq2_s", "gemm_iq3_xxs", "gemm_iq4_nl", "gemm_nvfp4", "conv_b", "qkvr_post_b", "attn_b", "moe_route_b",
+            "moe_sort", "situ_b", "moe_combine_b", "pos_add",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -326,7 +335,7 @@ impl Engine {
         let mut slots = Vec::new();
         for s in 0..n_slots {
             let phys = if s < cfg.n_phys { s } else { cfg.core_start + (s - cfg.n_phys) % n_core };
-            let cache_len = if layers[phys].swa { cfg.n_swa } else { max_ctx };
+            let cache_len = if layers[phys].swa { cfg.n_swa + PT } else { max_ctx };
             slots.push(GSlot {
                 hist_k: f(3 * kvd)?,
                 hist_v: f(3 * kvd)?,
@@ -477,6 +486,7 @@ impl Engine {
             l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
         }
         let qjob_lm = make_qjobs(vec![(output, b.xqa, b.xda, b.xsa, b.logits)])?;
+        let pb = prefill::PBufs::new(&stream, &cfg)?;
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
         eprintln!("VRAM: {:.2} GiB free of {:.2} GiB", free as f64 / 1073741824.0, total as f64 / 1073741824.0);
@@ -496,6 +506,7 @@ impl Engine {
             loops,
             slots,
             b,
+            pb,
             max_ctx,
             graph: None,
             prof: std::cell::RefCell::new(None),
@@ -536,6 +547,27 @@ impl Engine {
         } else {
             unsafe { lb.launch(cfg) }?;
         }
+        Ok(())
+    }
+
+    fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A]) -> Result<()> {
+        if let Ok(skip) = std::env::var("INKLING_SKIP") {
+            if skip.split(',').any(|s| !s.is_empty() && name.starts_with(s)) {
+                return Ok(());
+            }
+        }
+        let f = self.funcs.get(name).with_context(|| format!("no kernel {name}"))?;
+        let mut lb = self.stream.launch_builder(f);
+        for a in args {
+            match a {
+                A::P(v) => lb.arg(v),
+                A::I(v) => lb.arg(v),
+                A::L(v) => lb.arg(v),
+                A::F(v) => lb.arg(v),
+            };
+        }
+        let cfg = LaunchConfig { grid_dim: grid, block_dim: (block, 1, 1), shared_mem_bytes: 0 };
+        unsafe { lb.launch(cfg) }?;
         Ok(())
     }
 
@@ -1335,6 +1367,14 @@ impl Engine {
         Ok(v[0] as usize)
     }
 
+    /// The softcapped logits of the last step.
+    pub fn logits(&self) -> Result<Vec<f32>> {
+        let mut v = vec![0f32; self.cfg.n_vocab];
+        unsafe { result::memcpy_dtoh_async(&mut v, self.b.logits, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
+        Ok(v)
+    }
+
     /// Feed one token; returns the softcapped logits (unpadded vocabulary).
     pub fn forward_logits(&self, tok: u32) -> Result<Vec<f32>> {
         self.set_tok(tok)?;
@@ -1353,9 +1393,13 @@ impl Engine {
             bail!("context full");
         }
         let t0 = std::time::Instant::now();
-        for &t in prompt {
-            self.set_tok(t)?;
-            self.step()?;
+        if std::env::var_os("INKLING_SEQ_PREFILL").is_some() {
+            for &t in prompt {
+                self.set_tok(t)?;
+                self.step()?;
+            }
+        } else {
+            self.prefill(prompt)?;
         }
         self.stream.synchronize()?;
         let t_pp = t0.elapsed().as_secs_f64();

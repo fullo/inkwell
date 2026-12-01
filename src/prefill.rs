@@ -1,0 +1,485 @@
+//! Batched prefill: the prompt goes through the network in chunks of up to `PT` tokens.
+//! Dense projections are tiled GEMMs with on-the-fly dequantization; the MoE groups the
+//! token-expert assignments by expert so that each expert's weights are read once per chunk.
+
+use super::*;
+
+/// Maximum tokens per prefill chunk (the SWA ring buffers hold n_swa + PT positions).
+pub const PT: usize = 256;
+
+pub struct PBufs {
+    tok: u64,
+    cur: u64,
+    pool: u64,
+    inbuf: u64,
+    ctlout: u64,
+    msg: u64,
+    ctlg: u64,
+    normed: u64,
+    q: u64,
+    kr: u64,
+    vr: u64,
+    kd: u64,
+    vd: u64,
+    kbuf: u64,
+    vbuf: u64,
+    r: u64,
+    sinks: u64,
+    gate: u64,
+    att: u64,
+    ao: u64,
+    ffn_inp: u64,
+    x: u64,
+    xn: u64,
+    rlog: u64,
+    ids: u64,
+    w: u64,
+    off: u64,
+    alist: u64,
+    gu: u64,
+    h: u64,
+    dy: u64,
+    moe: u64,
+}
+
+impl PBufs {
+    pub fn new(stream: &Arc<CudaStream>, c: &Config) -> Result<Self> {
+        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak()) };
+        let f = |n: usize| alloc(4 * n * PT);
+        let d = c.n_embd;
+        let kvd = c.n_head_kv * c.head_dim;
+        let nh = c.n_head * c.head_dim;
+        let k = c.n_expert_used;
+        Ok(PBufs {
+            tok: alloc(4 * PT)?,
+            cur: f(d)?,
+            pool: f(POOL * d)?,
+            inbuf: f(3 * d)?,
+            ctlout: f(3 * d)?,
+            msg: f(4 * d)?,
+            ctlg: f(4 * 64)?,
+            normed: f(3 * d)?,
+            q: f(nh)?,
+            kr: f(kvd)?,
+            vr: f(kvd)?,
+            kd: f(64)?,
+            vd: f(64)?,
+            kbuf: f(kvd)?,
+            vbuf: f(kvd)?,
+            r: f(c.n_head * c.n_rel)?,
+            sinks: f(c.n_head)?,
+            gate: f(nh)?,
+            att: f(nh)?,
+            ao: f(d)?,
+            ffn_inp: f(d)?,
+            x: f(d)?,
+            xn: f(d)?,
+            rlog: f(c.n_expert)?,
+            ids: f(k)?,
+            w: f(k)?,
+            off: alloc(4 * (c.n_expert + 1))?,
+            alist: f(k)?,
+            gu: f(k * 2 * c.n_ff_exp)?,
+            h: f(k * c.n_ff_exp)?,
+            dy: f(k * d)?,
+            moe: f(d)?,
+        })
+    }
+}
+
+impl Engine {
+    fn pool_b(&self, i: usize, t: usize) -> u64 {
+        self.pb.pool + (i * PT * self.cfg.n_embd * 4) as u64 * 0 + (i * t * self.cfg.n_embd * 4) as u64
+    }
+
+    /// Y[a] = W . X[a / x_div] for a in 0..n (dense) or grouped by expert (alist/off set)
+    #[allow(clippy::too_many_arguments)]
+    fn gemm(&self, w: &GT, x: u64, x_div: usize, y: u64, n: usize, grouped: bool) -> Result<()> {
+        let (name, bn) = match w.ty {
+            GgmlType::F32 => ("gemm_f32", 64),
+            GgmlType::BF16 => ("gemm_bf16", 64),
+            GgmlType::Q8_0 => ("gemm_q8_0", 64),
+            GgmlType::Q4_K => ("gemm_q4_k", 64),
+            GgmlType::Q5_K => ("gemm_q5_k", 64),
+            GgmlType::Q6_K => ("gemm_q6_k", 64),
+            GgmlType::IQ2_XXS => ("gemm_iq2_xxs", 32),
+            GgmlType::IQ2_XS => ("gemm_iq2_xs", 32),
+            GgmlType::IQ2_S => ("gemm_iq2_s", 32),
+            GgmlType::IQ3_XXS => ("gemm_iq3_xxs", 32),
+            GgmlType::IQ4_NL => ("gemm_iq4_nl", 32),
+            GgmlType::NVFP4 => ("gemm_nvfp4", 32),
+            GgmlType::F16 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
+        };
+        let (gz, alist, off) = if grouped { (self.cfg.n_expert as u32, self.pb.alist, self.pb.off) } else { (1, 0, 0) };
+        let ny = if grouped { n / self.cfg.n_expert_used } else { n }; // max assignments of one expert: the tokens
+        self.launch3(
+            name,
+            (w.rows.div_ceil(128) as u32, ny.div_ceil(bn) as u32, gz),
+            256,
+            &[
+                A::P(w.ptr),
+                A::L(w.mat_stride as i64),
+                A::I(w.row_bytes as i32),
+                A::I(w.rows as i32),
+                A::I(w.cols as i32),
+                A::P(x),
+                A::I(x_div as i32),
+                A::P(y),
+                A::I(n as i32),
+                A::P(alist),
+                A::P(off),
+            ],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn mix_b(&self, t: usize, blocks: &[usize], cur: u64, queries: u64, nq: usize, out: u64, w: [u64; 3], outn: u64) -> Result<()> {
+        if blocks.len() > 5 {
+            bail!("too many blocks for mix");
+        }
+        let mut idx = [0i32; 6];
+        for (i, &b) in blocks.iter().enumerate() {
+            idx[i] = b as i32;
+        }
+        let mut args = vec![A::P(self.pb.pool)];
+        args.extend(idx.iter().map(|&v| A::I(v)));
+        args.extend([
+            A::I(blocks.len() as i32),
+            A::P(cur),
+            A::P(queries),
+            A::I(nq as i32),
+            A::P(out),
+            A::I(self.cfg.n_embd as i32),
+            A::P(w[0]),
+            A::P(w[1]),
+            A::P(w[2]),
+            A::F(self.cfg.eps),
+            A::P(outn),
+            A::I(t as i32),
+        ]);
+        self.launch("mix2_b", (t as u32, 1), 1024, 0, &args)
+    }
+
+    fn control_b(&self, t: usize, lp: &GLoop, j0: usize, inp: &[u64], outs: &[u64]) -> Result<()> {
+        let d = self.cfg.n_embd;
+        let td = (t * d * 4) as u64;
+        let n = inp.len();
+        let pick = |v: &[u64], i: usize| v[i.min(n - 1)];
+        let msg = |i: usize| self.pb.msg + (j0 + i.min(n - 1)) as u64 * td;
+        let rank = lp.down[0].rows;
+        let jj = |i: usize| (j0 + i).min(3);
+        self.launch3(
+            "ctl_down_b",
+            (rank.div_ceil(4) as u32, n as u32, t as u32),
+            128,
+            &[
+                A::P(pick(inp, 0)),
+                A::P(pick(inp, 1)),
+                A::P(pick(inp, 2)),
+                A::P(msg(0)),
+                A::P(msg(1)),
+                A::P(msg(2)),
+                A::P(lp.down[jj(0)].ptr),
+                A::P(lp.down[jj(1)].ptr),
+                A::P(lp.down[jj(2)].ptr),
+                A::P(self.pb.ctlg),
+                A::I(rank as i32),
+                A::I(d as i32),
+                A::I(t as i32),
+            ],
+        )?;
+        self.launch3(
+            "ctl_up_b",
+            (d.div_ceil(8) as u32, n as u32, t as u32),
+            256,
+            &[
+                A::P(pick(inp, 0)),
+                A::P(pick(inp, 1)),
+                A::P(pick(inp, 2)),
+                A::P(msg(0)),
+                A::P(msg(1)),
+                A::P(msg(2)),
+                A::P(lp.gain[jj(0)].ptr),
+                A::P(lp.gain[jj(1)].ptr),
+                A::P(lp.gain[jj(2)].ptr),
+                A::P(lp.forget[jj(0)].ptr),
+                A::P(lp.forget[jj(1)].ptr),
+                A::P(lp.forget[jj(2)].ptr),
+                A::P(self.pb.ctlg),
+                A::P(pick(outs, 0)),
+                A::P(pick(outs, 1)),
+                A::P(pick(outs, 2)),
+                A::I(rank as i32),
+                A::I(d as i32),
+                A::I(t as i32),
+            ],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn conv_b(&self, t: usize, x: u64, w: u64, dynamic: Option<u64>, hist: u64, resid: u64, out: u64, c: usize) -> Result<()> {
+        let nc = self.cfg.n_conv;
+        let div = ((if dynamic.is_some() { 2 } else { 1 } * nc + 1) as f32).sqrt();
+        self.launch(
+            "conv_b",
+            (c.div_ceil(128) as u32, 1),
+            128,
+            0,
+            &[
+                A::P(x),
+                A::P(w),
+                A::P(dynamic.unwrap_or(0)),
+                A::I(self.cfg.n_head_kv as i32),
+                A::P(hist),
+                A::P(resid),
+                A::P(out),
+                A::I(c as i32),
+                A::F(div),
+                A::I(t as i32),
+            ],
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn layer_b(&self, t: usize, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+        let c = &self.cfg;
+        let p = &self.pb;
+        let l = &self.layers[il];
+        let s = &self.slots[slot];
+        let d = c.n_embd;
+        let td = (t * d * 4) as u64;
+        let normed = [p.normed, p.normed + td, p.normed + 2 * td];
+        let norm_w = if l.swa { [l.attn_norm, l.attn_norm, l.attn_norm] } else { [l.q_inp_norm, l.k_inp_norm, l.v_inp_norm] };
+        let sep;
+        match (l.attn_res_query, msgs) {
+            (Some(q), None) => {
+                let nq = if l.swa { 1 } else { 3 };
+                self.mix_b(t, blocks, p.cur, q, nq, p.inbuf, norm_w, p.normed)?;
+                sep = !l.swa;
+            }
+            (Some(q), Some(lp)) => {
+                let nq = if l.swa { 1 } else { 3 };
+                self.mix_b(t, blocks, p.cur, q, nq, p.inbuf, [0; 3], 0)?;
+                let inp: Vec<u64> = if l.swa { vec![p.inbuf; 3] } else { vec![p.inbuf, p.inbuf + td, p.inbuf + 2 * td] };
+                let outs = [p.ctlout, p.ctlout + td, p.ctlout + 2 * td];
+                self.control_b(t, lp, 0, &inp, &outs)?;
+                for j in 0..3 {
+                    self.rmsnorm(outs[j], norm_w[j], normed[j], d, t)?;
+                }
+                sep = true;
+            }
+            (None, None) => {
+                self.rmsnorm(p.cur, l.attn_norm, normed[0], d, t)?;
+                sep = false;
+            }
+            (None, Some(_)) => bail!("looped layer without attention residual query"),
+        }
+        let xi = |j: usize| if sep { normed[j] } else { normed[0] };
+        self.gemm(&l.wq, xi(0), 1, p.q, t, false)?;
+        self.gemm(&l.wk, xi(1), 1, p.kr, t, false)?;
+        self.gemm(&l.wv, xi(2), 1, p.vr, t, false)?;
+        self.gemm(&l.wrel, xi(0), 1, p.r, t, false)?;
+        self.gemm(&l.sink_proj, xi(0), 1, p.sinks, t, false)?;
+        self.gemm(&l.wgate, xi(0), 1, p.gate, t, false)?;
+        let full = l.k_conv_proj.is_some();
+        if let (Some(kp), Some(vp)) = (&l.k_conv_proj, &l.v_conv_proj) {
+            self.gemm(kp, xi(1), 1, p.kd, t, false)?;
+            self.gemm(vp, xi(2), 1, p.vd, t, false)?;
+        }
+        let kvd = c.n_head_kv * c.head_dim;
+        self.conv_b(t, p.kr, l.k_conv, full.then_some(p.kd), s.hist_k, 0, p.kbuf, kvd)?;
+        self.conv_b(t, p.vr, l.v_conv, full.then_some(p.vd), s.hist_v, 0, p.vbuf, kvd)?;
+        let warps = t * (2 * c.n_head + 2 * c.n_head_kv);
+        self.launch(
+            "qkvr_post_b",
+            ((warps * 32).div_ceil(256) as u32, 1),
+            256,
+            0,
+            &[
+                A::P(p.q),
+                A::P(p.kbuf),
+                A::P(p.vbuf),
+                A::P(p.r),
+                A::P(l.q_clip),
+                A::P(l.rel_clip),
+                A::I(c.n_head as i32),
+                A::I(c.n_head_kv as i32),
+                A::I(c.head_dim as i32),
+                A::I(c.n_rel as i32),
+                A::F(c.qk_clip),
+                A::F(c.rel_clip),
+                A::F(c.eps),
+                A::I(!l.swa as i32),
+                A::F(c.log_floor),
+                A::F(c.log_alpha),
+                A::P(self.b.pos),
+                A::P(s.kcache),
+                A::P(s.vcache),
+                A::I(s.cache_len as i32),
+                A::I(t as i32),
+            ],
+        )?;
+        let extent = if l.swa { c.n_swa } else { c.rel_extent };
+        self.launch(
+            "attn_b",
+            (c.n_head as u32, t as u32),
+            256,
+            0,
+            &[
+                A::P(p.q),
+                A::P(p.r),
+                A::P(p.sinks),
+                A::P(p.gate),
+                A::P(s.kcache),
+                A::P(s.vcache),
+                A::P(l.rel_bias),
+                A::P(self.b.pos),
+                A::P(p.att),
+                A::I(c.n_head as i32),
+                A::I(c.n_head_kv as i32),
+                A::I(c.head_dim as i32),
+                A::I(c.n_rel as i32),
+                A::I(extent as i32),
+                A::I(if l.swa { c.n_swa as i32 } else { 0 }),
+                A::I(s.cache_len as i32),
+                A::F(1.0 / (c.head_dim as f32).sqrt()),
+            ],
+        )?;
+        self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
+        if ip % c.block == 0 {
+            let slot_p = *pool_next;
+            *pool_next += 1;
+            self.copy(p.cur, p.pool + slot_p as u64 * td, t * d)?;
+            blocks.push(slot_p);
+            self.conv_b(t, p.ao, l.attn_post_conv, None, s.hist_attn, 0, p.ffn_inp, d)?;
+        } else {
+            self.conv_b(t, p.ao, l.attn_post_conv, None, s.hist_attn, p.cur, p.ffn_inp, d)?;
+        }
+        match msgs {
+            None => self.mix_b(t, blocks, p.ffn_inp, l.ffn_res_query, 1, p.x, [l.ffn_norm, 0, 0], p.xn)?,
+            Some(lp) => {
+                self.mix_b(t, blocks, p.ffn_inp, l.ffn_res_query, 1, p.x, [0; 3], 0)?;
+                self.control_b(t, lp, 3, &[p.x], &[p.ctlout])?;
+                self.rmsnorm(p.ctlout, l.ffn_norm, p.xn, d, t)?;
+            }
+        }
+        // MoE
+        let k = c.n_expert_used;
+        self.gemm(&l.gate_inp, p.xn, 1, p.rlog, t, false)?;
+        self.launch(
+            "moe_route_b",
+            (t as u32, 1),
+            32,
+            0,
+            &[A::P(p.rlog), A::P(l.exp_probs_b), A::P(p.ids), A::P(p.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
+        )?;
+        self.launch("moe_sort", (1, 1), 1024, 0, &[A::P(p.ids), A::I((t * k) as i32), A::I(c.n_expert as i32), A::P(p.off), A::P(p.alist)])?;
+        self.gemm(&l.gate_up, p.xn, k, p.gu, t * k, true)?;
+        self.launch(
+            "situ_b",
+            (c.n_ff_exp.div_ceil(256) as u32, (t * k) as u32),
+            256,
+            0,
+            &[A::P(p.gu), A::P(l.gate_up_scale), A::P(p.ids), A::P(p.h), A::I(c.n_ff_exp as i32), A::F(c.situ_beta), A::F(c.situ_lb)],
+        )?;
+        self.gemm(&l.down, p.h, 1, p.dy, t * k, true)?;
+        self.launch(
+            "moe_combine_b",
+            (d.div_ceil(256) as u32, t as u32),
+            256,
+            0,
+            &[A::P(p.dy), A::P(p.w), A::P(l.down_scale), A::P(p.ids), A::I(k as i32), A::P(p.moe), A::I(d as i32), A::I(t as i32)],
+        )?;
+        self.conv_b(t, p.moe, l.ffn_post_conv, None, s.hist_ffn, p.ffn_inp, p.cur, d)?;
+        Ok(())
+    }
+
+    /// Run one chunk of t <= PT tokens at the current position. With `last`, finish with the logits and
+    /// the argmax of the last token (d_tok = next token, d_pos += t); otherwise d_pos += t.
+    pub fn prefill_chunk(&self, toks: &[u32], last: bool) -> Result<()> {
+        let t = toks.len();
+        if t == 0 || t > PT {
+            bail!("bad chunk size {t}");
+        }
+        let c = &self.cfg;
+        let p = &self.pb;
+        let d = c.n_embd;
+        let td = (t * d * 4) as u64;
+        let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
+        unsafe { result::memcpy_htod_async(p.tok, &tv, self.stream.cu_stream()) }?;
+        self.launch(
+            "embed_b",
+            (t as u32, 1),
+            (d / 8).next_multiple_of(32) as u32,
+            0,
+            &[A::P(self.tok_embd.ptr), A::I(self.tok_embd.row_bytes as i32), A::P(p.tok), A::P(self.tok_norm), A::P(p.cur), A::I(d as i32), A::F(c.eps)],
+        )?;
+        let mut blocks: Vec<usize> = Vec::new();
+        let mut pool_next = 0usize;
+        for il in 0..c.core_start {
+            self.layer_b(t, il, il, il, &mut blocks, &mut pool_next, None)?;
+        }
+        let prelude = pool_next;
+        pool_next += 1;
+        self.copy(p.cur, p.pool + prelude as u64 * td, t * d)?;
+        let prelude_blocks = blocks.clone();
+        let n_core = c.core_end - c.core_start;
+        for pass in 0..c.n_passes {
+            let mut bank: Option<(Vec<usize>, usize)> = None;
+            if pass > 0 {
+                let bo = pool_next;
+                pool_next += 1;
+                self.copy(p.cur, p.pool + bo as u64 * td, t * d)?;
+                bank = Some((blocks[prelude_blocks.len() + 1..].to_vec(), bo));
+                self.copy(p.pool + prelude as u64 * td, p.cur, t * d)?;
+                blocks = prelude_blocks.clone();
+            }
+            for ip in c.core_start..c.core_end {
+                let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
+                let lp = &self.loops[ip - c.core_start];
+                let msgs = if let Some((bk, bo)) = &bank {
+                    self.mix_b(t, bk, p.pool + *bo as u64 * td, lp.query, 4, p.msg, [0; 3], 0)?;
+                    Some(lp)
+                } else {
+                    None
+                };
+                self.layer_b(t, ip, ip, slot, &mut blocks, &mut pool_next, msgs)?;
+            }
+        }
+        for il in c.core_end..c.n_phys {
+            self.layer_b(t, il, il, il, &mut blocks, &mut pool_next, None)?;
+        }
+        if pool_next > POOL {
+            bail!("pool overflow");
+        }
+        if last {
+            self.mix_b(t, &blocks, p.cur, self.output_res_query, 1, p.x, [self.output_norm, 0, 0], p.xn)?;
+            let xlast = p.xn + ((t - 1) * d * 4) as u64;
+            self.mv(&self.output, xlast, self.b.logits)?;
+            self.launch("pos_add", (1, 1), 1, 0, &[A::P(self.b.pos), A::I(t as i32 - 1)])?;
+            self.launch(
+                "logits_argmax",
+                (1, 1),
+                1024,
+                0,
+                &[A::P(self.b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(self.b.tok), A::P(self.b.pos), A::P(self.b.gen_buf)],
+            )?;
+        } else {
+            self.launch("pos_add", (1, 1), 1, 0, &[A::P(self.b.pos), A::I(t as i32)])?;
+        }
+        let _ = self.pool_b(0, 0);
+        Ok(())
+    }
+
+    /// Prefill a whole prompt in chunks; the next token ends up in d_tok.
+    pub fn prefill(&self, toks: &[u32]) -> Result<()> {
+        let n = toks.len();
+        let mut i = 0;
+        while i < n {
+            let e = (i + PT).min(n);
+            self.prefill_chunk(&toks[i..e], e == n)?;
+            i = e;
+        }
+        Ok(())
+    }
+}
