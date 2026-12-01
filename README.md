@@ -1,171 +1,354 @@
-# inkling — motore di inferenza per Inkling-2-Mini su RTX 5060 Ti
+# Inkwell
 
-Motore di inferenza in Rust + CUDA scritto da zero per **Inkling-2-Mini** (GGUF `inkling2`, quantizzazione
-Unsloth UD-IQ3_XXS) su questa macchina: Ryzen 5 3600, 48 GB RAM, **RTX 5060 Ti 16 GB** (Blackwell, sm_120).
+**A from-scratch Rust + CUDA inference engine for [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) GGUF models on a single consumer GPU.**
 
-Non serve il CUDA Toolkit: i kernel sono compilati all'avvio con **NVRTC** (la DLL `nvrtc64_130_0.dll`
-di PyTorch in Unsloth Studio viene trovata da sola; altrimenti impostare `INKLING_CUDA_LIB_DIR`).
-Il file del modello è aperto in sola lettura (mmap) e non viene mai modificato.
+*[Leggi in italiano](README.it.md)*
 
-## Uso
+> Inkwell is an independent project. It is not affiliated with or endorsed by Thinking Machines (who built Inkling)
+> or Unsloth (who publish the GGUF quantizations it runs). It was built for and measured on one machine:
+> AMD Ryzen 5 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
+
+Inkling-2-Mini is a 26.4B-parameter mixture-of-experts model (3.4B active, 128 experts, top-8) with an unusual
+architecture: 24 layers of which layers 6-17 run three times per token (48 layer visits), no RoPE (a learned
+relative-position bias instead), short causal convolutions on K, V and the block outputs, attention sinks,
+"attention residuals" (each layer reads a learned mix of earlier blocks) and a low-rank controller that feeds the
+previous loop pass into the next one. Inkwell implements exactly this model, and nothing else, so every kernel is
+specialized for it.
+
+![Inkwell vs llama.cpp on the same IQ3_XXS file](docs/speed_vs_llamacpp.png)
+
+On the same quantized file and the same card, Inkwell generates as fast as llama.cpp and reads prompts about 6x
+faster, it keeps 256K tokens of context in 16 GB, and its precise mode stays within 0.001 nats per token of the
+8-bit reference. Full numbers in [Benchmarks](#benchmarks).
+
+## Contents
+
+- [Quick start](#quick-start)
+- [Models](#models)
+- [Commands and options](#commands-and-options)
+- [Server: OpenAI and Ollama APIs](#server-openai-and-ollama-apis)
+- [Modes: fast and precise](#modes-fast-and-precise)
+- [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
+- [For harness authors](#for-harness-authors)
+- [Environment variables](#environment-variables)
+- [How it works](#how-it-works)
+- [Benchmarks](#benchmarks)
+- [Validation](#validation)
+- [Limitations](#limitations)
+- [Acknowledgements](#acknowledgements)
+
+## Quick start
+
+Requirements:
+
+- An NVIDIA GPU with compute capability 12.0 (RTX 50-series, Blackwell) and a driver with CUDA 13 support.
+- The NVRTC 13 runtime compiler (`nvrtc64_130_0.dll`). The CUDA Toolkit is **not** required: Inkwell compiles its
+  kernels at startup with NVRTC, which also ships with PyTorch (for example inside Unsloth Studio, found
+  automatically) or can be pointed to with `INKWELL_CUDA_LIB_DIR`.
+- Rust 1.85 or newer.
 
 ```powershell
 cargo build --release
-# chat interattiva (thinking nascosto; --think per vederlo)
-inkling chat --effort 0.2
-# una richiesta singola con statistiche
-inkling gen --prompt "Spiega cos'è un MoE" --effort 0.2 --n 600
-# tokenizzazione
-inkling tokenize "The capital of France is"
+# interactive chat in the terminal
+.\target\release\inkwell.exe chat --effort low
+# server with web GUI, OpenAI and Ollama APIs on http://127.0.0.1:8085
+.\target\release\inkwell.exe serve
 ```
 
-Opzioni: `--model FILE` (default: il blob Unsloth), `--ctx N` (default 8192), `--temp T` (default 1.0, 0 = greedy),
-`--top-p P`, `--seed S`, `--effort E` (livello di ragionamento 0–0.99, default 0.9), `--system TESTO`.
+## Models
 
-## Server API (OpenAI e Ollama) e web GUI
+Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from
+[unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF), in both of Unsloth's layouts
+(`inkling2` and `inkling2_loop`):
 
-```powershell
-inkling serve --port 8085            # default: --ctx 131072 --kv mix --effort medium
-```
+| file | size | role | fits in 16 GB |
+|---|---|---|---|
+| `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.7 GB | **fast** mode | yes, with ~2 GB left for the KV cache |
+| `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | **precise** mode: the experts are the original NVFP4 weights | no: 3-5 GB of experts stay in RAM |
+| `Inkling-2-Mini-UD-Q8_K_XL.gguf` | 22.9 GB | quality reference | no |
 
-Gira accanto a Ollama (che resta sulla 11434). Endpoint:
+Supported tensor types: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, NVFP4.
+Smaller Unsloth quantizations (IQ1_S, IQ4_XS, MXFP4, ...) are not supported. Fine-tunes exported by Unsloth as
+merged GGUFs with these types work. The vision projector (`mmproj`) and the DSpark draft model are not used.
 
-- `GET /` web GUI di chat (ragionamento in un riquadro a scomparsa, statistiche di velocità)
-- OpenAI: `POST /v1/chat/completions` (streaming SSE, tool calling, `reasoning_effort`, `reasoning_content`), `GET /v1/models`
-- Ollama: `POST /api/chat`, `POST /api/generate` (NDJSON, `think`, `options.temperature/top_p/seed/num_predict`), `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version`
+Where Inkwell looks for the weights, in order: the `--model` / `--model-precise` flags, the `INKWELL_MODEL` /
+`INKWELL_MODEL_PRECISE` variables, an `inkwell.json` file in the working directory
+(`{"model": "...", "model_precise": "...", "corpus": "..."}`), the `models/` directory, then the Hugging Face caches
+(`HF_HUB_CACHE`, `HF_HOME/hub`, `~/.cache/huggingface/hub`).
 
-Tra una richiesta e l'altra il server riusa la KV cache e lo stato ricorrente quando il nuovo prompt
-inizia come il precedente (i client di chat e gli agenti rimandano tutta la conversazione a ogni turno).
+## Commands and options
 
-### Cache della KV su disco
+| command | what it does |
+|---|---|
+| `inkwell serve` | HTTP server: web GUI, OpenAI and Ollama APIs, automatic modes, disk KV cache |
+| `inkwell chat` | interactive chat in the terminal |
+| `inkwell gen --prompt TEXT` | one answer, with timings |
+| `inkwell tokenize TEXT` | token ids |
 
-Il server salva su disco lo stato dopo ogni prompt lungo (default: da 8192 token in su) in
-`F:\GitHub\Inference\kvcache` (righe KV dei layer globali condivise + checkpoint ai confini dei messaggi).
-Un prompt successivo che inizia allo stesso modo (stesso system prompt, stessi file di memoria, stesso libro)
-ricarica il prefisso più lungo invece di rifare il prefill: 27.600 token in 0,27 s invece di 68 s.
-Opzioni: `--kv-cache-dir`, `--kv-cache-gb 40` (spazio massimo, i file usati meno di recente vengono cancellati;
-0 disattiva), `--kv-cache-min 8192`.
+Options of `serve`:
 
-### pi
+| option | default | meaning |
+|---|---|---|
+| `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
+| `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
+| `--model-precise` | auto-discovered Q4_K_XL | weights of the precise mode (if missing: fast only) |
+| `--mode` | `auto` | `auto`, `fast` or `precise` |
+| `--ctx` | `204800` | context of the fast mode, in tokens |
+| `--ctx-precise` | `65536` | context of the precise mode |
+| `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
+| `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
+| `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
+| `--kv-cache-gb` | `40` | disk space of the cache (least recently used files go first); `0` disables it |
+| `--kv-cache-min` | `8192` | prompts shorter than this are not saved |
+| `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see below) |
 
-In `~/.pi/agent/models.json` (già aggiunto su TELETRAN-1):
+Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
+0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (0.9), `--think` (show the reasoning), `--system TEXT`
+(chat), `--prompt TEXT` and `--n` (maximum new tokens, gen).
+
+Development commands (positional arguments, see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus,
+with top-1 agreement against a saved reference), `niah` (needle-in-a-haystack), `matrix` (speed and memory of one
+configuration), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` and `pcheck` (GPU against the CPU
+reference), `ref` (CPU reference), `inspect`, `dequant`.
+
+## Server: OpenAI and Ollama APIs
+
+`inkwell serve` runs next to Ollama (which keeps port 11434).
+
+| endpoint | notes |
+|---|---|
+| `GET /` | web GUI: streaming chat, reasoning in a collapsible box, speed statistics |
+| `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tools, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
+| `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
+| `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
+| `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
+| `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
+
+Tool calls follow the model's chat template (`<|content_invoke_tool_json|>`), parsed into OpenAI or Ollama tool
+calls; tool results go back as `tool` messages.
+
+Clients: any OpenAI-compatible client with base URL `http://127.0.0.1:8085/v1` (Open WebUI, Continue, the
+`openai` SDK, ...) or Ollama-compatible client with host `http://127.0.0.1:8085`. For
+[pi](https://github.com/badlogic/pi-mono), add to `~/.pi/agent/models.json`:
 
 ```json
-"inkling": {
+"inkwell": {
   "api": "openai-completions",
-  "apiKey": "inkling",
+  "apiKey": "inkwell",
   "baseUrl": "http://127.0.0.1:8085/v1",
   "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
-  "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (inkling locale)", "input": ["text"],
-               "reasoning": true, "contextWindow": 131072, "maxTokens": 16384 }]
+  "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (Inkwell)", "input": ["text"],
+               "reasoning": true, "contextWindow": 204800, "maxTokens": 16384 }]
 }
 ```
 
-poi `pi --model inkling/inkling-2-mini --thinking low`.
+then `pi --model inkwell/inkling-2-mini --thinking low`.
 
-### Altri client
+## Modes: fast and precise
 
-Qualunque client compatibile con OpenAI (Open WebUI, Continue, LibreChat, SDK `openai`) con base URL
-`http://127.0.0.1:8085/v1`, oppure compatibile con Ollama con host `http://127.0.0.1:8085`.
+Only one set of weights fits in VRAM at a time. With the model name `inkling-2-mini` the server chooses:
 
-## Contesto lungo: KV cache quantizzata e pesi in RAM
+```mermaid
+flowchart LR
+    R[request] --> F{prompt + max_tokens<br/>fits ctx-precise?}
+    F -- yes --> P[precise: UD-Q4_K_XL<br/>NVFP4 experts, part in RAM<br/>KV compressed first]
+    F -- no --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>up to ~300K tokens]
+    C[conversation already<br/>running on fast weights] -.stays.-> Q
+```
 
-La KV cache cresce solo nelle 8 visite ad attenzione globale (layer 5 e 23, e 11 e 17 ripetuti nei 3 passaggi
-del loop); i 40 layer a finestra scorrevole occupano una quota fissa (~250 MB).
-`INKLING_KV` (o `--kv` nei comandi di valutazione) sceglie come conservarla:
+The KV cache is compressed before the weights lose precision: the precise mode always uses the compressed KV
+(`--kv`), and only a conversation that does not fit its context moves to the fast weights. A conversation that
+continues on the fast weights stays there. Switching weights frees the VRAM and loads the other file in 15-30 s.
+`inkling-2-mini-fast` and `inkling-2-mini-precise` force a mode.
 
-| modo | byte per token | note |
+## Long context: KV cache compression and the disk cache
+
+The KV cache grows only in the 8 global-attention visits per token (layers 5 and 23, and 11 and 17 in each of the
+three loop passes); the other 40 visits use a 1024-token sliding window and take a fixed ~250 MB.
+
+| `--kv` | bytes per token | cost in quality (48K tokens, vs f16) |
 |---|---|---|
-| `f16` | 32 KB | default storico |
-| `q8` | 17 KB | int8 a gruppi di 32 con scala f16 |
-| `q4` | 9 KB | int4 a gruppi di 32 |
-| `mix[:N]` | 9 KB + anello fisso | gli ultimi N token (default 8192) in 8 bit, i più vecchi in 4 bit |
+| `f16` | 32 KB | reference |
+| `q8` | 17 KB | ΔNLL +0.0004 |
+| `mix[:N]` | 9 KB + a fixed ring | ΔNLL +0.0005: the latest N tokens (default 8192) in 8 bit, older ones in 4 bit |
+| `q4` | 9 KB | ΔNLL +0.0017 |
 
-La tabella degli embedding sta sempre in RAM (memoria pinned mappata). Se pesi + KV + buffer non entrano
-nella VRAM, gli esperti dei layer fuori dal loop vanno in RAM e la GPU li legge via PCIe
-(`INKLING_HOST_GB` forza la quantità). Così girano anche UD-Q4_K_XL e UD-Q8_K_XL.
+Both quantized formats use 32-value groups with an f16 scale. The token-embedding table (one row read per token)
+lives in pinned host memory, and when weights + KV + buffers exceed the VRAM, the experts of the layers visited once
+per token move to pinned host memory and are read over PCIe (`INKWELL_HOST_GB` forces the amount).
 
-Misure: `inkling ppl --n 49152 --kv q8 --ref f16.bin` (perplexity teacher-forced su un corpus di codice,
-con accordo top-1 rispetto a un riferimento salvato con `--save`) e `inkling niah --ctx 131072 --kv mix`
-(needle-in-a-haystack a più profondità).
+**Disk KV cache.** After every long prompt the server saves its state: the KV rows of the global-attention layers
+(shared) and checkpoints at message boundaries (the sliding-window rings, the 8-bit ring of the mixed KV and the
+convolution states). A later prompt that starts the same way reloads the longest saved prefix instead of
+prefilling it again: 27,600 tokens in 0.27 s instead of 68 s.
 
-## Risultati (RTX 5060 Ti)
+```mermaid
+flowchart LR
+    subgraph prompt
+      A[system + memory files] --> B[book / documents] --> C[conversation] --> D[new turn]
+    end
+    A -.checkpoint.-> K[(kvcache/*.inkv)]
+    B -.checkpoint.-> K
+    C -.checkpoint.-> K
+    K -- reload longest prefix --> E[prefill only the new turn]
+```
 
-Velocità (stesso file IQ3_XXS, llama.cpp di Unsloth b12858 come confronto):
+## For harness authors
 
-| | llama.cpp (CUDA) | inkling |
+`GET /v1/inkwell/profile` returns the current mode, the contexts of both modes, the KV storage, the files of the disk
+cache, the measured speeds and costs of every mode on this machine (from `--profile`), and these rules:
+
+1. Put stable content first (system prompt, memory files, the book) and append new turns at the end: the prefix is
+   reused from VRAM or from disk.
+2. Do not edit or reorder earlier messages: that invalidates the cache from the first change on.
+3. Use `inkling-2-mini` and let the server pick the weights; stay under the precise context when precision matters.
+4. Follow-up turns are cheap (a 4-token turn costs ~36 ms of prefill); plan compaction from the prefill rates of the
+   profile.
+5. The model's sampling defaults are temperature 1.0 and top_p 1.0; `reasoning_effort: low` is a good default for
+   tool use.
+
+## Environment variables
+
+| variable | meaning |
+|---|---|
+| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_CORPUS` | default paths (see [Models](#models)) |
+| `INKWELL_KV` | KV storage when no `--kv` is given: `f16`, `q8`, `q4`, `mix[:N]` |
+| `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
+| `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
+| `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` |
+| `INKWELL_CTX` | context of the `bench` command |
+| `INKWELL_SKIP=k1,k2` | skip these kernels (timing ablations: results become garbage) |
+| `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disable the decode graph, the small-batch graphs, programmatic dependent launch |
+| `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | small-batch GEMV off, expert-row staging off, rows per CTA |
+| `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | older code paths, kept for comparisons |
+| `INKWELL_KBENCH`, `INKWELL_PPROF` | kernel micro-benchmarks in `profile` / `vbench` |
+
+## How it works
+
+```mermaid
+flowchart TB
+    subgraph host [CPU]
+      T[tokenizer<br/>byte-level BPE] --> S[server / chat]
+      S --> W[worker thread<br/>one engine at a time]
+      D[(disk KV cache)] <--> W
+    end
+    subgraph gpu [GPU, one CUDA stream]
+      W -->|prompt| PF[batched prefill<br/>512-token chunks]
+      W -->|each token| G[CUDA graph:<br/>the whole forward pass<br/>~700 kernels]
+      PF --> KV[(KV cache<br/>f16 / q8 / q4 / mixed)]
+      G --> KV
+      G --> SMP[sampling on GPU]
+      SMP -->|next token stays on GPU| G
+    end
+    RAM[(pinned RAM:<br/>embeddings, offloaded experts)] -. PCIe .-> G
+```
+
+Design choices, compared with a general engine such as llama.cpp (which Ollama is built on):
+
+| | llama.cpp / Ollama | Inkwell |
 |---|---|---|
-| Generazione, contesto corto | 66 token/s | 66-68 token/s |
-| Prefill, 1000 token | ~78 token/s | 430-470 token/s |
-| Prefill, 48K token | — | 440 token/s |
-| Prefill, 128K / 256K token | — | 385 / 313 token/s |
+| scope | hundreds of architectures, CPU/GPU backends | one model family, one GPU generation |
+| graph | built per batch by a generic scheduler | the whole token is one CUDA graph; token and position live in device memory, so decoding never waits for the CPU |
+| kernels | compiled ahead of time with the CUDA Toolkit | compiled at startup with NVRTC: no toolkit needed |
+| MoE decode | generic quantized mat-vec | int8 dp4a dot products with the expert rows staged through shared memory, router + top-k fused |
+| prefill | batched mat-mul | tiled GEMM with on-the-fly dequantization, experts grouped so each is read once per chunk, tensor-core FlashAttention-style attention |
+| loops, attention residuals, relative bias, convolutions | implemented with generic ops | fused kernels (depth mix + RMS norm, convolution + clip + KV store, SITU inside the down projection, ...) |
+| KV cache | f16 / q8 / q4 | f16, q8, q4 and mixed 8/4-bit, only where it grows (the 8 global visits) |
+| long prompts | prefix reuse in memory | prefix reuse in memory and on disk, with checkpoints at message boundaries |
+| weights larger than VRAM | layers on CPU | experts in pinned RAM read by the GPU over PCIe |
 
-Qualità (perplexity teacher-forced su codice; KL contro la reference CPU ~0,0015 per token):
+Per token, decoding reads ~2.8 GB of weights. The card reads memory at ~420 GB/s (measured), so the bound is about
+150 tokens/s; most of the gap is the expert mat-vecs (5 ms against 3 ms ideal) and a long chain of small kernels.
 
-| configurazione | rispetto a | top-1 uguali | ΔNLL |
+### Things that did not pay off
+
+- **Speculative decoding.** Verification of k drafted tokens reads the experts of all k tokens, and on a
+  bandwidth-bound GPU 4 tokens cost as much as 2.5 single steps; with prompt-lookup drafts (58-71% accepted)
+  decoding was not faster. The code (exact acceptance at any temperature, recurrent-state rollback) is kept in
+  `src/spec.rs`, disabled.
+- **int8 activations for the dense projections.** Same speed as f32 activations, more numerical drift: off by
+  default (`INKWELL_Q8_DENSE`).
+
+## Benchmarks
+
+All numbers from one RTX 5060 Ti 16 GB (Ryzen 5 3600, 48 GB DDR4). Speed: `inkwell matrix` prefills
+the context from a code corpus (the llama.cpp sources), then generates 128 tokens greedily. Quality: `inkwell ppl`,
+teacher-forced over the first 32K tokens of the same corpus, compared token by token with UD-Q8_K_XL and f16 KV.
+The same data, in the format served by `/v1/inkwell/profile`, is in
+[docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copy it to `inkwell-profile.json` next to
+the binary (or pass `--profile`) after measuring your own machine.
+
+**Speed and memory with the context filled** (tokens/s; memory in GiB):
+
+| weights | KV | context | prompt | generation | VRAM | experts in RAM |
+|---|---|---|---|---|---|---|
+| IQ3_XXS | f16 | 32K | 466 | 49.7 | 14.6 | 0.2 |
+| IQ3_XXS | q8 | 32K | 462 | 54.5 | 14.6 | 0.2 |
+| IQ3_XXS | mix | 32K | 465 | 55.3 | 13.9 | 0.2 |
+| IQ3_XXS | q4 | 32K | 471 | 56.2 | 13.4 | 0.2 |
+| IQ3_XXS | q8 | 128K | 381 | 36.5 | 15.1 | 0.2 |
+| IQ3_XXS | mix | 128K | 387 | 37.8 | 14.2 | 0.2 |
+| IQ3_XXS | q4 | 128K | 388 | 38.5 | 14.1 | 0.2 |
+| IQ3_XXS | mix | 256K | 314 | 26.7 | 15.3 | 0.2 |
+| IQ3_XXS | q4 | 256K | 310 | 26.9 | 15.2 | 0.2 |
+| Q4_K_XL | f16 | 32K | 180 | 17.8 | 15.2 | 4.6 |
+| Q4_K_XL | q8 | 32K | 214 | 19.4 | 15.4 | 3.9 |
+| Q4_K_XL | mix | 32K | 216 | 19.6 | 15.5 | 3.9 |
+| Q4_K_XL | q4 | 32K | 242 | 20.4 | 15.5 | 3.5 |
+| Q4_K_XL | mix | 128K | 170 | 15.9 | 15.5 | 4.6 |
+| Q4_K_XL | q4 | 128K | 170 | 16.1 | 15.3 | 4.6 |
+
+![Speed against context length](docs/context_scaling.png)
+
+Generation slows down with context because every token reads the KV of the 8 global-attention visits: at 256K
+that is almost as much data (2.3 GB) as the weights read per token (2.8 GB). Compressing the KV makes long contexts slightly faster, not slower.
+
+![Fast and precise mode at 32K](docs/modes_32k.png)
+
+The precise weights do not fit in 16 GB: 3.5-4.6 GB of experts stay in RAM and are read over PCIe, which costs
+about two thirds of the generation speed. Compressing the KV leaves more VRAM for experts, so in precise mode
+q8/mix KV is both faster and (see below) as accurate as f16.
+
+**Quality against UD-Q8_K_XL** (32K tokens, lower ΔNLL is better):
+
+| weights | KV | same top-1 token | mean ΔNLL |
 |---|---|---|---|
-| pesi UD-Q4_K_XL | UD-Q8_K_XL, 16K | 98,9% | −0,0007 (equivalente) |
-| pesi IQ3_XXS (default) | UD-Q8_K_XL, 16K | 97,1% | +0,0046 |
-| KV 8 bit | KV f16, 48K | 98,9% | +0,0004 |
-| KV mista 8/4 (default) | KV f16, 48K | 98,7% | +0,0005 |
-| KV 4 bit | KV f16, 48K | 98,2% | +0,0017 |
+| IQ3_XXS | f16 | 96.6% | +0.0046 |
+| IQ3_XXS | q8 | 96.6% | +0.0047 |
+| IQ3_XXS | mix | 96.6% | +0.0048 |
+| IQ3_XXS | q4 | 96.5% | +0.0063 |
+| Q4_K_XL | f16 | 98.7% | +0.0006 |
+| Q4_K_XL | q8 | 98.6% | +0.0001 |
+| Q4_K_XL | mix | 98.6% | +0.0009 |
+| Q4_K_XL | q4 | 98.1% | +0.0015 |
 
-Needle-in-a-haystack (codice e documentazione di llama.cpp, KV mista): 3/3 a 32K, 64K e 128K; 1/1 a 256K.
-Contesto massimo con IQ3 + KV mista: circa 300K token. UD-Q4_K_XL non entra nei 16 GB: con parte degli esperti
-in RAM genera a 15-23 token/s.
+![Quality of each configuration](docs/quality.png)
 
-Banda di memoria misurata: ~420 GB/s; ogni token legge ~2,8 GB di pesi, quindi il limite teorico è ~150 token/s.
+Q4_K_XL is practically the 8-bit model (its experts are the original NVFP4 weights). IQ3_XXS costs about
+0.005 nats per token, and 4-bit KV adds 0.0015 on top; 8-bit and mixed KV are within measurement noise of f16.
+Long-context recall (needle in a haystack, mixed KV): 3/3 at 32K, 64K and 128K tokens, 1/1 at 256K.
 
-## Correttezza
+## Validation
 
-- `src/model.rs`: implementazione CPU di riferimento, f32, scritta per essere leggibile.
-  Produce gli stessi 32 token greedy di llama.cpp su un prompt di prova.
-- Dequantizzazione verificata bit a bit contro `gguf-py` (`tools/check_dequant.py`).
-- `inkling gpu-check` e `inkling pcheck` confrontano la GPU con la reference CPU passo per passo
-  (KL tra le distribuzioni: ~0,0015 per token in generazione, ~0,0001 nel prefill).
-- Il tokenizer dà gli stessi id di llama.cpp sui prompt di prova.
+- `src/model.rs` is a plain f32 CPU implementation of the model, written for readability. It produces the same 32
+  greedy tokens as llama.cpp on a test prompt.
+- Every dequantizer is checked bit for bit against `gguf-py` (`tools/check_dequant.py`).
+- `gpu-check` and `pcheck` compare the GPU with the CPU reference step by step (KL divergence ~0.0015 per token in
+  decoding, ~0.0001 in prefill).
+- The tokenizer gives the same ids as llama.cpp on the test prompts.
+- Long-context recall: needle-in-a-haystack in code and documentation (llama.cpp's sources): 3/3 at 32K, 64K and
+  128K tokens and 1/1 at 256K with the mixed KV.
 
-## Architettura del modello (dal codice di llama.cpp, `src/models/inkling2*.cpp`)
+## Limitations
 
-24 layer fisici, i layer 6–17 eseguiti 3 volte (48 visite per token), ognuna con la propria cache KV e i propri
-stati delle convoluzioni. Hidden 2304, 24 teste Q / 8 KV da 128, niente RoPE: bias di posizione relativa
-(16 componenti, estensione 1024) e scala logaritmica delle posizioni nei 4 layer a attenzione globale; gli altri
-20 usano finestra scorrevole 1024. Convoluzioni causali corte (4 tap) su K, V e sulle uscite di attenzione e FFN
-(nei layer globali con tap dipendenti dall'input). Attention sink per testa, gate sigmoide sull'uscita.
-"Attention residuals": a ogni layer l'input è una miscela appresa (softmax sulla profondità) dei blocchi precedenti.
-Nei passaggi 2 e 3 del loop un controller a basso rango mescola un "messaggio" del passaggio precedente negli
-input Q/K/V/FFN. MoE con 128 esperti, top-8 con gating sigmoide e bias di selezione, attivazione SITU,
-scale per esperto. Logit con softcap 30.
+- Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
+- One request at a time (requests queue).
+- Text only: no images.
+- Windows is the tested platform.
 
-## Come è fatto il motore
+## Acknowledgements
 
-- `src/gguf.rs`, `src/quant.rs`: parser GGUF e dequantizzazione di riferimento (Q4_K, Q5_K, Q6_K, Q8_0,
-  IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, NVFP4, BF16).
-- `src/gpu.rs` + `src/kernels*.cu`: motore CUDA. Tutti i pesi stanno in VRAM nel formato GGUF originale.
-  - Generazione: l'intero forward di un token (≈700 kernel) è registrato in un **CUDA graph**; token e posizione
-    stanno in memoria del device, così anche il campionamento avviene sulla GPU.
-  - Esperti MoE: GEMV con prodotti interi **dp4a** (input quantizzato int8 per blocchi di 32, pesi IQ/NVFP4
-    espansi a int8), righe caricate in shared memory con letture coalescenti da 16 byte.
-  - Proiezioni di attenzione raggruppate in un solo lancio; kernel fusi per la miscela sulla profondità + RMS norm,
-    convoluzione + clip + scrittura in cache, SITU nella GEMV down, combinazione degli esperti nella convoluzione.
-  - Attenzione in generazione split-K: un blocco per (testa KV, porzione di chiavi) che serve le 3 teste Q del
-    gruppo, tile K/V in shared memory, poi una riduzione.
-- `src/prefill.rs` + `src/kernels5.cu`: prefill a blocchi di 512 token con GEMM a tile che dequantizzano al volo,
-  MoE raggruppato per esperto (ogni esperto letto una volta per blocco), attenzione causale per query.
-- `src/tokenizer.rs`, `src/chat.rs`: tokenizer BPE byte-level (pre-tokenizer GPT-4o, `ignore_merges`), template di
-  chat del modello, CLI.
-
-## Strumenti di sviluppo
-
-- `inkling profile <model>`: tempo per kernel di un passo eseguito senza graph; con `INKLING_KBENCH=1`
-  micro-benchmark delle GEMV e della banda di memoria.
-- `INKLING_SKIP=kernel1,kernel2 inkling bench ...`: salta dei kernel per misurare quanto pesano (risultati non validi).
-- Variabili per confronti: `INKLING_V1` (layer non fusi), `INKLING_ATTN_V1`, `INKLING_Q8_DENSE`,
-  `INKLING_NO_STAGE`, `INKLING_SEQ_PREFILL`, `INKLING_NO_GRAPH`.
-
-## Prossimi passi possibili
-
-- Tensor core (mma f16/bf16) nelle GEMM del prefill: oggi sono FMA fp32 al 10–20% del picco.
-- Generazione: ridurre la catena di kernel piccoli (oggi ~5 ms su ~16 ms per token) e avvicinare le GEMV
-  degli esperti alla banda piena (oggi ~5 ms contro ~3 ms teorici).
-- Decodifica speculativa con il drafter DSpark presente nella cache di Unsloth.
+- Inkling-2-Mini by [Thinking Machines](https://thinkingmachines.ai/news/inkling-2-mini/).
+- GGUF quantizations by [Unsloth](https://unsloth.ai/docs/models/inkling-2-mini).
+- The architecture was ported from Unsloth's llama.cpp implementation (`src/models/inkling2*.cpp`); the
+  quantization lookup tables in `src/tables.rs` come from ggml (MIT license, the ggml authors).
