@@ -1,5 +1,7 @@
+mod chat;
 mod gguf;
 mod gpu;
+mod tokenizer;
 mod model;
 mod quant;
 mod tables;
@@ -11,8 +13,86 @@ use std::path::PathBuf;
 const DEFAULT_MODEL: &str =
     r"F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e";
 
+const USAGE: &str = "uso:
+  inkling chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
+  inkling gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
+  inkling tokenize TESTO [--model F]
+comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
+
+/// --key value flags after the command; bare words go to `rest`
+fn parse_flags(args: &[String]) -> (std::collections::HashMap<String, String>, Vec<String>) {
+    let mut m = std::collections::HashMap::new();
+    let mut rest = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if let Some(k) = args[i].strip_prefix("--") {
+            let flag_only = ["think"].contains(&k);
+            if flag_only || i + 1 >= args.len() {
+                m.insert(k.to_string(), "1".to_string());
+                i += 1;
+            } else {
+                m.insert(k.to_string(), args[i + 1].clone());
+                i += 2;
+            }
+        } else {
+            rest.push(args[i].clone());
+            i += 1;
+        }
+    }
+    (m, rest)
+}
+
+fn user_command(cmd: &str, args: &[String]) -> Result<()> {
+    let (f, rest) = parse_flags(args);
+    let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+    let path = PathBuf::from(get("model", DEFAULT_MODEL));
+    let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+    let tok = tokenizer::Tokenizer::load(g)?;
+    if cmd == "tokenize" {
+        let ids = tok.encode(&rest.join(" "));
+        println!("{}", ids.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+        return Ok(());
+    }
+    gpu::setup_cuda_path();
+    let ctx: usize = get("ctx", "8192").parse()?;
+    let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, ctx)?;
+    let mut sampler = chat::Sampler::new(get("temp", "1.0").parse()?, get("top-p", "1.0").parse()?, get("seed", "42").parse()?);
+    eng.set_sampling(sampler.temp, get("seed", "42").parse()?)?;
+    eng.capture()?;
+    let effort: f32 = get("effort", "0.9").parse()?;
+    let think = f.contains_key("think");
+    match cmd {
+        "chat" => chat::chat(&eng, &tok, &mut sampler, effort, f.get("system").cloned(), think),
+        "gen" => {
+            let prompt = f.get("prompt").cloned().unwrap_or_else(|| rest.join(" "));
+            let piece = tokenizer::chat_prompt(&[("user".into(), prompt)], effort);
+            let ids = tok.encode(&piece);
+            let n: usize = get("n", "1024").parse()?;
+            let (_, _, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
+            eprintln!(
+                "prompt {} token in {:.2}s ({:.0} tok/s), generati {} token in {:.2}s ({:.1} tok/s)",
+                st.prompt_tokens,
+                st.prefill_s,
+                st.prompt_tokens as f64 / st.prefill_s,
+                st.gen_tokens,
+                st.decode_s,
+                st.gen_tokens as f64 / st.decode_s
+            );
+            Ok(())
+        }
+        _ => unreachable!(),
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if let Some(cmd @ ("chat" | "gen" | "tokenize")) = args.get(1).map(String::as_str) {
+        return user_command(cmd, &args[2..]);
+    }
+    if matches!(args.get(1).map(String::as_str), Some("help" | "--help" | "-h")) {
+        println!("{USAGE}");
+        return Ok(());
+    }
     let path = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_MODEL));
     match args.get(1).map(String::as_str) {
         Some("inspect") | None => inspect(&path),

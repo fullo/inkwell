@@ -432,13 +432,7 @@ impl Engine {
             let xlast = p.xn + ((t - 1) * d * 4) as u64;
             self.mv(&self.output, xlast, self.b.logits)?;
             self.launch("pos_add", (1, 1), 1, 0, &[A::P(self.b.pos), A::I(t as i32 - 1)])?;
-            self.launch(
-                "logits_argmax",
-                (1, 1),
-                1024,
-                0,
-                &[A::P(self.b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(self.b.tok), A::P(self.b.pos), A::P(self.b.gen_buf)],
-            )?;
+            self.sample_kernel()?;
         } else {
             self.launch("pos_add", (1, 1), 1, 0, &[A::P(self.b.pos), A::I(t as i32)])?;
         }

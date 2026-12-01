@@ -94,6 +94,96 @@ extern "C" __global__ void attn_split(const float* q, const float* r, const u16*
     for (int h = 0; h < AS_G; ++h) part_acc[((long long)(h0 + h) * nsplit + sp) * AS_HD + tid] = acc[h];
 }
 
+// softcap the logits, then greedy (temp <= 0) or sample from softmax(logits / temp) with a counter-based RNG;
+// writes the next token, records it at gen[pos], pos++. One CTA of 1024 threads.
+__device__ __forceinline__ u64 splitmix64(u64 x) {
+    x += 0x9E3779B97F4A7C15ull;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
+    return x ^ (x >> 31);
+}
+extern "C" __global__ void logits_sample(float* logits, int n, float cap, float temp, u64* rng, int* d_tok, int* d_pos,
+                                         int* gen) {
+    __shared__ float bv[32];
+    __shared__ int bi[32];
+    __shared__ float wsum[32];
+    __shared__ float s_best, s_u;
+    __shared__ int s_idx;
+    int lane = threadIdx.x & 31, w = threadIdx.x >> 5, nw = blockDim.x >> 5;
+    float best = -1e30f;
+    int bidx = 0;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        float v = logits[i];
+        if (cap > 0.0f) { v = cap * tanhf(v / cap); logits[i] = v; }
+        if (v > best) { best = v; bidx = i; }
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        float ov = __shfl_xor_sync(0xffffffffu, best, o);
+        int oi = __shfl_xor_sync(0xffffffffu, bidx, o);
+        if (ov > best || (ov == best && oi < bidx)) { best = ov; bidx = oi; }
+    }
+    if (lane == 0) { bv[w] = best; bi[w] = bidx; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int k = 1; k < nw; ++k)
+            if (bv[k] > best || (bv[k] == best && bi[k] < bidx)) { best = bv[k]; bidx = bi[k]; }
+        s_best = best;
+        s_idx = bidx;
+    }
+    __syncthreads();
+    if (temp > 0.0f) {
+        // each thread owns a contiguous chunk; scan of the chunk sums finds the sampled index
+        float mx = s_best, inv_t = 1.0f / temp;
+        int per = (n + blockDim.x - 1) / blockDim.x;
+        int b0 = threadIdx.x * per, b1 = min(n, b0 + per);
+        float local = 0.0f;
+        for (int i = b0; i < b1; ++i) local += __expf((logits[i] - mx) * inv_t);
+        // inclusive scan across the block
+        float x = local;
+        for (int o = 1; o < 32; o <<= 1) {
+            float y = __shfl_up_sync(0xffffffffu, x, o);
+            if (lane >= o) x += y;
+        }
+        if (lane == 31) wsum[w] = x;
+        __syncthreads();
+        if (w == 0) {
+            float y = lane < nw ? wsum[lane] : 0.0f;
+            for (int o = 1; o < 32; o <<= 1) {
+                float z = __shfl_up_sync(0xffffffffu, y, o);
+                if (lane >= o) y += z;
+            }
+            if (lane < nw) wsum[lane] = y;
+        }
+        __syncthreads();
+        float incl = x + (w > 0 ? wsum[w - 1] : 0.0f);
+        float excl = incl - local;
+        if (threadIdx.x == 0) {
+            u64 st = rng[0];
+            rng[0] = st + 1;
+            u64 r = splitmix64(st);
+            s_u = (float)((r >> 40) * (1.0 / 16777216.0)) * wsum[nw - 1];
+        }
+        __syncthreads();
+        float u = s_u;
+        if (u >= excl && u < incl && b0 < b1) {
+            float acc = excl;
+            int pick = b1 - 1;
+            for (int i = b0; i < b1; ++i) {
+                acc += __expf((logits[i] - mx) * inv_t);
+                if (acc > u) { pick = i; break; }
+            }
+            s_idx = pick;
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        int pos = d_pos[0];
+        d_tok[0] = s_idx;
+        gen[pos] = s_idx;
+        d_pos[0] = pos + 1;
+    }
+}
+
 // out[h][d] = sum_s acc_s exp(m_s - M) / (exp(sink - M) + sum_s l_s exp(m_s - M)) * sigmoid(gate)
 extern "C" __global__ void attn_combine(const float* part_ml, const float* part_acc, const float* sinks,
                                         const float* gate, float* out, int nsplit) {
