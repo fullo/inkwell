@@ -228,6 +228,7 @@ pub enum Ev {
 
 pub struct Job {
     prompt: String,
+    model: String,
     max_tokens: usize,
     temp: f32,
     top_p: f32,
@@ -349,8 +350,7 @@ impl<'a> OutParser<'a> {
     }
 }
 
-fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Result<()> {
-    let toks = tok.encode(&job.prompt);
+fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: Vec<u32>) -> Result<()> {
     if toks.len() + 1 >= eng.max_ctx {
         return Err(anyhow!(
             "prompt of {} tokens does not fit the context of {}",
@@ -541,25 +541,56 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Resu
     Ok(())
 }
 
-fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>) {
-    let setup = || -> Result<(Engine, Tokenizer)> {
-        let tok = Tokenizer::load(g)?;
-        let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
-        eng.set_sampling(1.0, 42)?;
-        eng.capture()?;
-        Ok((eng, tok))
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum Mode {
+    Fast,
+    Precise,
+}
+
+/// The two weight files the server can run, one at a time in VRAM.
+pub struct Models {
+    pub fast: &'static Gguf,
+    pub precise: Option<&'static Gguf>,
+    pub ctx_fast: usize,
+    pub ctx_precise: usize,
+    /// "auto", "fast" or "precise"
+    pub policy: String,
+}
+
+impl Models {
+    /// Precise weights whenever the conversation fits their context (the KV is compressed first, see
+    /// INKLING_KV); fast weights for the longer ones. A model name asking for a mode wins.
+    fn choose(&self, job: &Job, n_prompt: usize) -> Mode {
+        let name = job.model.to_lowercase();
+        let forced = if name.contains("precis") { Some(Mode::Precise) } else if name.contains("fast") || name.contains("veloc") { Some(Mode::Fast) } else { None };
+        let want = forced.unwrap_or(match self.policy.as_str() {
+            "fast" => Mode::Fast,
+            "precise" => Mode::Precise,
+            _ => {
+                let need = n_prompt + job.max_tokens.min(8192);
+                if need <= self.ctx_precise { Mode::Precise } else { Mode::Fast }
+            }
+        });
+        if want == Mode::Precise && self.precise.is_none() { Mode::Fast } else { want }
+    }
+}
+
+struct Loaded {
+    mode: Mode,
+    eng: Engine,
+    sess: Session,
+}
+
+fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64, usize)>) -> Result<Loaded> {
+    let t = Instant::now();
+    let (g, ctx) = match mode {
+        Mode::Fast => (models.fast, models.ctx_fast),
+        Mode::Precise => (models.precise.ok_or_else(|| anyhow!("no precise model"))?, models.ctx_precise),
     };
-    let (eng, tok) = match setup() {
-        Ok(x) => {
-            let _ = ready.send(Ok(()));
-            x
-        }
-        Err(e) => {
-            let _ = ready.send(Err(format!("{e:#}")));
-            return;
-        }
-    };
-    let disk = disk.map(|(dir, max_bytes, min_tokens)| {
+    let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
+    eng.set_sampling(1.0, 42)?;
+    eng.capture()?;
+    let disk = disk.clone().map(|(dir, max_bytes, min_tokens)| {
         let _ = std::fs::create_dir_all(&dir);
         let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
         let sig = eng.kv_signature(&model_id);
@@ -567,15 +598,57 @@ fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<
         eprintln!("cache KV su disco: {} ({} file utilizzabili)", dir.display(), entries.len());
         DiskCache { dir, max_bytes, min_tokens, sig, entries }
     });
-    let mut sess = Session {
-        cached: Vec::new(),
-        snap_at: [0, 0],
-        disk,
+    eprintln!("modalità {mode:?} pronta in {:.1}s (contesto {ctx})", t.elapsed().as_secs_f64());
+    Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk } })
+}
+
+fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>) {
+    let tok = match Tokenizer::load(models.fast) {
+        Ok(t) => t,
+        Err(e) => {
+            let _ = ready.send(Err(format!("{e:#}")));
+            return;
+        }
+    };
+    let first = if models.precise.is_some() && models.policy != "fast" { Mode::Precise } else { Mode::Fast };
+    let mut cur = match load_mode(&models, first, &disk) {
+        Ok(l) => {
+            let _ = ready.send(Ok(()));
+            Some(l)
+        }
+        Err(e) => {
+            let _ = ready.send(Err(format!("{e:#}")));
+            return;
+        }
     };
     for job in rx {
-        if let Err(e) = run_job(&eng, &tok, &mut sess, &job) {
-            sess.cached.clear();
-            sess.snap_at = [0, 0];
+        let toks = tok.encode(&job.prompt);
+        let mut want = models.choose(&job, toks.len());
+        // a conversation that continues on the fast weights stays there (no reload, the cache is reused)
+        if let Some(l) = &cur {
+            if l.mode == Mode::Fast && want == Mode::Precise && !job.model.to_lowercase().contains("precis") {
+                let shared = common_prefix(&l.sess.cached, &toks);
+                if shared >= 4096 {
+                    want = Mode::Fast;
+                }
+            }
+        }
+        if cur.as_ref().map(|l| l.mode) != Some(want) {
+            // free the VRAM of the current weights before loading the others
+            cur = None;
+            match load_mode(&models, want, &disk) {
+                Ok(l) => cur = Some(l),
+                Err(e) => {
+                    let _ = job.tx.send(Ev::Error(format!("cambio di modalità fallito: {e:#}")));
+                    cur = load_mode(&models, Mode::Fast, &disk).ok();
+                    continue;
+                }
+            }
+        }
+        let l = cur.as_mut().unwrap();
+        if let Err(e) = run_job(&l.eng, &tok, &mut l.sess, &job, toks) {
+            l.sess.cached.clear();
+            l.sess.snap_at = [0, 0];
             let _ = job.tx.send(Ev::Error(format!("{e:#}")));
         }
     }
@@ -668,6 +741,7 @@ struct Ctx {
 
 struct Params {
     prompt: String,
+    model: String,
     max_tokens: usize,
     temp: f32,
     top_p: f32,
@@ -680,6 +754,7 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
     let cancel = Arc::new(AtomicBool::new(false));
     let job = Job {
         prompt: p.prompt,
+        model: p.model,
         max_tokens: p.max_tokens,
         temp: p.temp,
         top_p: p.top_p,
@@ -729,6 +804,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
     )?;
     let p = Params {
         prompt,
+        model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body
             .get("max_completion_tokens")
             .or(body.get("max_tokens"))
@@ -931,6 +1007,7 @@ fn ollama(
         .unwrap_or(-1);
     let p = Params {
         prompt,
+        model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: if num_predict > 0 {
             num_predict as usize
         } else {
@@ -1100,11 +1177,22 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
             (Get, "/v1/models") => boxed(json_response(
                 200,
                 &json!({"object": "list", "data": [
-                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx}]}),
+                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx},
+                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx},
+                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx}]}),
             )),
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
             (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
-            (Get, "/api/tags") => boxed(json_response(200, &json!({"models": [model_info(g)]}))),
+            (Get, "/api/tags") => {
+                let mut fast = model_info(g);
+                fast["name"] = json!(format!("{MODEL_NAME}-fast:latest"));
+                fast["model"] = fast["name"].clone();
+                let mut precise = model_info(g);
+                precise["name"] = json!(format!("{MODEL_NAME}-precise:latest"));
+                precise["model"] = precise["name"].clone();
+                precise["details"]["quantization_level"] = json!("UD-Q4_K_XL");
+                boxed(json_response(200, &json!({"models": [model_info(g), fast, precise]})))
+            }
             (Get, "/api/ps") => boxed(json_response(200, &json!({"models": [model_info(g)]}))),
             (Post, "/api/show") => {
                 let mut v = model_info(g);
@@ -1137,11 +1225,21 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
     let _ = req.respond(cors(r));
 }
 
-pub fn serve(g: &'static Gguf, host: &str, port: u16, ctx_len: usize, effort: f32, disk: Option<(std::path::PathBuf, u64, usize)>) -> Result<()> {
+pub fn serve(
+    models: Models,
+    host: &str,
+    port: u16,
+    effort: f32,
+    disk: Option<(std::path::PathBuf, u64, usize)>,
+) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
-    std::thread::spawn(move || worker(g, ctx_len, jrx, rtx, disk));
+    let g = models.fast;
+    let ctx_len = models.ctx_fast.max(models.ctx_precise);
+    let has_precise = models.precise.is_some();
+    std::thread::spawn(move || worker(models, jrx, rtx, disk));
     rrx.recv()?.map_err(|e| anyhow!(e))?;
+    let _ = has_precise;
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
     let ctx = Arc::new(Ctx {
         jobs: Mutex::new(jtx),

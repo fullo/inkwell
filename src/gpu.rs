@@ -138,6 +138,48 @@ fn skip_kernel(name: &str) -> bool {
     !list.is_empty() && list.iter().any(|s| name.starts_with(s.as_str()))
 }
 
+/// Every device and pinned host allocation of the engine (raw pointers), freed when the Engine is dropped,
+/// so that another Engine (other weights) fits afterwards. One Engine exists at a time.
+static ALLOCS: std::sync::Mutex<Vec<(u64, bool)>> = std::sync::Mutex::new(Vec::new());
+
+trait Tracked {
+    fn tracked(self) -> u64;
+}
+
+impl Tracked for u64 {
+    fn tracked(self) -> u64 {
+        ALLOCS.lock().unwrap().push((self, false));
+        self
+    }
+}
+
+fn track_host(p: u64) {
+    ALLOCS.lock().unwrap().push((p, true));
+}
+
+impl Drop for Engine {
+    fn drop(&mut self) {
+        let _ = self.stream.synchronize();
+        self.graph = None;
+        self.pgraphs.borrow_mut().clear();
+        let list: Vec<(u64, bool)> = std::mem::take(&mut *ALLOCS.lock().unwrap());
+        let _ = self._ctx.bind_to_thread();
+        for (p, host) in list {
+            unsafe {
+                if host {
+                    let _ = sys::cuMemFreeHost(p as *mut std::ffi::c_void);
+                } else {
+                    let _ = sys::cuMemFree_v2(p);
+                }
+            }
+        }
+        let _ = self.stream.synchronize();
+        if let Ok((free, _)) = self._ctx.mem_get_info() {
+            eprintln!("VRAM rilasciata: {:.2} GiB liberi", free as f64 / 1073741824.0);
+        }
+    }
+}
+
 /// type codes of the device-side dequantizers (enum in kernels.cu)
 fn type_code(t: GgmlType) -> i32 {
     match t {
@@ -522,7 +564,7 @@ impl Engine {
             } * n_full;
             let ring = if let KvMode::Mix(r) = kv_mode { r.max(PT).min(max_ctx) * 2176 * n_full } else { 0 };
             let swa_kv = (cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2)) * (cfg.n_swa + PT) * 4096;
-            let reserve = per_tok * max_ctx + ring + swa_kv + (900 << 20);
+            let reserve = per_tok * max_ctx + ring + swa_kv + (1400 << 20);
             let (free, _) = ctx.mem_get_info()?;
             let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
             let mut set = std::collections::HashSet::new();
@@ -571,12 +613,13 @@ impl Engine {
             let data = g.data(t);
             let dev = if host_set.contains(&t.name) {
                 let host = unsafe { result::malloc_host(data.len(), 0x02) }? as *mut u8;
+                track_host(host as u64);
                 unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), host, data.len()) };
                 let mut dptr: sys::CUdeviceptr = 0;
                 unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, host as *mut std::ffi::c_void, 0) }.result()?;
                 dptr
             } else {
-                stream.clone_htod(data)?.leak()
+                stream.clone_htod(data)?.leak().tracked()
             };
             uploaded.set(uploaded.get() + data.len());
             let cols = t.dims[0] as usize;
@@ -601,6 +644,7 @@ impl Engine {
             let t = g.tensor("token_embd.weight")?;
             let data = g.data(t);
             let host = unsafe { result::malloc_host(data.len(), 0x02 /* CU_MEMHOSTALLOC_DEVICEMAP */) }? as *mut u8;
+            track_host(host as u64);
             unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), host, data.len()) };
             let mut dptr: sys::CUdeviceptr = 0;
             unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, host as *mut std::ffi::c_void, 0) }.result()?;
@@ -699,7 +743,7 @@ impl Engine {
             } else {
                 crate::model::W::from_tensor(g, g.tensor(&format!("blk.{il}.loop_msg_query.weight"))?).to_f32()
             };
-            let query = stream.clone_htod(&q)?.leak();
+            let query = stream.clone_htod(&q)?.leak().tracked();
             loops.push(GLoop {
                 down,
                 gain,
@@ -713,7 +757,7 @@ impl Engine {
             t0.elapsed()
         );
 
-        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak()) };
+        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
         let f = |n: usize| alloc(4 * n);
         let kvd = cfg.n_head_kv * cfg.head_dim;
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
@@ -765,7 +809,7 @@ impl Engine {
                 } else if r8 > 0 {
                     blobs.extend([(k8, r8 * nkv * 128), (v8, r8 * nkv * 128), (k8s, r8 * nkv * 8), (v8s, r8 * nkv * 8)]);
                 }
-                (0, 0, stream.clone_htod(&desc)?.leak())
+                (0, 0, stream.clone_htod(&desc)?.leak().tracked())
             } else {
                 let (kc, vc) = (alloc(2 * cache_len * kvd)?, alloc(2 * cache_len * kvd)?);
                 if layers[phys].swa {
@@ -883,7 +927,7 @@ impl Engine {
                     maxc = maxc.max(wt.cols);
                 }
                 let n = tab.len() / 8;
-                let dev = stream.clone_htod(&tab)?.leak();
+                let dev = stream.clone_htod(&tab)?.leak().tracked();
                 if sep {
                     l.jobs_sep = (dev, n, cta)
                 } else {
@@ -919,7 +963,7 @@ impl Engine {
                 cta += wt.rows.div_ceil(qrpc);
             }
             let n = tab.len() / 8;
-            Ok((stream.clone_htod(&tab)?.leak(), n, cta))
+            Ok((stream.clone_htod(&tab)?.leak().tracked(), n, cta))
         };
         let xs32 = (d / 32 * 4) as u64;
         for l in layers.iter_mut() {

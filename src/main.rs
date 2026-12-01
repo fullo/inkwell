@@ -131,17 +131,28 @@ fn main() -> Result<()> {
         )))?));
         gpu::setup_cuda_path();
         let effort = server_effort(&get("effort", "medium"));
-        return server::serve(
-            g,
-            &get("host", "127.0.0.1"),
-            get("port", "8085").parse()?,
-            get("ctx", "131072").parse()?,
-            effort,
-            {
-                let gb: f64 = get("kv-cache-gb", "40").parse()?;
-                (gb > 0.0).then(|| (PathBuf::from(get("kv-cache-dir", r"F:\GitHub\Inference\kvcache")), (gb * 1073741824.0) as u64, get("kv-cache-min", "8192").parse().unwrap_or(8192)))
-            },
-        );
+        let precise_path = PathBuf::from(get("model-precise", r"F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf"));
+        let precise: Option<&'static gguf::Gguf> = if precise_path.exists() && get("mode", "auto") != "fast" {
+            Some(Box::leak(Box::new(gguf::Gguf::open(&precise_path)?)))
+        } else {
+            None
+        };
+        let models = server::Models {
+            fast: g,
+            precise,
+            ctx_fast: get("ctx", "204800").parse()?,
+            ctx_precise: get("ctx-precise", "65536").parse()?,
+            policy: get("mode", "auto"),
+        };
+        let gb: f64 = get("kv-cache-gb", "40").parse()?;
+        let disk = (gb > 0.0).then(|| {
+            (
+                PathBuf::from(get("kv-cache-dir", r"F:\GitHub\Inference\kvcache")),
+                (gb * 1073741824.0) as u64,
+                get("kv-cache-min", "8192").parse().unwrap_or(8192),
+            )
+        });
+        return server::serve(models, &get("host", "127.0.0.1"), get("port", "8085").parse()?, effort, disk);
     }
     if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {
         // ppl --corpus DIR --n N [--kv MODE] [--save F] [--ref F] | niah --corpus DIR --ctx N [--depths a,b,c] [--kv MODE]
@@ -468,7 +479,7 @@ fn main() -> Result<()> {
                 .map(|s| s.trim().parse())
                 .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(128);
-            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 8192)?;
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, std::env::var("INKLING_CTX").ok().and_then(|v| v.parse().ok()).unwrap_or(8192))?;
             eng.capture()?;
             let (out, tpp, ttg) = eng.generate(&toks, n_gen)?;
             println!(

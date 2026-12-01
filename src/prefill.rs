@@ -54,7 +54,7 @@ pub struct PBufs {
 
 impl PBufs {
     pub fn new(stream: &Arc<CudaStream>, c: &Config) -> Result<Self> {
-        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak()) };
+        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
         let f = |n: usize| alloc(4 * n * PT);
         let d = c.n_embd;
         let kvd = c.n_head_kv * c.head_dim;
@@ -892,7 +892,7 @@ impl Engine {
     /// Teacher-forced evaluation: NLL of every next token and the argmax at every position.
     pub fn eval_nll(&self, toks: &[u32]) -> Result<(Vec<f32>, Vec<u32>)> {
         let n = toks.len();
-        let alloc = |bytes: usize| -> Result<u64> { Ok(self.stream.alloc_zeros::<u8>(bytes.max(4))?.leak()) };
+        let alloc = |bytes: usize| -> Result<u64> { Ok(self.stream.alloc_zeros::<u8>(bytes.max(4))?.leak().tracked()) };
         let lbuf = alloc(64 * self.output.rows * 4)?;
         let mut targets: Vec<i32> = toks[1..].iter().map(|&x| x as i32).collect();
         targets.push(0);
