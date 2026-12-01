@@ -14,6 +14,122 @@ __device__ __forceinline__ void mma16816(float* c, const u32* a, u32 b0, u32 b1)
         : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3])
         : "r"(a[0]), "r"(a[1]), "r"(a[2]), "r"(a[3]), "r"(b0), "r"(b1));
 }
+// two-pass sampler over the vocabulary. pass 1 (grid LS_CTAS x 256): softcap in place, per-CTA max / argmax.
+#define LS_CTAS 96
+extern "C" __global__ void lsamp1(float* logits, int n, float cap, float* part_max, int* part_idx) {
+    __shared__ float bv[8];
+    __shared__ int bi[8];
+    int per = (n + gridDim.x - 1) / gridDim.x;
+    int b0 = blockIdx.x * per, b1 = min(n, b0 + per);
+    float best = -1e30f;
+    int bidx = b0;
+    for (int i = b0 + threadIdx.x; i < b1; i += blockDim.x) {
+        float v = logits[i];
+        if (cap > 0.0f) { v = cap * tanhf(v / cap); logits[i] = v; }
+        if (v > best) { best = v; bidx = i; }
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        float ov = __shfl_xor_sync(0xffffffffu, best, o);
+        int oi = __shfl_xor_sync(0xffffffffu, bidx, o);
+        if (ov > best || (ov == best && oi < bidx)) { best = ov; bidx = oi; }
+    }
+    int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    if (lane == 0) { bv[w] = best; bi[w] = bidx; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int k = 1; k < (int)(blockDim.x >> 5); ++k)
+            if (bv[k] > best || (bv[k] == best && bi[k] < bidx)) { best = bv[k]; bidx = bi[k]; }
+        part_max[blockIdx.x] = best;
+        part_idx[blockIdx.x] = bidx;
+    }
+}
+// pass 2 (grid LS_CTAS x 256): per-CTA sum of exp((l - gmax)/temp) (skipped when greedy)
+extern "C" __global__ void lsamp2(const float* logits, int n, const float* temp_p, const float* part_max, float* part_sum) {
+    __shared__ float red[32];
+    __shared__ float gmax;
+    float temp = temp_p[0];
+    if (temp <= 0.0f) return;
+    if (threadIdx.x == 0) {
+        float m = -1e30f;
+        for (int k = 0; k < (int)gridDim.x; ++k) m = fmaxf(m, part_max[k]);
+        gmax = m;
+    }
+    __syncthreads();
+    int per = (n + gridDim.x - 1) / gridDim.x;
+    int b0 = blockIdx.x * per, b1 = min(n, b0 + per);
+    float s = 0.0f, it = 1.0f / temp;
+    for (int i = b0 + threadIdx.x; i < b1; i += blockDim.x) s += __expf((logits[i] - gmax) * it);
+    s = block_sum(s, red);
+    if (threadIdx.x == 0) part_sum[blockIdx.x] = s;
+}
+// pass 3 (1 CTA of 256): pick the CTA chunk, then the token inside it; write token, gen[pos], pos++
+extern "C" __global__ void lsamp3(const float* logits, int n, const float* temp_p, u64* rng, const float* part_max,
+                                  const int* part_idx, const float* part_sum, int nparts, int* d_tok, int* d_pos, int* gen) {
+    __shared__ int s_pick;
+    __shared__ float s_base, s_u, gmax;
+    __shared__ int s_chunk;
+    float temp = temp_p[0];
+    if (threadIdx.x == 0) {
+        float m = -1e30f;
+        int idx = 0;
+        for (int k = 0; k < nparts; ++k)
+            if (part_max[k] > m) { m = part_max[k]; idx = part_idx[k]; }
+        gmax = m;
+        s_pick = idx;
+        if (temp > 0.0f) {
+            float z = 0.0f;
+            for (int k = 0; k < nparts; ++k) z += part_sum[k];
+            u64 st = rng[0];
+            rng[0] = st + 1;
+            float u = (float)((splitmix64(st) >> 40) * (1.0 / 16777216.0)) * z;
+            float acc = 0.0f;
+            int c = nparts - 1;
+            for (int k = 0; k < nparts; ++k) {
+                if (acc + part_sum[k] > u) { c = k; break; }
+                acc += part_sum[k];
+            }
+            s_chunk = c;
+            s_base = acc;
+            s_u = u;
+        }
+    }
+    __syncthreads();
+    if (temp > 0.0f) {
+        // the chunk is scanned by one warp: prefix sums of 32-element strips
+        int per = (n + nparts - 1) / nparts;
+        int b0 = s_chunk * per, b1 = min(n, b0 + per);
+        if (threadIdx.x < 32) {
+            int lane = threadIdx.x;
+            float it = 1.0f / temp, acc = s_base;
+            int pick = b1 - 1;
+            bool found = false;
+            for (int base = b0; base < b1 && !found; base += 32) {
+                int i = base + lane;
+                float e = i < b1 ? __expf((logits[i] - gmax) * it) : 0.0f;
+                float x = e;
+                for (int o = 1; o < 32; o <<= 1) {
+                    float y = __shfl_up_sync(0xffffffffu, x, o);
+                    if (lane >= o) x += y;
+                }
+                unsigned hit = __ballot_sync(0xffffffffu, i < b1 && acc + x > s_u);
+                if (hit) {
+                    pick = base + __ffs(hit) - 1;
+                    found = true;
+                }
+                acc += __shfl_sync(0xffffffffu, x, 31);
+            }
+            if (lane == 0) s_pick = pick;
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        int pos = d_pos[0];
+        d_tok[0] = s_pick;
+        gen[pos] = s_pick;
+        d_pos[0] = pos + 1;
+    }
+}
+
 __device__ __forceinline__ u32 pack_h2(float a, float b) { return (u32)f2h(a) | ((u32)f2h(b) << 16); }
 
 extern "C" __global__ void __launch_bounds__(192) attn_tc_b(

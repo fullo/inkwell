@@ -51,6 +51,21 @@ pub fn setup_cuda_path() {
     }
 }
 
+/// Prepend `griddepcontrol.wait; griddepcontrol.launch_dependents;` to every extern "C" kernel body.
+fn inject_pdl(src: &str) -> String {
+    let mut out = String::with_capacity(src.len() + 16384);
+    out += "#define PDL_ENTRY asm volatile(\"griddepcontrol.wait;\" ::: \"memory\"); asm volatile(\"griddepcontrol.launch_dependents;\");\n";
+    let mut rest = src;
+    while let Some(i) = rest.find("extern \"C\" __global__") {
+        let j = i + rest[i..].find('{').unwrap();
+        out += &rest[..=j];
+        out += " PDL_ENTRY ";
+        rest = &rest[j + 1..];
+    }
+    out += rest;
+    out
+}
+
 fn tables_cuda() -> String {
     fn arr<T: std::fmt::Display>(name: &str, ty: &str, v: &[T], hex: bool) -> String {
         let body: Vec<String> = v
@@ -236,6 +251,7 @@ struct Bufs {
     part_acc: u64,
     rng: u64,
     temp_d: u64,
+    lsbuf: u64,
     logits: u64,
     tok: u64,
     pos: u64,
@@ -263,6 +279,7 @@ pub struct Engine {
     graph: Option<CudaGraph>,
     /// sampling temperature baked into the graph (<= 0: greedy)
     pub temp: f32,
+    pdl: bool,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -290,6 +307,7 @@ impl Engine {
             KERNELS8,
             KERNELS9
         );
+        let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
             cudarc::nvrtc::CompileOptions {
@@ -385,6 +403,9 @@ impl Engine {
             "nll_rows",
             "attn_flash_b",
             "attn_tc_b",
+            "lsamp1",
+            "lsamp2",
+            "lsamp3",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -700,6 +721,7 @@ impl Engine {
             part_acc: f(cfg.n_head * 64 * 128)?,
             rng: alloc(8)?,
             temp_d: f(1)?,
+            lsbuf: f(3 * 96)?,
             logits: f(output.rows)?,
             tok: alloc(4)?,
             pos: alloc(4)?,
@@ -850,6 +872,7 @@ impl Engine {
             max_ctx,
             graph: None,
             temp: 0.0,
+            pdl: std::env::var_os("INKLING_NO_PDL").is_none(),
             hist_all,
             hist_bytes,
             snaps,
@@ -909,9 +932,43 @@ impl Engine {
             let e = p.as_mut().unwrap().entry(key).or_insert((0, 0.0));
             e.0 += 1;
             e.1 += dt;
+        } else if self.pdl {
+            drop(lb);
+            self.raw_launch(f, (grid.0, grid.1, 1), block, smem, args)?;
         } else {
             unsafe { lb.launch(cfg) }?;
         }
+        Ok(())
+    }
+
+    /// Launch with programmatic dependent launch: the next kernel may be scheduled while this one drains;
+    /// every kernel starts with griddepcontrol.wait (PDL_ENTRY), so it still sees all the previous writes.
+    fn raw_launch(&self, f: &CudaFunction, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        let mut store: Vec<u64> = args
+            .iter()
+            .map(|a| match *a {
+                A::P(v) => v,
+                A::L(v) => v as u64,
+                A::I(v) => v as u32 as u64,
+                A::F(v) => v.to_bits() as u64,
+            })
+            .collect();
+        let mut ptrs: Vec<*mut std::ffi::c_void> = store.iter_mut().map(|v| v as *mut u64 as *mut std::ffi::c_void).collect();
+        let mut attr: sys::CUlaunchAttribute = unsafe { std::mem::zeroed() };
+        attr.id = sys::CUlaunchAttributeID::CU_LAUNCH_ATTRIBUTE_PROGRAMMATIC_STREAM_SERIALIZATION;
+        attr.value.programmaticStreamSerializationAllowed = 1;
+        let mut cfg: sys::CUlaunchConfig = unsafe { std::mem::zeroed() };
+        cfg.gridDimX = grid.0;
+        cfg.gridDimY = grid.1;
+        cfg.gridDimZ = grid.2;
+        cfg.blockDimX = block;
+        cfg.blockDimY = 1;
+        cfg.blockDimZ = 1;
+        cfg.sharedMemBytes = smem;
+        cfg.hStream = self.stream.cu_stream();
+        cfg.attrs = &mut attr;
+        cfg.numAttrs = 1;
+        unsafe { sys::cuLaunchKernelEx(&cfg, f.cu_function(), ptrs.as_mut_ptr(), std::ptr::null_mut()) }.result()?;
         Ok(())
     }
 
@@ -936,6 +993,10 @@ impl Engine {
                 A::L(v) => lb.arg(v),
                 A::F(v) => lb.arg(v),
             };
+        }
+        if self.pdl {
+            drop(lb);
+            return self.raw_launch(f, grid, block, 0, args);
         }
         let cfg = LaunchConfig {
             grid_dim: grid,
@@ -2094,6 +2155,31 @@ impl Engine {
     fn sample_kernel(&self) -> Result<()> {
         let b = &self.b;
         let c = &self.cfg;
+        if std::env::var_os("INKLING_SAMPLE_V1").is_none() {
+            let parts = 96usize;
+            let (pm, pi, ps) = (b.lsbuf, b.lsbuf + 4 * parts as u64, b.lsbuf + 8 * parts as u64);
+            self.launch("lsamp1", (parts as u32, 1), 256, 0, &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(pm), A::P(pi)])?;
+            self.launch("lsamp2", (parts as u32, 1), 256, 0, &[A::P(b.logits), A::I(c.n_vocab as i32), A::P(b.temp_d), A::P(pm), A::P(ps)])?;
+            return self.launch(
+                "lsamp3",
+                (1, 1),
+                256,
+                0,
+                &[
+                    A::P(b.logits),
+                    A::I(c.n_vocab as i32),
+                    A::P(b.temp_d),
+                    A::P(b.rng),
+                    A::P(pm),
+                    A::P(pi),
+                    A::P(ps),
+                    A::I(parts as i32),
+                    A::P(b.tok),
+                    A::P(b.pos),
+                    A::P(b.gen_buf),
+                ],
+            );
+        }
         self.launch(
             "logits_sample",
             (1, 1),
