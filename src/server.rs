@@ -546,7 +546,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if tool_called && reason == "stop" {
         reason = "tool_calls";
     }
-    crate::telemetry::end_request(reason, t1.elapsed().as_secs_f64());
+    crate::telemetry::end_request(reason, t1.elapsed().as_secs_f64(), n);
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),

@@ -231,12 +231,39 @@ pub fn token(fed: u32, pos: usize, tr: Option<&crate::gpu::TokenTrace>, tok: &cr
             }
         }
     }
-    let alts = tr.alt_ids.iter().zip(&tr.alt_p).map(|(&id, &p)| (tok.decode(&[id]), p)).collect();
+    let alts = tr.alt_ids.iter().zip(&tr.alt_p).map(|(&id, &p)| (token_text(tok, id), p)).collect();
     c.token_seq += 1;
     let seq = c.token_seq;
-    c.tokens.push_back(TokenRec { seq, pos, text: tok.decode(&[fed]), ids, w, alts, pcie_bytes: pcie });
+    c.tokens.push_back(TokenRec { seq, pos, text: token_text(tok, fed), ids, w, alts, pcie_bytes: pcie });
     while c.tokens.len() > KEEP_TOKENS {
         c.tokens.pop_front();
+    }
+}
+
+/// A token as text; a token holding only part of a UTF-8 character shows its bytes (<0xE2>) instead of "\u{fffd}".
+fn token_text(tok: &crate::tokenizer::Tokenizer, id: u32) -> String {
+    let b = tok.token_bytes(id);
+    match std::str::from_utf8(&b) {
+        Ok(s) => s.to_string(),
+        Err(_) => {
+            let s = String::from_utf8_lossy(&b);
+            let mut out = String::new();
+            let mut i = 0;
+            // keep the valid part, show the bytes of the invalid ones
+            for ch in s.chars() {
+                if ch == '\u{fffd}' {
+                    let n = std::str::from_utf8(&b[i..]).err().and_then(|e| e.error_len()).unwrap_or(b.len() - i).max(1);
+                    for x in &b[i..i + n] {
+                        out += &format!("<0x{x:02X}>");
+                    }
+                    i += n;
+                } else {
+                    out.push(ch);
+                    i += ch.len_utf8();
+                }
+            }
+            out
+        }
     }
 }
 
@@ -255,11 +282,12 @@ pub fn pace(cancel: &AtomicBool) {
     }
 }
 
-pub fn end_request(reason: &str, decode_s: f64) {
+pub fn end_request(reason: &str, decode_s: f64, gen_tokens: usize) {
     let mut c = lock();
     let c = &mut *c;
     if let Some(mut r) = c.req.take() {
         r.decode_s = decode_s;
+        r.gen_tokens = gen_tokens;
         r.reason = reason.to_string();
         let v = request_json(&r, false);
         c.done.push_front(v);
@@ -272,7 +300,8 @@ pub fn end_request(reason: &str, decode_s: f64) {
 }
 
 pub fn failed(msg: &str) {
-    end_request(&format!("error: {msg}"), 0.0);
+    let n = lock().req.as_ref().map_or(0, |r| r.gen_tokens);
+    end_request(&format!("error: {msg}"), 0.0, n);
 }
 
 fn request_json(r: &Request, live: bool) -> Value {
