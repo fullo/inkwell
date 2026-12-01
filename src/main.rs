@@ -18,7 +18,7 @@ const USAGE: &str = "uso:
   inkling chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkling gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkling tokenize TESTO [--model F]
-  inkling serve [--host H] [--port 8085] [--ctx 16384] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkling serve [--host H] [--port 8085] [--ctx 131072] [--kv mix|q8|q4|f16] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -47,6 +47,8 @@ fn parse_flags(args: &[String]) -> (std::collections::HashMap<String, String>, V
 fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let (f, rest) = parse_flags(args);
     let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+    // SAFETY: before any other thread starts
+    unsafe { std::env::set_var("INKLING_KV", get("kv", "mix")) };
     let path = PathBuf::from(get("model", DEFAULT_MODEL));
     let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
     let tok = tokenizer::Tokenizer::load(g)?;
@@ -62,7 +64,7 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
         return Ok(());
     }
     gpu::setup_cuda_path();
-    let ctx: usize = get("ctx", "8192").parse()?;
+    let ctx: usize = get("ctx", "32768").parse()?;
     let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, ctx)?;
     let mut sampler = chat::Sampler::new(
         get("temp", "1.0").parse()?,
@@ -120,6 +122,8 @@ fn main() -> Result<()> {
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+        // SAFETY: before any other thread starts
+        unsafe { std::env::set_var("INKLING_KV", get("kv", "mix")) };
         let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get(
             "model",
             DEFAULT_MODEL,
@@ -130,7 +134,7 @@ fn main() -> Result<()> {
             g,
             &get("host", "127.0.0.1"),
             get("port", "8085").parse()?,
-            get("ctx", "16384").parse()?,
+            get("ctx", "131072").parse()?,
             effort,
         );
     }

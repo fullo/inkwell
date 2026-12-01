@@ -25,7 +25,7 @@ Opzioni: `--model FILE` (default: il blob Unsloth), `--ctx N` (default 8192), `-
 ## Server API (OpenAI e Ollama) e web GUI
 
 ```powershell
-inkling serve --port 8085 --ctx 16384 --effort medium
+inkling serve --port 8085            # default: --ctx 131072 --kv mix --effort medium
 ```
 
 Gira accanto a Ollama (che resta sulla 11434). Endpoint:
@@ -48,7 +48,7 @@ In `~/.pi/agent/models.json` (già aggiunto su TELETRAN-1):
   "baseUrl": "http://127.0.0.1:8085/v1",
   "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
   "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (inkling locale)", "input": ["text"],
-               "reasoning": true, "contextWindow": 16384, "maxTokens": 8192 }]
+               "reasoning": true, "contextWindow": 131072, "maxTokens": 16384 }]
 }
 ```
 
@@ -80,17 +80,32 @@ Misure: `inkling ppl --n 49152 --kv q8 --ref f16.bin` (perplexity teacher-forced
 con accordo top-1 rispetto a un riferimento salvato con `--save`) e `inkling niah --ctx 131072 --kv mix`
 (needle-in-a-haystack a più profondità).
 
-## Risultati (RTX 5060 Ti, stesso file GGUF)
+## Risultati (RTX 5060 Ti)
 
-| | llama.cpp Unsloth b12858 (CUDA) | inkling |
+Velocità (stesso file IQ3_XXS, llama.cpp di Unsloth b12858 come confronto):
+
+| | llama.cpp (CUDA) | inkling |
 |---|---|---|
-| Generazione, contesto corto | 66 token/s | 60–64 token/s |
-| Generazione, contesto 1000–4000 | — | 58 token/s |
-| Prefill, prompt 1000 token | ~78 token/s | **440–470 token/s** |
-| Prefill, prompt 4000 token | — | **400 token/s** |
+| Generazione, contesto corto | 66 token/s | 66-68 token/s |
+| Prefill, 1000 token | ~78 token/s | 430-470 token/s |
+| Prefill, 48K token | — | 440 token/s |
+| Prefill, 128K / 256K token | — | 385 / 313 token/s |
 
-Banda di memoria misurata della scheda: ~420 GB/s. Ogni token in generazione legge ~2,8 GB di pesi,
-quindi il limite teorico della generazione è ~150 token/s.
+Qualità (perplexity teacher-forced su codice; KL contro la reference CPU ~0,0015 per token):
+
+| configurazione | rispetto a | top-1 uguali | ΔNLL |
+|---|---|---|---|
+| pesi UD-Q4_K_XL | UD-Q8_K_XL, 16K | 98,9% | −0,0007 (equivalente) |
+| pesi IQ3_XXS (default) | UD-Q8_K_XL, 16K | 97,1% | +0,0046 |
+| KV 8 bit | KV f16, 48K | 98,9% | +0,0004 |
+| KV mista 8/4 (default) | KV f16, 48K | 98,7% | +0,0005 |
+| KV 4 bit | KV f16, 48K | 98,2% | +0,0017 |
+
+Needle-in-a-haystack (codice e documentazione di llama.cpp, KV mista): 3/3 a 32K, 64K e 128K; 1/1 a 256K.
+Contesto massimo con IQ3 + KV mista: circa 300K token. UD-Q4_K_XL non entra nei 16 GB: con parte degli esperti
+in RAM genera a 15-23 token/s.
+
+Banda di memoria misurata: ~420 GB/s; ogni token legge ~2,8 GB di pesi, quindi il limite teorico è ~150 token/s.
 
 ## Correttezza
 
