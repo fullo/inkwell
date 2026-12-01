@@ -7,6 +7,7 @@ mod quant;
 mod server;
 mod spec;
 mod tables;
+mod telemetry;
 mod tokenizer;
 
 use anyhow::Result;

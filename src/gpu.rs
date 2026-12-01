@@ -26,6 +26,7 @@ const KERNELS8: &str = include_str!("kernels8.cu");
 const KERNELS9: &str = include_str!("kernels9.cu");
 const KERNELS10: &str = include_str!("kernels10.cu");
 const KERNELS11: &str = include_str!("kernels11.cu");
+const KERNELS12: &str = include_str!("kernels12.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -378,6 +379,39 @@ pub struct Engine {
     hist_bytes: usize,
     snaps: [u64; 2],
     prof: std::cell::RefCell<Option<HashMap<String, (usize, f64)>>>,
+    /// telemetry for the teaching console (telemetry.rs); its kernels are recorded only while this is on
+    trace_on: bool,
+    tr: TraceBufs,
+    /// per physical layer: bytes of one expert (gate+up and down), and the part of them kept in pinned host memory
+    pub expert_bytes: Vec<usize>,
+    pub host_expert_bytes: Vec<usize>,
+    /// KV cache type and the VRAM reserved for it (and the attention buffers) at load
+    pub kv_desc: String,
+    pub kv_reserve: usize,
+    /// KV bytes per position of the global-attention visits (all of them together)
+    pub kv_per_tok: usize,
+    /// per physical layer: bytes of the weights that are not experts; and of the output head + final norm
+    pub layer_dense_bytes: Vec<usize>,
+    pub head_bytes: usize,
+}
+
+/// Device buffers of the console's telemetry: the experts and weights chosen at every visit of the last decoded
+/// token, the per-visit expert counts of the prefill, and the top-5 next tokens.
+struct TraceBufs {
+    ids: u64,
+    w: u64,
+    hist_pre: u64,
+    alts: u64,
+}
+
+/// What one decoded token did, read back after the step (see Engine::read_trace).
+pub struct TokenTrace {
+    /// [visit slot][k] expert ids and router weights
+    pub ids: Vec<i32>,
+    pub w: Vec<f32>,
+    /// top-5 next-token candidates and their probabilities
+    pub alt_ids: Vec<u32>,
+    pub alt_p: Vec<f32>,
 }
 
 impl Engine {
@@ -389,7 +423,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -401,7 +435,8 @@ impl Engine {
             KERNELS8,
             KERNELS9,
             KERNELS10,
-            KERNELS11
+            KERNELS11,
+            KERNELS12
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -467,6 +502,9 @@ impl Engine {
             "quant_q8s",
             "gemv_qmulti",
             "router_topk",
+            "route_trace",
+            "route_hist_b",
+            "top_alts",
             "embed_b",
             "mix2_b",
             "ctl_down_b",
@@ -577,6 +615,8 @@ impl Engine {
         // Weight placement: everything in VRAM if it fits next to the KV cache and the buffers; otherwise the
         // experts of the layers visited once per token (outside the loop) move to pinned host memory, read by the
         // kernels over PCIe. Prefill reads each weight once per chunk, so it barely notices.
+        let kv_reserve: usize;
+        let kv_per_tok: usize;
         let host_set: std::collections::HashSet<String> = {
             let kv_mode = KvMode::from_env();
             let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
@@ -588,6 +628,8 @@ impl Engine {
             let ring = if let KvMode::Mix(r) = kv_mode { r.max(PT).min(max_ctx) * 2176 * n_full } else { 0 };
             let swa_kv = (cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2)) * (cfg.n_swa + PT) * 4096;
             let reserve = per_tok * max_ctx + ring + swa_kv + (1400 << 20);
+            kv_reserve = per_tok * max_ctx + ring + swa_kv;
+            kv_per_tok = per_tok;
             let (free, _) = ctx.mem_get_info()?;
             let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
             let mut set = std::collections::HashSet::new();
@@ -631,6 +673,26 @@ impl Engine {
             }
             set
         };
+        let mut expert_bytes = vec![0usize; cfg.n_phys];
+        let mut host_expert_bytes = vec![0usize; cfg.n_phys];
+        for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
+            let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+            if il < cfg.n_phys {
+                expert_bytes[il] += t.size / cfg.n_expert;
+                if host_set.contains(&t.name) {
+                    host_expert_bytes[il] += t.size / cfg.n_expert;
+                }
+            }
+        }
+        let mut layer_dense_bytes = vec![0usize; cfg.n_phys];
+        let mut head_bytes = 0usize;
+        for t in g.tensors.values().filter(|t| !t.name.contains("_exps.weight") && t.name != "token_embd.weight") {
+            match t.name.strip_prefix("blk.").and_then(|r| r.split('.').next()).and_then(|x| x.parse::<usize>().ok()) {
+                Some(il) if il < cfg.n_phys => layer_dense_bytes[il] += t.size,
+                Some(_) => {}
+                None => head_bytes += t.size,
+            }
+        }
         let uploaded = std::cell::Cell::new(0usize);
         let up = |t: &TensorInfo| -> Result<GT> {
             let data = g.data(t);
@@ -792,6 +854,12 @@ impl Engine {
         let hist_all = alloc(hist_bytes)?;
         let snaps = [alloc(hist_bytes)?, alloc(hist_bytes)?];
         let hseq_all = alloc(16 * hist_bytes)?;
+        let tr = TraceBufs {
+            ids: alloc(4 * n_slots * cfg.n_expert_used)?,
+            w: alloc(4 * n_slots * cfg.n_expert_used)?,
+            hist_pre: alloc(4 * n_slots * cfg.n_expert)?,
+            alts: alloc(4 * 10)?,
+        };
         for s in 0..n_slots {
             let hb = hist_all + (4 * hist_per_slot * s) as u64;
             let phys = if s < cfg.n_phys {
@@ -1063,6 +1131,15 @@ impl Engine {
             hist_bytes,
             snaps,
             prof: std::cell::RefCell::new(None),
+            trace_on: false,
+            tr,
+            expert_bytes,
+            host_expert_bytes,
+            kv_desc: format!("{:?}", KvMode::from_env()),
+            kv_reserve,
+            kv_per_tok,
+            layer_dense_bytes,
+            head_bytes,
         })
     }
 
@@ -1715,6 +1792,7 @@ impl Engine {
                 A::F(c.expert_w_scale),
             ],
         )?;
+        self.trace_route(slot)?;
         self.gemv(&l.gate_up, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
         self.launch(
             "moe_situ",
@@ -2144,6 +2222,7 @@ impl Engine {
                 A::P(b.counter),
             ],
         )?;
+        self.trace_route(slot)?;
         let stage = !env_flag("INKWELL_NO_STAGE");
         let rpc: usize = std::env::var("INKWELL_RPC")
             .ok()
@@ -2362,8 +2441,126 @@ impl Engine {
         } else {
             self.mv(&self.output, b.xn, b.logits)?;
         }
+        if self.trace_on {
+            self.launch(
+                "top_alts",
+                (1, 1),
+                1024,
+                0,
+                &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(self.tr.alts)],
+            )?;
+        }
         self.sample_kernel()?;
         Ok(())
+    }
+
+    /// Console telemetry: keep the experts chosen at this visit (decode), recorded only while tracing.
+    fn trace_route(&self, slot: usize) -> Result<()> {
+        if !self.trace_on {
+            return Ok(());
+        }
+        let k = self.cfg.n_expert_used;
+        self.launch(
+            "route_trace",
+            (1, 1),
+            32,
+            0,
+            &[A::P(self.b.ids), A::P(self.b.w), A::P(self.tr.ids), A::P(self.tr.w), A::I(slot as i32), A::I(k as i32)],
+        )
+    }
+
+    /// Console telemetry: count the experts chosen by the `n` (token, expert) pairs of a prefill chunk at a visit.
+    pub(crate) fn trace_prefill(&self, ids: u64, n: usize, slot: usize) -> Result<()> {
+        if !self.trace_on {
+            return Ok(());
+        }
+        let ne = self.cfg.n_expert;
+        self.launch(
+            "route_hist_b",
+            ((n.div_ceil(256) as u32).min(64), 1),
+            256,
+            0,
+            &[A::P(ids), A::I(n as i32), A::I(ne as i32), A::P(self.tr.hist_pre + (4 * ne * slot) as u64)],
+        )
+    }
+
+    /// Turn the console telemetry on or off. The kernels are part of the CUDA graphs, so the graphs are
+    /// recorded again; while it is off, nothing of it runs.
+    pub fn set_trace(&mut self, on: bool) -> Result<()> {
+        if on == self.trace_on {
+            return Ok(());
+        }
+        self.stream.synchronize()?;
+        self.trace_on = on;
+        self.pgraphs.borrow_mut().clear();
+        if self.graph.is_some() {
+            self.graph = None;
+            self.capture()?;
+        }
+        Ok(())
+    }
+
+    pub fn tracing(&self) -> bool {
+        self.trace_on
+    }
+
+    /// Number of layer visits per token (physical layers + the extra passes of the loop).
+    pub fn n_slots(&self) -> usize {
+        self.slots.len()
+    }
+
+    /// The visits in the order a token goes through them: (slot, physical layer, pass, sliding-window attention).
+    pub fn visits(&self) -> Vec<(usize, usize, usize, bool)> {
+        let c = &self.cfg;
+        let n_core = c.core_end - c.core_start;
+        let mut v = Vec::new();
+        for il in 0..c.core_start {
+            v.push((il, il, 0, self.layers[il].swa));
+        }
+        for pass in 0..c.n_passes {
+            for ip in c.core_start..c.core_end {
+                let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
+                v.push((slot, ip, pass, self.layers[ip].swa));
+            }
+        }
+        for il in c.core_end..c.n_phys {
+            v.push((il, il, 0, self.layers[il].swa));
+        }
+        v
+    }
+
+    /// After a decode step (the stream synchronized): what the token just computed did.
+    pub fn read_trace(&self) -> Result<TokenTrace> {
+        let n = self.slots.len() * self.cfg.n_expert_used;
+        let mut ids = vec![0i32; n];
+        let mut w = vec![0f32; n];
+        let mut alts = [0f32; 10];
+        let cs = self.stream.cu_stream();
+        unsafe {
+            result::memcpy_dtoh_async(&mut ids, self.tr.ids, cs)?;
+            result::memcpy_dtoh_async(&mut w, self.tr.w, cs)?;
+            result::memcpy_dtoh_async(&mut alts, self.tr.alts, cs)?;
+        }
+        self.stream.synchronize()?;
+        Ok(TokenTrace {
+            ids,
+            w,
+            alt_ids: alts[..5].iter().map(|x| x.to_bits()).collect(),
+            alt_p: alts[5..].to_vec(),
+        })
+    }
+
+    /// The per-visit expert counts accumulated by the prefill since the last call ([slot][expert]), then zero them.
+    pub fn take_prefill_hist(&self) -> Result<Vec<i32>> {
+        let n = self.slots.len() * self.cfg.n_expert;
+        let mut h = vec![0i32; n];
+        let cs = self.stream.cu_stream();
+        unsafe {
+            result::memcpy_dtoh_async(&mut h, self.tr.hist_pre, cs)?;
+            result::memset_d8_async(self.tr.hist_pre, 0, 4 * n, cs)?;
+        }
+        self.stream.synchronize()?;
+        Ok(h)
     }
 
     /// Softcap + greedy/sampled next token into d_tok, recorded at gen[pos], pos += 1.

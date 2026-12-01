@@ -18,6 +18,7 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const MODEL_NAME: &str = "inkling-2-mini";
 const GUI_HTML: &str = include_str!("gui.html");
+const CONSOLE_HTML: &str = include_str!("console.html");
 
 // ------------------------------------------------------------------------------------------------
 // prompt rendering (the model's chat template, with tools)
@@ -405,6 +406,10 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         sess.cached.truncate(start);
     }
     sess.snap_at = [0, 0];
+    crate::telemetry::begin_request(toks.len(), start, eng.tracing());
+    if eng.tracing() {
+        let _ = eng.take_prefill_hist(); // drop counts of an earlier run that did not finish
+    }
     let gpu_sampling = job.top_p >= 1.0;
     eng.set_sampling_now(job.temp, job.seed)?;
     // checkpoints at the message boundaries of a long prompt, so that a later prompt diverging after any of
@@ -449,6 +454,8 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     };
     let mut next = if gpu_sampling { eng.next_token()? } else { 0 };
     let prefill_s = t0.elapsed().as_secs_f64();
+    let hist = if eng.tracing() { eng.take_prefill_hist()? } else { Vec::new() };
+    crate::telemetry::prefill_done(prefill_s, sess.cached.len(), &hist);
     let t1 = Instant::now();
     let mut parser = OutParser {
         tok,
@@ -471,6 +478,8 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
             next = sampler.sample(&logits);
         }
         n += 1;
+        let fed = next;
+        let fed_pos = sess.cached.len();
         // feed the token (EOS too, so that a following turn continues from a consistent state)
         if gpu_sampling {
             eng.step_next()?;
@@ -507,6 +516,13 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         if gpu_sampling {
             next = eng.next_token()?;
         }
+        // the console: what this token did in the layers (read after the step synchronized), then the pause
+        // of the token-by-token view
+        let tr = if eng.tracing() { eng.read_trace().ok() } else { None };
+        crate::telemetry::token(fed, fed_pos, tr.as_ref(), tok);
+        if tr.is_some() {
+            crate::telemetry::pace(&job.cancel);
+        }
     }
     parser.flush(&job.tx);
     eng.snapshot(1, false)?;
@@ -530,6 +546,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if tool_called && reason == "stop" {
         reason = "tool_calls";
     }
+    crate::telemetry::end_request(reason, t1.elapsed().as_secs_f64(), n);
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),
@@ -587,9 +604,13 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
         Mode::Fast => (models.fast, models.ctx_fast),
         Mode::Precise => (models.precise.ok_or_else(|| anyhow!("no precise model"))?, models.ctx_precise),
     };
+    let mode_name = format!("{mode:?}").to_lowercase();
+    crate::telemetry::loading(&mode_name);
     let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
     eng.set_sampling(1.0, 42)?;
     eng.capture()?;
+    let gname = g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or(MODEL_NAME).to_string();
+    crate::telemetry::engine_ready(&gname, &mode_name, &eng);
     let disk = disk.clone().map(|(dir, max_bytes, min_tokens)| {
         let _ = std::fs::create_dir_all(&dir);
         let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
@@ -653,7 +674,12 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             }
         }
         let l = cur.as_mut().unwrap();
+        // the console's routing kernels go into the graphs only while a console is open
+        if let Err(e) = l.eng.set_trace(crate::telemetry::is_open()) {
+            eprintln!("console telemetry: {e:#}");
+        }
         if let Err(e) = run_job(&l.eng, &tok, &mut l.sess, &job, toks) {
+            crate::telemetry::failed(&format!("{e:#}"));
             l.sess.cached.clear();
             l.sess.snap_at = [0, 0];
             let _ = job.tx.send(Ev::Error(format!("{e:#}")));
@@ -1171,6 +1197,7 @@ fn model_info(g: &Gguf) -> Value {
 fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
     let method = req.method().clone();
     let url = req.url().split('?').next().unwrap_or("").to_string();
+    let query = req.url().split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
     let mut raw = Vec::new();
     let _ = req.as_reader().read_to_end(&mut raw);
     let body = String::from_utf8_lossy(&raw).into_owned();
@@ -1196,6 +1223,20 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 r.add_header(header("Content-Type", "text/html; charset=utf-8"));
                 boxed(r)
             }
+            (Get, "/console") | (Get, "/console.html") => {
+                let mut r = tiny_http::Response::from_data(CONSOLE_HTML.as_bytes().to_vec());
+                r.add_header(header("Content-Type", "text/html; charset=utf-8"));
+                boxed(r)
+            }
+            (Get, "/v1/inkwell/telemetry") | (Get, "/api/inkwell/telemetry") => {
+                let since = query
+                    .split('&')
+                    .find_map(|kv| kv.strip_prefix("since="))
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+                boxed(json_response(200, &crate::telemetry::snapshot(since)))
+            }
+            (Post, "/v1/inkwell/console") | (Post, "/api/inkwell/console") => boxed(json_response(200, &crate::telemetry::configure(&parse()?))),
             (Get, "/health") => boxed(json_response(200, &json!({"status": "ok"}))),
             (Get, "/v1/inkwell/profile") | (Get, "/api/inkwell/profile") => {
                 let mut v = ctx.status.lock().unwrap().clone();

@@ -27,6 +27,7 @@ faster, it keeps 256K tokens of context in 16 GB, and its precise mode stays wit
 - [Models](#models)
 - [Commands and options](#commands-and-options)
 - [Server: OpenAI and Ollama APIs](#server-openai-and-ollama-apis)
+- [Teaching console](#teaching-console)
 - [Modes: fast and precise](#modes-fast-and-precise)
 - [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
 - [For harness authors](#for-harness-authors)
@@ -153,6 +154,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 | `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
 | `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
+| `GET /console` | [teaching console](#teaching-console): expert routing, memory, GPU |
 
 Tool calls follow the model's chat template (`<|content_invoke_tool_json|>`), parsed into OpenAI or Ollama tool
 calls; tool results go back as `tool` messages.
@@ -173,6 +175,38 @@ Clients: any OpenAI-compatible client with base URL `http://127.0.0.1:8085/v1` (
 ```
 
 then `pi --model inkwell/inkling-2-mini --thinking low`.
+
+## Teaching console
+
+Open `http://127.0.0.1:8085/console` (or the **Console** link at the top of the chat) to watch how the engine works
+while it answers. It is meant for learning how a mixture-of-experts model runs, not only for monitoring.
+
+![The teaching console: the path of a token, the expert routing map, memory and GPU](docs/console.png)
+
+- **The path of a token.** Each token goes through 48 visits: layers 0-5, layers 6-17 three times (the loop), then
+  18-23. Visits with global attention and visits whose experts live in RAM are marked; in token-by-token mode each
+  visit lists the 8 experts it chose.
+- **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
+  last request or since the last reset, separately for prefill and generation. Each layer has its favourite experts,
+  which is why keeping only some of them in VRAM works.
+- **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
+  it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
+  their probabilities.
+- **Prefill and generation**, with token/s and an estimate of the memory bandwidth used, against the ~420 GB/s
+  measured on this card.
+- **Memory**: VRAM split into weights, KV cache and other programs; experts in RAM and the PCIe traffic they cause.
+- **GPU**: load, power, temperature, clocks and PCIe, read from the driver (NVML, loaded at run time).
+
+**Cost.** The routing kernels are recorded into the CUDA graphs only while a console polls the server (in the last
+5 s); the graphs are recorded again between requests, so the routing shows from the request after you open the
+page. With the console closed nothing changes. Measured with the console open: generation 56.1 → 55.7 token/s
+(-0.7 %, within noise), prompt reading unchanged.
+
+| endpoint | notes |
+|---|---|
+| `GET /console` | the console page |
+| `GET /v1/inkwell/telemetry?since=N` | everything the page draws, as JSON; tokens newer than `N` only |
+| `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
 
 ## Modes: fast and precise
 
