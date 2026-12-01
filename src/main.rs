@@ -1,18 +1,18 @@
 mod chat;
+mod eval;
 mod gguf;
 mod gpu;
-mod tokenizer;
 mod model;
 mod quant;
 mod server;
 mod tables;
+mod tokenizer;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-const DEFAULT_MODEL: &str =
-    r"F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e";
+const DEFAULT_MODEL: &str = r"F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e";
 
 const USAGE: &str = "uso:
   inkling chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
@@ -52,19 +52,36 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let tok = tokenizer::Tokenizer::load(g)?;
     if cmd == "tokenize" {
         let ids = tok.encode(&rest.join(" "));
-        println!("{}", ids.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+        println!(
+            "{}",
+            ids.iter()
+                .map(|t| t.to_string())
+                .collect::<Vec<_>>()
+                .join(",")
+        );
         return Ok(());
     }
     gpu::setup_cuda_path();
     let ctx: usize = get("ctx", "8192").parse()?;
     let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, ctx)?;
-    let mut sampler = chat::Sampler::new(get("temp", "1.0").parse()?, get("top-p", "1.0").parse()?, get("seed", "42").parse()?);
+    let mut sampler = chat::Sampler::new(
+        get("temp", "1.0").parse()?,
+        get("top-p", "1.0").parse()?,
+        get("seed", "42").parse()?,
+    );
     eng.set_sampling(sampler.temp, get("seed", "42").parse()?)?;
     eng.capture()?;
     let effort: f32 = get("effort", "0.9").parse()?;
     let think = f.contains_key("think");
     match cmd {
-        "chat" => chat::chat(&eng, &tok, &mut sampler, effort, f.get("system").cloned(), think),
+        "chat" => chat::chat(
+            &eng,
+            &tok,
+            &mut sampler,
+            effort,
+            f.get("system").cloned(),
+            think,
+        ),
         "gen" => {
             let prompt = f.get("prompt").cloned().unwrap_or_else(|| rest.join(" "));
             let piece = tokenizer::chat_prompt(&[("user".into(), prompt)], effort);
@@ -103,15 +120,52 @@ fn main() -> Result<()> {
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
-        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get("model", DEFAULT_MODEL)))?));
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get(
+            "model",
+            DEFAULT_MODEL,
+        )))?));
         gpu::setup_cuda_path();
         let effort = server_effort(&get("effort", "medium"));
-        return server::serve(g, &get("host", "127.0.0.1"), get("port", "8085").parse()?, get("ctx", "16384").parse()?, effort);
+        return server::serve(
+            g,
+            &get("host", "127.0.0.1"),
+            get("port", "8085").parse()?,
+            get("ctx", "16384").parse()?,
+            effort,
+        );
+    }
+    if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {
+        // ppl --corpus DIR --n N [--kv MODE] [--save F] [--ref F] | niah --corpus DIR --ctx N [--depths a,b,c] [--kv MODE]
+        let (f, _) = parse_flags(&args[2..]);
+        let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+        if let Some(kv) = f.get("kv") {
+            // SAFETY: before any other thread starts
+            unsafe { std::env::set_var("INKLING_KV", kv) };
+        }
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get("model", DEFAULT_MODEL)))?));
+        gpu::setup_cuda_path();
+        let tok = tokenizer::Tokenizer::load(g)?;
+        let n: usize = get(if cmd == "ppl" { "n" } else { "ctx" }, "32768").parse()?;
+        let corpus_dir = PathBuf::from(get("corpus", r"C:\Users\fullo\.unsloth\llama.cpp"));
+        let text = eval::corpus(&tok, &corpus_dir, n + 512)?;
+        let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, n + 1024)?;
+        if cmd == "ppl" {
+            let save = f.get("save").map(PathBuf::from);
+            let reference = f.get("ref").map(PathBuf::from);
+            return eval::ppl(&eng, &tok, &text, n, save.as_deref(), reference.as_deref());
+        }
+        eng.set_sampling(0.0, 1)?;
+        eng.capture()?;
+        let depths: Vec<f32> = get("depths", "0.1,0.5,0.9").split(',').map(|x| x.parse().unwrap_or(0.5)).collect();
+        return eval::niah(&eng, &tok, &text, n, &depths, server_effort(&get("effort", "low")));
     }
     if let Some(cmd @ ("chat" | "gen" | "tokenize")) = args.get(1).map(String::as_str) {
         return user_command(cmd, &args[2..]);
     }
-    if matches!(args.get(1).map(String::as_str), Some("help" | "--help" | "-h")) {
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("help" | "--help" | "-h")
+    ) {
         println!("{USAGE}");
         return Ok(());
     }
@@ -136,7 +190,10 @@ fn main() -> Result<()> {
             // ref <model> <comma-separated token ids> <n_gen>: CPU reference, greedy decoding
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
             let m = model::Model::load(g)?;
-            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let toks: Vec<u32> = args[3]
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
             let mut st = m.new_state();
             let mut logits = Vec::new();
@@ -151,7 +208,10 @@ fn main() -> Result<()> {
                 idx.sort_by(|&a, &b| logits[b].partial_cmp(&logits[a]).unwrap());
                 let mx = logits[idx[0]];
                 let z: f32 = logits.iter().map(|v| (v - mx).exp()).sum();
-                let top: Vec<String> = idx[..5].iter().map(|&i| format!("{i}:{:.4}", (logits[i] - mx).exp() / z)).collect();
+                let top: Vec<String> = idx[..5]
+                    .iter()
+                    .map(|&i| format!("{i}:{:.4}", (logits[i] - mx).exp() / z))
+                    .collect();
                 println!("step {step}: {}", top.join(" "));
                 let next = idx[0] as u32;
                 out.push(next);
@@ -161,7 +221,13 @@ fn main() -> Result<()> {
                     eprintln!("  decode {:.2?}", t1.elapsed());
                 }
             }
-            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            println!(
+                "generated: {}",
+                out.iter()
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
             Ok(())
         }
         Some("gpu-check") => {
@@ -169,7 +235,10 @@ fn main() -> Result<()> {
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
             let m = model::Model::load(g)?;
-            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let toks: Vec<u32> = args[3]
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
             let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
             if std::env::var("INKLING_NO_GRAPH").is_err() {
@@ -182,8 +251,18 @@ fn main() -> Result<()> {
                 let t = seq[i];
                 let lg = eng.forward_logits(t)?;
                 let lc = m.forward(&mut st, t);
-                let maxdiff = lg.iter().zip(&lc).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
-                let am = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+                let maxdiff = lg
+                    .iter()
+                    .zip(&lc)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0f32, f32::max);
+                let am = |v: &[f32]| {
+                    v.iter()
+                        .enumerate()
+                        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                        .unwrap()
+                        .0
+                };
                 let (ag, ac) = (am(&lg), am(&lc));
                 // KL(cpu || gpu) of the softmax distributions
                 let lse = |v: &[f32]| {
@@ -191,12 +270,19 @@ fn main() -> Result<()> {
                     m + v.iter().map(|x| (x - m).exp()).sum::<f32>().ln()
                 };
                 let (zc, zg) = (lse(&lc), lse(&lg));
-                let kl: f64 = lc.iter().zip(&lg).map(|(c, g)| {
-                    let pc = ((c - zc) as f64).exp();
-                    pc * ((c - zc) as f64 - (g - zg) as f64)
-                }).sum();
-                println!("pos {i:3} tok {t:6}: max|dlogit| {maxdiff:.4}  KL {kl:.5}  p_top cpu {:.4} gpu {:.4}  argmax gpu {ag} cpu {ac}",
-                    ((lc[ac] - zc) as f64).exp(), ((lg[ag] - zg) as f64).exp());
+                let kl: f64 = lc
+                    .iter()
+                    .zip(&lg)
+                    .map(|(c, g)| {
+                        let pc = ((c - zc) as f64).exp();
+                        pc * ((c - zc) as f64 - (g - zg) as f64)
+                    })
+                    .sum();
+                println!(
+                    "pos {i:3} tok {t:6}: max|dlogit| {maxdiff:.4}  KL {kl:.5}  p_top cpu {:.4} gpu {:.4}  argmax gpu {ag} cpu {ac}",
+                    ((lc[ac] - zc) as f64).exp(),
+                    ((lg[ag] - zg) as f64).exp()
+                );
                 if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
                     seq.push(ac as u32);
                 }
@@ -209,7 +295,10 @@ fn main() -> Result<()> {
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
             let m = model::Model::load(g)?;
-            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let toks: Vec<u32> = args[3]
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
             let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
             let mut st = m.new_state();
@@ -225,11 +314,21 @@ fn main() -> Result<()> {
                     mx + v.iter().map(|x| (x - mx).exp()).sum::<f32>().ln()
                 };
                 let (zc, zg) = (lse(&lc), lse(&lg));
-                let kl: f64 = lc.iter().zip(&lg).map(|(c, g)| {
-                    let pc = ((c - zc) as f64).exp();
-                    pc * ((c - zc) as f64 - (g - zg) as f64)
-                }).sum();
-                let am = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+                let kl: f64 = lc
+                    .iter()
+                    .zip(&lg)
+                    .map(|(c, g)| {
+                        let pc = ((c - zc) as f64).exp();
+                        pc * ((c - zc) as f64 - (g - zg) as f64)
+                    })
+                    .sum();
+                let am = |v: &[f32]| {
+                    v.iter()
+                        .enumerate()
+                        .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                        .unwrap()
+                        .0
+                };
                 let (ag, ac) = (am(&lg), am(&lc));
                 println!("step {step}: KL {kl:.5} argmax gpu {ag} cpu {ac}");
                 if step == n_gen {
@@ -255,14 +354,31 @@ fn main() -> Result<()> {
             // bench <model> <tokens> <n_gen>
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
-            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let toks: Vec<u32> = args[3]
+                .split(',')
+                .map(|s| s.trim().parse())
+                .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(128);
             let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 8192)?;
             eng.capture()?;
             let (out, tpp, ttg) = eng.generate(&toks, n_gen)?;
-            println!("prefill {} tok: {:.1} tok/s", toks.len(), toks.len() as f64 / tpp);
-            println!("decode {} tok: {:.1} tok/s", n_gen - 1, (n_gen - 1) as f64 / ttg);
-            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            println!(
+                "prefill {} tok: {:.1} tok/s",
+                toks.len(),
+                toks.len() as f64 / tpp
+            );
+            println!(
+                "decode {} tok: {:.1} tok/s",
+                n_gen - 1,
+                (n_gen - 1) as f64 / ttg
+            );
+            println!(
+                "generated: {}",
+                out.iter()
+                    .map(|t| t.to_string())
+                    .collect::<Vec<_>>()
+                    .join(",")
+            );
             Ok(())
         }
         Some(c) => anyhow::bail!("unknown command {c}"),
@@ -271,7 +387,13 @@ fn main() -> Result<()> {
 
 fn inspect(path: &PathBuf) -> Result<()> {
     let g = gguf::Gguf::open(path)?;
-    println!("GGUF v{} | {} kv | {} tensors | data @ {}", g.version, g.kv.len(), g.tensors.len(), g.data_offset);
+    println!(
+        "GGUF v{} | {} kv | {} tensors | data @ {}",
+        g.version,
+        g.kv.len(),
+        g.tensors.len(),
+        g.data_offset
+    );
     println!("arch: {:?}", g.kv.get("general.architecture"));
     let mut by_type: BTreeMap<String, (usize, usize)> = BTreeMap::new();
     let mut total = 0usize;
@@ -284,11 +406,18 @@ fn inspect(path: &PathBuf) -> Result<()> {
     for (ty, (n, b)) in &by_type {
         println!("{ty:>10}: {n:4} tensors, {:8.1} MiB", *b as f64 / 1048576.0);
     }
-    println!("total tensor bytes: {:.2} GiB (file {:.2} GiB)", total as f64 / (1u64 << 30) as f64, g.mmap.len() as f64 / (1u64 << 30) as f64);
+    println!(
+        "total tensor bytes: {:.2} GiB (file {:.2} GiB)",
+        total as f64 / (1u64 << 30) as f64,
+        g.mmap.len() as f64 / (1u64 << 30) as f64
+    );
     let nv = g.tensor("blk.0.ffn_down_exps.weight")?;
     println!(
         "NVFP4 probe: {} dims {:?} -> {} bytes = {:.4} bytes/elem",
-        nv.name, nv.dims, nv.size, nv.size as f64 / nv.n_elements() as f64
+        nv.name,
+        nv.dims,
+        nv.size,
+        nv.size as f64 / nv.n_elements() as f64
     );
     Ok(())
 }

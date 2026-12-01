@@ -55,7 +55,11 @@ pub fn ue4m3_to_f32(x: u8) -> f32 {
     }
     let exp = ((x >> 3) & 0xf) as i32;
     let man = (x & 7) as f32;
-    let raw = if exp == 0 { man * (2f32).powi(-9) } else { (1.0 + man / 8.0) * (2f32).powi(exp - 7) };
+    let raw = if exp == 0 {
+        man * (2f32).powi(-9)
+    } else {
+        (1.0 + man / 8.0) * (2f32).powi(exp - 7)
+    };
     raw * 0.5
 }
 
@@ -64,7 +68,10 @@ fn scale_min_k4(j: usize, q: &[u8]) -> (u8, u8) {
     if j < 4 {
         (q[j] & 63, q[j + 4] & 63)
     } else {
-        ((q[j + 4] & 0xf) | ((q[j - 4] >> 6) << 4), (q[j + 4] >> 4) | ((q[j] >> 6) << 4))
+        (
+            (q[j + 4] & 0xf) | ((q[j - 4] >> 6) << 4),
+            (q[j + 4] >> 4) | ((q[j] >> 6) << 4),
+        )
     }
 }
 
@@ -198,7 +205,11 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                         let grid = IQ2XXS_GRID[gi].to_le_bytes();
                         let signs = KSIGNS_IQ2XS[((a1 >> (7 * l)) & 127) as usize];
                         for j in 0..8 {
-                            let s = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            let s = if signs & KMASK_IQ2XS[j] != 0 {
+                                -1.0
+                            } else {
+                                1.0
+                            };
                             yb[ib * 32 + l * 8 + j] = db * grid[j] as f32 * s;
                         }
                     }
@@ -219,7 +230,11 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                         let grid = IQ2XS_GRID[(q & 511) as usize].to_le_bytes();
                         let signs = KSIGNS_IQ2XS[(q >> 9) as usize];
                         for j in 0..8 {
-                            let s = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            let s = if signs & KMASK_IQ2XS[j] != 0 {
+                                -1.0
+                            } else {
+                                1.0
+                            };
                             yb[ib * 32 + l * 8 + j] = db[l / 2] * grid[j] as f32 * s;
                         }
                     }
@@ -239,7 +254,8 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                         d * (0.5 + (scales[ib] >> 4) as f32) * 0.25,
                     ];
                     for l in 0..4 {
-                        let gi = qs[4 * ib + l] as usize | (((qh[ib] as usize) << (8 - 2 * l)) & 0x300);
+                        let gi =
+                            qs[4 * ib + l] as usize | (((qh[ib] as usize) << (8 - 2 * l)) & 0x300);
                         let grid = IQ2S_GRID[gi].to_le_bytes();
                         let sg = signs[4 * ib + l];
                         for j in 0..8 {
@@ -263,8 +279,16 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                         let g1 = IQ3XXS_GRID[qs[8 * ib + 2 * l] as usize].to_le_bytes();
                         let g2 = IQ3XXS_GRID[qs[8 * ib + 2 * l + 1] as usize].to_le_bytes();
                         for j in 0..4 {
-                            let s1 = if signs & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
-                            let s2 = if signs & KMASK_IQ2XS[j + 4] != 0 { -1.0 } else { 1.0 };
+                            let s1 = if signs & KMASK_IQ2XS[j] != 0 {
+                                -1.0
+                            } else {
+                                1.0
+                            };
+                            let s2 = if signs & KMASK_IQ2XS[j + 4] != 0 {
+                                -1.0
+                            } else {
+                                1.0
+                            };
                             yb[ib * 32 + l * 8 + j] = db * g1[j] as f32 * s1;
                             yb[ib * 32 + l * 8 + j + 4] = db * g2[j] as f32 * s2;
                         }

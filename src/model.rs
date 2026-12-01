@@ -26,7 +26,13 @@ impl W {
     fn new(g: &'static Gguf, t: &TensorInfo) -> Self {
         let cols = t.dims[0] as usize;
         let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
-        W { ty: t.ty, data: g.data(t), cols, rows, row_bytes: quant::row_bytes(t.ty, cols) }
+        W {
+            ty: t.ty,
+            data: g.data(t),
+            cols,
+            rows,
+            row_bytes: quant::row_bytes(t.ty, cols),
+        }
     }
 
     /// y = W[mat] · x
@@ -58,7 +64,11 @@ impl W {
     pub fn to_f32(&self) -> Vec<f32> {
         let n = self.data.len() / self.row_bytes * self.cols;
         let mut y = vec![0f32; n];
-        for (src, dst) in self.data.chunks_exact(self.row_bytes).zip(y.chunks_exact_mut(self.cols)) {
+        for (src, dst) in self
+            .data
+            .chunks_exact(self.row_bytes)
+            .zip(y.chunks_exact_mut(self.cols))
+        {
             quant::dequant(self.ty, src, dst);
         }
         y
@@ -188,6 +198,8 @@ pub struct Model {
     output_res_query: Vec<f32>,
     loop_res_query: Vec<f32>,
     loop_kv_res_query: Vec<f32>,
+    /// new layout: per core layer the 4 message queries [q, k, v, ffn][n_embd]
+    msg_query: Vec<Vec<f32>>,
     layers: Vec<Layer>,
     loops: Vec<LoopCtl>,
 }
@@ -209,31 +221,42 @@ pub struct State {
 
 impl Model {
     pub fn load(g: &'static Gguf) -> Result<Self> {
-        let u = |k: &str| g.u(&format!("inkling2.{k}")).map(|v| v as usize);
-        let f = |k: &str| g.f(&format!("inkling2.{k}")).map(|v| v as f32);
+        // "inkling2" (legacy layout, one block of hparams per layer visit) or "inkling2_loop" (physical layers)
+        let arch = g.kv.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("inkling2").to_string();
+        let legacy = arch == "inkling2";
+        let pfx = arch.clone();
+        let u = |k: &str| g.u(&format!("{pfx}.{k}")).map(|v| v as usize);
+        let f = |k: &str| g.f(&format!("{pfx}.{k}")).map(|v| v as f32);
         let w = |n: &str| -> Result<W> { Ok(W::new(g, g.tensor(n)?)) };
         let wo = |n: &str| g.tensors.get(n).map(|t| W::new(g, t));
         let v32 = |n: &str| -> Result<Vec<f32>> { Ok(w(n)?.to_f32()) };
         let v32o = |n: &str| wo(n).map(|w| w.to_f32());
         let first = |k: &str| -> Result<usize> {
-            match g.kv.get(&format!("inkling2.{k}")) {
+            match g.kv.get(&format!("{pfx}.{k}")) {
                 Some(Value::Arr(a)) => a[0].as_u64().map(|v| v as usize).context(k.to_string()),
                 Some(v) => v.as_u64().map(|v| v as usize).context(k.to_string()),
                 None => bail!("missing {k}"),
             }
         };
-        let n_visit = u("block_count")?;
-        let core_start = u("loop.core_start")?;
-        let core_end = u("loop.core_end")?;
-        let n_passes = u("num_loops")?;
+        let (core_start, core_end, n_passes) = if legacy {
+            (u("loop.core_start")?, u("loop.core_end")?, u("num_loops")?)
+        } else {
+            (u("loop.start")?, u("loop.end")?, u("loop.count")?)
+        };
         let n_core = core_end - core_start;
-        let n_phys = n_visit - (n_passes - 1) * n_core;
-        let pattern: Vec<bool> = match g.kv.get("inkling2.attention.sliding_window_pattern") {
+        let n_phys = if legacy { u("block_count")? - (n_passes - 1) * n_core } else { u("block_count")? };
+        let pattern: Vec<bool> = match g.kv.get(&format!("{pfx}.attention.sliding_window_pattern")) {
             Some(Value::Arr(a)) => a.iter().map(|v| matches!(v, Value::Bool(true))).collect(),
             _ => bail!("missing swa pattern"),
         };
         // legacy layout: the pattern is per visit; fold the coda back to its physical layers
-        let is_swa = |p: usize| if p < core_end { pattern[p] } else { pattern[p + (n_passes - 1) * n_core] };
+        let is_swa = |p: usize| {
+            if !legacy || p < core_end {
+                pattern[p]
+            } else {
+                pattern[p + (n_passes - 1) * n_core]
+            }
+        };
 
         let cfg = Config {
             n_embd: u("embedding_length")?,
@@ -303,7 +326,7 @@ impl Model {
         }
         let mut loops = Vec::new();
         for i in core_start..core_end {
-            let names = ["attn", "k", "v", "mlp"];
+            let names: [&str; 4] = if legacy { ["attn", "k", "v", "mlp"] } else { ["q_ctrl", "k_ctrl", "v_ctrl", "ffn_ctrl"] };
             let get = |kind: &str| -> Result<[W; 4]> {
                 Ok([
                     w(&format!("blk.{i}.loop_{}_{kind}.weight", names[0]))?,
@@ -312,7 +335,11 @@ impl Model {
                     w(&format!("blk.{i}.loop_{}_{kind}.weight", names[3]))?,
                 ])
             };
-            loops.push(LoopCtl { down: get("down")?, gain: get("gain")?, forget: get("forget")? });
+            loops.push(LoopCtl {
+                down: get("down")?,
+                gain: get("gain")?,
+                forget: get("forget")?,
+            });
         }
         Ok(Model {
             tok_embd: w("token_embd.weight")?,
@@ -320,8 +347,11 @@ impl Model {
             output: w("output.weight")?,
             output_norm: v32("output_norm.weight")?,
             output_res_query: v32("output_res_query.weight")?,
-            loop_res_query: v32("loop_res_query.weight")?,
-            loop_kv_res_query: v32("loop_kv_res_query.weight")?,
+            loop_res_query: if legacy { v32("loop_res_query.weight")? } else { Vec::new() },
+            loop_kv_res_query: if legacy { v32("loop_kv_res_query.weight")? } else { Vec::new() },
+            msg_query: (core_start..core_end)
+                .map(|i| v32o(&format!("blk.{i}.loop_msg_query.weight")).unwrap_or_default())
+                .collect(),
             layers,
             loops,
             cfg,
@@ -373,10 +403,22 @@ impl Model {
     }
 
     /// Causal short convolution with residual; updates the history (last n_conv-1 inputs).
-    fn convolve(&self, cur: &[f32], w: &[f32], dynamic: Option<&[f32]>, hist: &mut [f32]) -> Vec<f32> {
+    fn convolve(
+        &self,
+        cur: &[f32],
+        w: &[f32],
+        dynamic: Option<&[f32]>,
+        hist: &mut [f32],
+    ) -> Vec<f32> {
         let nc = self.cfg.n_conv;
         let c = cur.len();
-        let x = |k: usize, ch: usize| if k == nc - 1 { cur[ch] } else { hist[k * c + ch] };
+        let x = |k: usize, ch: usize| {
+            if k == nc - 1 {
+                cur[ch]
+            } else {
+                hist[k * c + ch]
+            }
+        };
         let mut out = vec![0f32; c];
         for ch in 0..c {
             let mut s = 0.0;
@@ -421,7 +463,9 @@ impl Model {
         let probs: Vec<f32> = logits.iter().map(|&v| sigmoid(v)).collect();
         let mut idx: Vec<usize> = (0..c.n_expert).collect();
         idx.sort_by(|&a, &b| {
-            (probs[b] + l.exp_probs_b[b]).partial_cmp(&(probs[a] + l.exp_probs_b[a])).unwrap()
+            (probs[b] + l.exp_probs_b[b])
+                .partial_cmp(&(probs[a] + l.exp_probs_b[a]))
+                .unwrap()
         });
         let sel = &idx[..c.n_expert_used];
         let sum: f32 = sel.iter().map(|&e| probs[e]).sum::<f32>() + 1e-20;
@@ -493,14 +537,27 @@ impl Model {
         let slot_st = &mut st.slots[slot];
         let mut q = l.wq.matvec(&inputs[0]);
         let kdyn = l.k_conv_proj.map(|w| w.matvec(&inputs[1]));
-        let mut k = self.convolve(&l.wk.matvec(&inputs[1]), &l.k_conv, kdyn.as_deref(), &mut slot_st.hist_k);
+        let mut k = self.convolve(
+            &l.wk.matvec(&inputs[1]),
+            &l.k_conv,
+            kdyn.as_deref(),
+            &mut slot_st.hist_k,
+        );
         let vdyn = l.v_conv_proj.map(|w| w.matvec(&inputs[2]));
-        let v = self.convolve(&l.wv.matvec(&inputs[2]), &l.v_conv, vdyn.as_deref(), &mut slot_st.hist_v);
+        let v = self.convolve(
+            &l.wv.matvec(&inputs[2]),
+            &l.v_conv,
+            vdyn.as_deref(),
+            &mut slot_st.hist_v,
+        );
         let mut r = l.wrel.matvec(&inputs[0]);
 
         clip_rows(&mut q, Some(&l.q_clip), hd, c.qk_clip);
         clip_rows(&mut k, None, hd, c.qk_clip);
-        let v: Vec<f32> = v.chunks_exact(hd).flat_map(|h| rms_norm(h, c.eps)).collect();
+        let v: Vec<f32> = v
+            .chunks_exact(hd)
+            .flat_map(|h| rms_norm(h, c.eps))
+            .collect();
         clip_rows(&mut r, Some(&l.rel_clip), c.n_rel, c.rel_clip);
         if !l.swa {
             let tau = 1.0 + c.log_alpha * (((pos + 1) as f32 / c.log_floor).max(1.0)).ln();
@@ -512,7 +569,11 @@ impl Model {
         slot_st.k.extend_from_slice(&k);
         slot_st.v.extend_from_slice(&v);
         let n_ctx = pos + 1;
-        let first = if l.swa { n_ctx.saturating_sub(c.n_swa) } else { 0 };
+        let first = if l.swa {
+            n_ctx.saturating_sub(c.n_swa)
+        } else {
+            0
+        };
         let scale = 1.0 / (hd as f32).sqrt();
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
         let group = c.n_head / c.n_head_kv;
@@ -525,7 +586,11 @@ impl Model {
             for j in first..n_ctx {
                 let kj = &slot_st.k[j * kvd + kh * hd..j * kvd + (kh + 1) * hd];
                 let d = pos - j;
-                let bias = if d < extent { dot(&l.rel_bias[d * c.n_rel..(d + 1) * c.n_rel], rh) } else { 0.0 };
+                let bias = if d < extent {
+                    dot(&l.rel_bias[d * c.n_rel..(d + 1) * c.n_rel], rh)
+                } else {
+                    0.0
+                };
                 scores.push(dot(qh, kj) * scale + bias);
             }
             let sink = sinks[h];
@@ -542,7 +607,9 @@ impl Model {
             }
         }
         let gate = l.wgate.matvec(&inputs[0]);
-        attn.iter_mut().zip(&gate).for_each(|(a, g)| *a *= sigmoid(*g));
+        attn.iter_mut()
+            .zip(&gate)
+            .for_each(|(a, g)| *a *= sigmoid(*g));
         let o = l.wo.matvec(&attn);
         let attn_out = self.convolve(&o, &l.attn_post_conv, None, &mut st.slots[slot].hist_attn);
 
@@ -567,6 +634,9 @@ impl Model {
     fn legacy_query(&self, i: usize) -> Vec<f32> {
         let d = self.cfg.n_embd;
         let row = |t: &[f32], r: usize| t[r * d..(r + 1) * d].to_vec();
+        if !self.msg_query[i].is_empty() {
+            return self.msg_query[i].clone();
+        }
         let mut q = row(&self.loop_res_query, 2 * i);
         q.extend(row(&self.loop_kv_res_query, 2 * i));
         q.extend(row(&self.loop_kv_res_query, 2 * i + 1));
@@ -600,7 +670,11 @@ impl Model {
                 blocks = prelude_blocks.clone();
             }
             for ip in c.core_start..c.core_end {
-                let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
+                let slot = if pass == 0 {
+                    ip
+                } else {
+                    c.n_phys + (pass - 1) * n_core + (ip - c.core_start)
+                };
                 cur = match &msg_src {
                     None => self.layer(st, ip, ip, slot, cur, &mut blocks, None),
                     Some((bank, bank_out)) => {
@@ -614,12 +688,17 @@ impl Model {
         for il in c.core_end..c.n_phys {
             cur = self.layer(st, il, il, il, cur, &mut blocks, None);
         }
-        let x = self.mix(&blocks, &cur, &self.output_res_query).pop().unwrap();
+        let x = self
+            .mix(&blocks, &cur, &self.output_res_query)
+            .pop()
+            .unwrap();
         let x = rms_norm_w(&x, &self.output_norm, c.eps);
         let mut logits = self.output.matvec(&x);
         logits.truncate(c.n_vocab);
         if c.softcap > 0.0 {
-            logits.iter_mut().for_each(|v| *v = c.softcap * (*v / c.softcap).tanh());
+            logits
+                .iter_mut()
+                .for_each(|v| *v = c.softcap * (*v / c.softcap).tanh());
         }
         st.pos += 1;
         logits

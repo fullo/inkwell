@@ -239,15 +239,27 @@ GEMV_KERNEL(gemv_iq4_nl, T_IQ4_NL)
 GEMV_KERNEL(gemv_nvfp4, T_NVFP4)
 
 // token embedding (Q4_K row of the current token) + RMS norm with weight
+__device__ __forceinline__ void deq8_any(int type, const u8* row, int g, float* v) {
+    switch (type) {
+        case T_F32: deq8<T_F32>(row, g, v); break;
+        case T_F16: deq8<T_F16>(row, g, v); break;
+        case T_BF16: deq8<T_BF16>(row, g, v); break;
+        case T_Q8_0: deq8<T_Q8_0>(row, g, v); break;
+        case T_Q5_K: deq8<T_Q5_K>(row, g, v); break;
+        case T_Q6_K: deq8<T_Q6_K>(row, g, v); break;
+        default: deq8<T_Q4_K>(row, g, v); break;
+    }
+}
+
 extern "C" __global__ void embed_q4k(const u8* W, int row_bytes, const int* tok, const float* norm_w, float* out,
-                                     int n, float eps) {
+                                     int n, float eps, int type) {
     __shared__ float red[32];
     const u8* row = W + (long long)tok[0] * row_bytes;
     float v[8] = {0};
     int g = threadIdx.x;  // n/8 threads (288)
     float ss = 0.0f;
     if (g < n / 8) {
-        deq8<T_Q4_K>(row, g, v);
+        deq8_any(type, row, g, v);
         for (int j = 0; j < 8; ++j) ss += v[j] * v[j];
     }
     ss = block_sum(ss, red);

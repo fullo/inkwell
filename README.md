@@ -59,6 +59,27 @@ poi `pi --model inkling/inkling-2-mini --thinking low`.
 Qualunque client compatibile con OpenAI (Open WebUI, Continue, LibreChat, SDK `openai`) con base URL
 `http://127.0.0.1:8085/v1`, oppure compatibile con Ollama con host `http://127.0.0.1:8085`.
 
+## Contesto lungo: KV cache quantizzata e pesi in RAM
+
+La KV cache cresce solo nelle 8 visite ad attenzione globale (layer 5 e 23, e 11 e 17 ripetuti nei 3 passaggi
+del loop); i 40 layer a finestra scorrevole occupano una quota fissa (~250 MB).
+`INKLING_KV` (o `--kv` nei comandi di valutazione) sceglie come conservarla:
+
+| modo | byte per token | note |
+|---|---|---|
+| `f16` | 32 KB | default storico |
+| `q8` | 17 KB | int8 a gruppi di 32 con scala f16 |
+| `q4` | 9 KB | int4 a gruppi di 32 |
+| `mix[:N]` | 9 KB + anello fisso | gli ultimi N token (default 8192) in 8 bit, i più vecchi in 4 bit |
+
+La tabella degli embedding sta sempre in RAM (memoria pinned mappata). Se pesi + KV + buffer non entrano
+nella VRAM, gli esperti dei layer fuori dal loop vanno in RAM e la GPU li legge via PCIe
+(`INKLING_HOST_GB` forza la quantità). Così girano anche UD-Q4_K_XL e UD-Q8_K_XL.
+
+Misure: `inkling ppl --n 49152 --kv q8 --ref f16.bin` (perplexity teacher-forced su un corpus di codice,
+con accordo top-1 rispetto a un riferimento salvato con `--save`) e `inkling niah --ctx 131072 --kv mix`
+(needle-in-a-haystack a più profondità).
+
 ## Risultati (RTX 5060 Ti, stesso file GGUF)
 
 | | llama.cpp Unsloth b12858 (CUDA) | inkling |

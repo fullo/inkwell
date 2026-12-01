@@ -4,7 +4,7 @@
 
 // tokens -> normalized embeddings, one CTA per token
 extern "C" __global__ void embed_b(const u8* W, int row_bytes, const int* toks, const float* norm_w, float* out,
-                                   int n, float eps) {
+                                   int n, float eps, int type) {
     __shared__ float red[32];
     int t = blockIdx.x;
     const u8* row = W + (long long)toks[t] * row_bytes;
@@ -12,7 +12,7 @@ extern "C" __global__ void embed_b(const u8* W, int row_bytes, const int* toks, 
     int g = threadIdx.x;
     float ss = 0.0f;
     if (g < n / 8) {
-        deq8<T_Q4_K>(row, g, v);
+        deq8_any(type, row, g, v);
         for (int j = 0; j < 8; ++j) ss += v[j] * v[j];
     }
     ss = block_sum(ss, red);
@@ -294,7 +294,8 @@ extern "C" __global__ void conv_b(const float* x, const float* w, const float* d
 extern "C" __global__ void qkvr_post_b(float* q, const float* k, const float* v, float* r, const float* qscale,
                                        const float* rscale, int nh, int nkv, int hd, int nrel, float qk_clip,
                                        float rel_clip, float eps, int full, float log_floor, float log_alpha,
-                                       const int* d_pos, u16* kcache, u16* vcache, int cache_len, int T) {
+                                       const int* d_pos, u16* kcache, u16* vcache, int cache_len, int T,
+                                       const KVD* kvd) {
     int gw = (blockIdx.x * blockDim.x + threadIdx.x) >> 5, lane = threadIdx.x & 31;
     int per = 2 * nh + 2 * nkv;
     int t = gw / per, warp = gw % per;
@@ -320,8 +321,13 @@ extern "C" __global__ void qkvr_post_b(float* q, const float* k, const float* v,
         for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
         ss = warp_sum(ss);
         float f = isv ? rsqrtf(ss / hd + eps) : qk_clip / fmaxf(sqrtf(ss), qk_clip);
-        u16* dst = (isv ? vcache : kcache) + (long long)cidx * C + h * hd;
-        for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j] * f);
+        for (int j = 0; j < 4; ++j) vals[j] *= f;
+        if (kvd) {
+            kv_store(kvd, isv, pos, h, vals, lane);
+        } else {
+            u16* dst = (isv ? vcache : kcache) + (long long)cidx * C + h * hd;
+            for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j]);
+        }
     } else {
         int h = warp - nh - 2 * nkv;
         float* x = r + (long long)t * nh * nrel + h * nrel;
@@ -336,7 +342,7 @@ extern "C" __global__ void qkvr_post_b(float* q, const float* k, const float* v,
 extern "C" __global__ void attn_b(const float* q, const float* r, const float* sinks, const float* gate,
                                   const u16* kcache, const u16* vcache, const float* rel_bias, const int* d_pos,
                                   float* out, int nh, int nkv, int hd, int nrel, int extent, int window,
-                                  int cache_len, float scale) {
+                                  int cache_len, float scale, const KVD* kvd) {
     __shared__ float tab[1024];
     __shared__ float wm[ATT_WARPS], wl[ATT_WARPS];
     __shared__ float wacc[ATT_WARPS][128];
@@ -358,17 +364,23 @@ extern "C" __global__ void attn_b(const float* q, const float* r, const float* s
     float m = -1e30f, l = 0.0f, acc[4] = {0, 0, 0, 0};
     long long kv_stride = (long long)nkv * hd;
     for (int j = first + warp; j <= pos; j += ATT_WARPS) {
-        long long base = (long long)(j % cache_len) * kv_stride + kh * hd + lane * 4;
-        const u16* kp = kcache + base;
-        float s = qv[0] * h2f(kp[0]) + qv[1] * h2f(kp[1]) + qv[2] * h2f(kp[2]) + qv[3] * h2f(kp[3]);
+        float kf[4], vf[4];
+        if (kvd) {
+            int last = d_pos[0] + (int)gridDim.y - 1;
+            kv_load(kvd, 0, j, last, kh, lane * 4, 4, kf);
+            kv_load(kvd, 1, j, last, kh, lane * 4, 4, vf);
+        } else {
+            long long base = (long long)(j % cache_len) * kv_stride + kh * hd + lane * 4;
+            for (int u = 0; u < 4; ++u) { kf[u] = h2f(kcache[base + u]); vf[u] = h2f(vcache[base + u]); }
+        }
+        float s = qv[0] * kf[0] + qv[1] * kf[1] + qv[2] * kf[2] + qv[3] * kf[3];
         s = warp_sum(s);
         int d = pos - j;
         if (d < extent) s += tab[d];
         float mn = fmaxf(m, s);
         float c = __expf(m - mn), p = __expf(s - mn);
-        const u16* vp = vcache + base;
         l = l * c + p;
-        for (int u = 0; u < 4; ++u) acc[u] = acc[u] * c + p * h2f(vp[u]);
+        for (int u = 0; u < 4; ++u) acc[u] = acc[u] * c + p * vf[u];
         m = mn;
     }
     if (lane == 0) { wm[warp] = m; wl[warp] = l; }

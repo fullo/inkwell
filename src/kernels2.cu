@@ -203,7 +203,8 @@ extern "C" __global__ void qkv_conv_post(float* q, const float* kr, const float*
                                          const float* rscale, const float* kw, const float* vw, const float* kdyn,
                                          const float* vdyn, float* hist_k, float* hist_v, int nh, int nkv, int hd,
                                          int nrel, float qk_clip, float rel_clip, float eps, int full, float log_floor,
-                                         float log_alpha, const int* d_pos, u16* kcache, u16* vcache, int cache_len) {
+                                         float log_alpha, const int* d_pos, u16* kcache, u16* vcache, int cache_len,
+                                         const KVD* kvd) {
     int warp = (blockIdx.x * blockDim.x + threadIdx.x) >> 5, lane = threadIdx.x & 31;
     int pos = d_pos[0];
     float tau = 1.0f;
@@ -245,8 +246,13 @@ extern "C" __global__ void qkv_conv_post(float* q, const float* kr, const float*
         }
         ss = warp_sum(ss);
         float f = isv ? rsqrtf(ss / hd + eps) : qk_clip / fmaxf(sqrtf(ss), qk_clip);
-        u16* dst = (isv ? vcache : kcache) + (long long)cidx * C + h * hd;
-        for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j] * f);
+        for (int j = 0; j < 4; ++j) vals[j] *= f;
+        if (kvd) {
+            kv_store(kvd, isv, pos, h, vals, lane);
+        } else {
+            u16* dst = (isv ? vcache : kcache) + (long long)cidx * C + h * hd;
+            for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j]);
+        }
     } else if (warp < 2 * nh + 2 * nkv) {
         int h = warp - nh - 2 * nkv;
         float* x = r + h * nrel;

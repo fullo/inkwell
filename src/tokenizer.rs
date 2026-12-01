@@ -21,7 +21,10 @@ pub struct Tokenizer {
 
 /// GPT-2 bytes_to_unicode
 fn byte_tables() -> ([char; 256], HashMap<char, u8>) {
-    let mut bs: Vec<u32> = (b'!' as u32..=b'~' as u32).chain(0xa1..=0xac).chain(0xae..=0xff).collect();
+    let mut bs: Vec<u32> = (b'!' as u32..=b'~' as u32)
+        .chain(0xa1..=0xac)
+        .chain(0xae..=0xff)
+        .collect();
     let mut cs = bs.clone();
     let mut n = 0;
     for b in 0..256u32 {
@@ -45,7 +48,10 @@ impl Tokenizer {
     pub fn load(g: &Gguf) -> Result<Self> {
         let strs = |k: &str| -> Result<Vec<String>> {
             match g.kv.get(k) {
-                Some(Value::Arr(a)) => Ok(a.iter().map(|v| v.as_str().unwrap_or("").to_string()).collect()),
+                Some(Value::Arr(a)) => Ok(a
+                    .iter()
+                    .map(|v| v.as_str().unwrap_or("").to_string())
+                    .collect()),
                 _ => anyhow::bail!("missing {k}"),
             }
         };
@@ -55,15 +61,26 @@ impl Tokenizer {
             Some(Value::Arr(a)) => a.iter().map(|v| v.as_u64().unwrap_or(1)).collect(),
             _ => vec![1; tokens.len()],
         };
-        let ids: HashMap<String, u32> = tokens.iter().enumerate().map(|(i, t)| (t.clone(), i as u32)).collect();
+        let ids: HashMap<String, u32> = tokens
+            .iter()
+            .enumerate()
+            .map(|(i, t)| (t.clone(), i as u32))
+            .collect();
         let ranks = merges
             .iter()
             .enumerate()
-            .filter_map(|(i, m)| m.split_once(' ').map(|(a, b)| ((a.to_string(), b.to_string()), i)))
+            .filter_map(|(i, m)| {
+                m.split_once(' ')
+                    .map(|(a, b)| ((a.to_string(), b.to_string()), i))
+            })
             .collect();
         let is_special: Vec<bool> = types.iter().map(|&t| t == 3 || t == 4).collect();
-        let mut specials: Vec<(String, u32)> =
-            tokens.iter().enumerate().filter(|(i, _)| is_special[*i]).map(|(i, t)| (t.clone(), i as u32)).collect();
+        let mut specials: Vec<(String, u32)> = tokens
+            .iter()
+            .enumerate()
+            .filter(|(i, _)| is_special[*i])
+            .map(|(i, t)| (t.clone(), i as u32))
+            .collect();
         specials.sort_by(|a, b| b.0.len().cmp(&a.0.len()));
         let (byte_enc, byte_dec) = byte_tables();
         let eos = g.u("tokenizer.ggml.eos_token_id").unwrap_or(200006) as u32;
@@ -161,11 +178,15 @@ impl Tokenizer {
 
     /// Bytes of a token (specials as their text).
     pub fn token_bytes(&self, id: u32) -> Vec<u8> {
-        let Some(t) = self.tokens.get(id as usize) else { return Vec::new() };
+        let Some(t) = self.tokens.get(id as usize) else {
+            return Vec::new();
+        };
         if self.is_special(id) {
             return t.as_bytes().to_vec();
         }
-        t.chars().filter_map(|c| self.byte_dec.get(&c).copied()).collect()
+        t.chars()
+            .filter_map(|c| self.byte_dec.get(&c).copied())
+            .collect()
     }
 
     pub fn decode(&self, ids: &[u32]) -> String {
@@ -183,8 +204,14 @@ pub fn chat_prompt(history: &[(String, String)], effort: f32) -> String {
         "tool" => "<|message_tool|>",
         _ => "<|message_user|>",
     };
-    let effort_str = if effort == 0.0 { "0".to_string() } else { format!("{effort}") };
-    let effort_msg = format!("<|message_system|><|content_text|>Thinking effort level: {effort_str}<|end_message|>");
+    let effort_str = if effort == 0.0 {
+        "0".to_string()
+    } else {
+        format!("{effort}")
+    };
+    let effort_msg = format!(
+        "<|message_system|><|content_text|>Thinking effort level: {effort_str}<|end_message|>"
+    );
     let mut s = String::new();
     let mut emitted = false;
     for (role, content) in history {

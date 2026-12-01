@@ -95,10 +95,18 @@ impl Value {
         }
     }
     pub fn as_str(&self) -> Option<&str> {
-        if let Value::Str(s) = self { Some(s) } else { None }
+        if let Value::Str(s) = self {
+            Some(s)
+        } else {
+            None
+        }
     }
     pub fn as_arr(&self) -> Option<&[Value]> {
-        if let Value::Arr(a) = self { Some(a) } else { None }
+        if let Value::Arr(a) = self {
+            Some(a)
+        } else {
+            None
+        }
     }
 }
 
@@ -143,10 +151,18 @@ impl<'a> Cursor<'a> {
         self.p += n;
         Ok(s)
     }
-    fn u8(&mut self) -> Result<u8> { Ok(self.take(1)?[0]) }
-    fn u16(&mut self) -> Result<u16> { Ok(u16::from_le_bytes(self.take(2)?.try_into()?)) }
-    fn u32(&mut self) -> Result<u32> { Ok(u32::from_le_bytes(self.take(4)?.try_into()?)) }
-    fn u64(&mut self) -> Result<u64> { Ok(u64::from_le_bytes(self.take(8)?.try_into()?)) }
+    fn u8(&mut self) -> Result<u8> {
+        Ok(self.take(1)?[0])
+    }
+    fn u16(&mut self) -> Result<u16> {
+        Ok(u16::from_le_bytes(self.take(2)?.try_into()?))
+    }
+    fn u32(&mut self) -> Result<u32> {
+        Ok(u32::from_le_bytes(self.take(4)?.try_into()?))
+    }
+    fn u64(&mut self) -> Result<u64> {
+        Ok(u64::from_le_bytes(self.take(8)?.try_into()?))
+    }
     fn str(&mut self) -> Result<String> {
         let n = self.u64()? as usize;
         Ok(String::from_utf8_lossy(self.take(n)?).into_owned())
@@ -230,14 +246,29 @@ impl Gguf {
             };
             tensors.insert(
                 name.clone(),
-                TensorInfo { name, dims, ty, raw_type, offset: data_offset + off, size },
+                TensorInfo {
+                    name,
+                    dims,
+                    ty,
+                    raw_type,
+                    offset: data_offset + off,
+                    size,
+                },
             );
         }
-        Ok(Self { mmap, version, kv, tensors, data_offset })
+        Ok(Self {
+            mmap,
+            version,
+            kv,
+            tensors,
+            data_offset,
+        })
     }
 
     pub fn tensor(&self, name: &str) -> Result<&TensorInfo> {
-        self.tensors.get(name).with_context(|| format!("missing tensor {name}"))
+        self.tensors
+            .get(name)
+            .with_context(|| format!("missing tensor {name}"))
     }
 
     pub fn data(&self, t: &TensorInfo) -> &[u8] {
@@ -245,9 +276,15 @@ impl Gguf {
     }
 
     pub fn u(&self, key: &str) -> Result<u64> {
-        self.kv.get(key).and_then(|v| v.as_u64()).with_context(|| format!("missing kv {key}"))
+        self.kv
+            .get(key)
+            .and_then(|v| v.as_u64())
+            .with_context(|| format!("missing kv {key}"))
     }
     pub fn f(&self, key: &str) -> Result<f64> {
-        self.kv.get(key).and_then(|v| v.as_f64()).with_context(|| format!("missing kv {key}"))
+        self.kv
+            .get(key)
+            .and_then(|v| v.as_f64())
+            .with_context(|| format!("missing kv {key}"))
     }
 }

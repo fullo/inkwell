@@ -13,7 +13,11 @@ pub struct Sampler {
 
 impl Sampler {
     pub fn new(temp: f32, top_p: f32, seed: u64) -> Self {
-        Sampler { temp, top_p, state: seed.max(1) }
+        Sampler {
+            temp,
+            top_p,
+            state: seed.max(1),
+        }
     }
 
     fn rand(&mut self) -> f32 {
@@ -25,12 +29,23 @@ impl Sampler {
     }
 
     pub fn sample(&mut self, logits: &[f32]) -> u32 {
-        let argmax = || logits.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0 as u32;
+        let argmax = || {
+            logits
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.partial_cmp(b.1).unwrap())
+                .unwrap()
+                .0 as u32
+        };
         if self.temp <= 0.0 {
             return argmax();
         }
         let m = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
-        let mut p: Vec<(u32, f32)> = logits.iter().enumerate().map(|(i, &l)| (i as u32, ((l - m) / self.temp).exp())).collect();
+        let mut p: Vec<(u32, f32)> = logits
+            .iter()
+            .enumerate()
+            .map(|(i, &l)| (i as u32, ((l - m) / self.temp).exp()))
+            .collect();
         if self.top_p < 1.0 {
             p.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap());
             let z: f32 = p.iter().map(|x| x.1).sum();
@@ -133,11 +148,21 @@ pub fn generate(
     let t0 = std::time::Instant::now();
     let gpu_sampling = sampler.top_p >= 1.0;
     eng.prefill(toks)?;
-    let mut logits = if gpu_sampling { Vec::new() } else { eng.logits()? };
+    let mut logits = if gpu_sampling {
+        Vec::new()
+    } else {
+        eng.logits()?
+    };
     let mut next = if gpu_sampling { eng.next_token()? } else { 0 };
     let prefill_s = t0.elapsed().as_secs_f64();
     let t1 = std::time::Instant::now();
-    let mut pr = Printer { tok, pending: Vec::new(), in_thinking: false, show_thinking, answer: Vec::new() };
+    let mut pr = Printer {
+        tok,
+        pending: Vec::new(),
+        in_thinking: false,
+        show_thinking,
+        answer: Vec::new(),
+    };
     let mut out = Vec::new();
     let room = eng.max_ctx.saturating_sub(eng.pos()? + 1);
     for _ in 0..max_new.min(room) {
@@ -147,7 +172,11 @@ pub fn generate(
         out.push(next);
         if next == tok.eos {
             // the end token goes into the cache too, so that the next turn follows it
-            if gpu_sampling { eng.step_next()?; } else { eng.forward_logits(next)?; }
+            if gpu_sampling {
+                eng.step_next()?;
+            } else {
+                eng.forward_logits(next)?;
+            }
             break;
         }
         pr.push(next);
@@ -162,10 +191,26 @@ pub fn generate(
     println!();
     let answer = String::from_utf8_lossy(&pr.answer).trim().to_string();
     let gen_tokens = out.len();
-    Ok((out, answer, GenStats { prompt_tokens: toks.len(), gen_tokens, prefill_s, decode_s }))
+    Ok((
+        out,
+        answer,
+        GenStats {
+            prompt_tokens: toks.len(),
+            gen_tokens,
+            prefill_s,
+            decode_s,
+        },
+    ))
 }
 
-pub fn chat(eng: &Engine, tok: &Tokenizer, sampler: &mut Sampler, effort: f32, system: Option<String>, show_thinking: bool) -> Result<()> {
+pub fn chat(
+    eng: &Engine,
+    tok: &Tokenizer,
+    sampler: &mut Sampler,
+    effort: f32,
+    system: Option<String>,
+    show_thinking: bool,
+) -> Result<()> {
     let stdin = std::io::stdin();
     let mut first = true;
     eprintln!("Inkling-2-Mini pronto. Scrivi un messaggio (riga vuota o /esci per uscire).");

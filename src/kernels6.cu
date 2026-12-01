@@ -9,7 +9,7 @@
 extern "C" __global__ void attn_split(const float* q, const float* r, const u16* kcache, const u16* vcache,
                                       const float* rel_bias, const int* d_pos, float* part_ml, float* part_acc,
                                       int nh, int nkv, int nrel, int extent, int window, int cache_len, float scale,
-                                      int chunk, int nsplit) {
+                                      int chunk, int nsplit, const KVD* kvd) {
     __shared__ float qs[AS_G][AS_HD];
     __shared__ float rs[AS_G][16];
     __shared__ u16 ks[AS_KEYS][AS_HD + 2];
@@ -42,6 +42,19 @@ extern "C" __global__ void attn_split(const float* q, const float* r, const u16*
         int nk = min(AS_KEYS, k1 - j0);
         __syncthreads();
         // stage K and V: AS_KEYS rows of 128 halves = 64 u32 per row
+        if (kvd) {
+            for (int i = tid; i < AS_KEYS * 16; i += blockDim.x) {
+                int kk = i >> 4, g = i & 15;
+                float kf[8], vf[8];
+                if (kk < nk) {
+                    kv_load(kvd, 0, j0 + kk, pos, kh, g * 8, 8, kf);
+                    kv_load(kvd, 1, j0 + kk, pos, kh, g * 8, 8, vf);
+                } else {
+                    for (int u = 0; u < 8; ++u) kf[u] = vf[u] = 0.0f;
+                }
+                for (int u = 0; u < 8; ++u) { ks[kk][g * 8 + u] = f2h(kf[u]); vs[kk][g * 8 + u] = f2h(vf[u]); }
+            }
+        } else
         for (int i = tid; i < AS_KEYS * 64; i += blockDim.x) {
             int kk = i >> 6, c = i & 63;
             u32 kv = 0, vv = 0;
@@ -201,4 +214,47 @@ extern "C" __global__ void attn_combine(const float* part_ml, const float* part_
     }
     int i = h * AS_HD + tid;
     out[i] = o / L * sigm(gate[i]);
+}
+
+// per row of logits [rows][stride]: softcap, NLL of the target, argmax. One CTA per row.
+extern "C" __global__ void nll_rows(const float* logits, int n, int stride, float cap, const int* targets, float* nll,
+                                    int* am) {
+    __shared__ float red[32];
+    __shared__ float bv[32];
+    __shared__ int bi[32];
+    const float* lg = logits + (long long)blockIdx.x * stride;
+    int lane = threadIdx.x & 31, w = threadIdx.x >> 5, nw = blockDim.x >> 5;
+    float best = -1e30f;
+    int bidx = 0;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        float v = cap > 0.0f ? cap * tanhf(lg[i] / cap) : lg[i];
+        if (v > best) { best = v; bidx = i; }
+    }
+    for (int o = 16; o > 0; o >>= 1) {
+        float ov = __shfl_xor_sync(0xffffffffu, best, o);
+        int oi = __shfl_xor_sync(0xffffffffu, bidx, o);
+        if (ov > best || (ov == best && oi < bidx)) { best = ov; bidx = oi; }
+    }
+    if (lane == 0) { bv[w] = best; bi[w] = bidx; }
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        for (int k = 1; k < nw; ++k)
+            if (bv[k] > best || (bv[k] == best && bi[k] < bidx)) { best = bv[k]; bidx = bi[k]; }
+        bv[0] = best;
+        bi[0] = bidx;
+    }
+    __syncthreads();
+    float mx = bv[0];
+    float sum = 0.0f;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        float v = cap > 0.0f ? cap * tanhf(lg[i] / cap) : lg[i];
+        sum += __expf(v - mx);
+    }
+    sum = block_sum(sum, red);
+    if (threadIdx.x == 0) {
+        int tg = targets[blockIdx.x];
+        float vt = cap > 0.0f ? cap * tanhf(lg[tg] / cap) : lg[tg];
+        nll[blockIdx.x] = mx + logf(sum) - vt;
+        am[blockIdx.x] = bi[0];
+    }
 }

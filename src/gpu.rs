@@ -9,21 +9,28 @@ use crate::model::Config;
 use crate::quant;
 use crate::tables::*;
 use anyhow::{Context, Result, bail};
-use cudarc::driver::{CudaContext, CudaFunction, CudaGraph, CudaStream, LaunchConfig, PushKernelArg, result, sys};
+use cudarc::driver::{
+    CudaContext, CudaFunction, CudaGraph, CudaStream, LaunchConfig, PushKernelArg, result, sys,
+};
 use std::collections::HashMap;
 use std::sync::Arc;
 
 const KERNELS: &str = include_str!("kernels.cu");
+const KVQ: &str = include_str!("kvq.cu");
 const KERNELS2: &str = include_str!("kernels2.cu");
 const KERNELS3: &str = include_str!("kernels3.cu");
 const KERNELS4: &str = include_str!("kernels4.cu");
 const KERNELS5: &str = include_str!("kernels5.cu");
 const KERNELS6: &str = include_str!("kernels6.cu");
+const KERNELS8: &str = include_str!("kernels8.cu");
+const KERNELS9: &str = include_str!("kernels9.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
 pub use prefill::PT;
 const POOL: usize = 16;
+/// shared memory of attn_flash_b: Q (48x129) K (32x129) V (32x128) S (48x33) R (48x16) M/L/C (3x48) floats
+const FLASH_SMEM: usize = (48 * 129 + 32 * 129 + 32 * 128 + 48 * 33 + 48 * 16 + 3 * 48) * 4;
 const QRPC: usize = 32;
 
 /// Make the NVRTC shipped with PyTorch (Unsloth Studio) loadable when no CUDA toolkit is installed.
@@ -48,9 +55,19 @@ fn tables_cuda() -> String {
     fn arr<T: std::fmt::Display>(name: &str, ty: &str, v: &[T], hex: bool) -> String {
         let body: Vec<String> = v
             .iter()
-            .map(|x| if hex { format!("0x{:x}ull", x.to_string().parse::<u64>().unwrap()) } else { x.to_string() })
+            .map(|x| {
+                if hex {
+                    format!("0x{:x}ull", x.to_string().parse::<u64>().unwrap())
+                } else {
+                    x.to_string()
+                }
+            })
             .collect();
-        format!("__device__ __align__(16) {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
+        format!(
+            "__device__ __align__(16) {ty} {name}[{}] = {{{}}};\n",
+            v.len(),
+            body.join(",")
+        )
     }
     let mut s = String::new();
     s += &arr("KSIGNS_IQ2XS", "unsigned char", &KSIGNS_IQ2XS, false);
@@ -61,6 +78,43 @@ fn tables_cuda() -> String {
     s += &arr("KVALUES_IQ4NL", "signed char", &KVALUES_IQ4NL, false);
     s += &arr("KVALUES_FP4", "signed char", &KVALUES_FP4, false);
     s
+}
+
+/// Storage of the KV cache of the full-attention layers (INKLING_KV = f16 | q8 | q4 | mix[:recent]).
+#[derive(Clone, Copy, Debug)]
+pub enum KvMode {
+    F16,
+    Q8,
+    Q4,
+    /// 8-bit for the most recent N positions, 4-bit for the older ones
+    Mix(usize),
+}
+
+impl KvMode {
+    pub fn from_env() -> Self {
+        let v = std::env::var("INKLING_KV").unwrap_or_else(|_| "f16".into());
+        match v.as_str() {
+            "q8" => KvMode::Q8,
+            "q4" => KvMode::Q4,
+            "f16" => KvMode::F16,
+            m if m.starts_with("mix") => KvMode::Mix(m.strip_prefix("mix:").and_then(|r| r.parse().ok()).unwrap_or(8192)),
+            _ => KvMode::F16,
+        }
+    }
+}
+
+/// type codes of the device-side dequantizers (enum in kernels.cu)
+fn type_code(t: GgmlType) -> i32 {
+    match t {
+        GgmlType::F32 => 0,
+        GgmlType::F16 => 1,
+        GgmlType::BF16 => 2,
+        GgmlType::Q8_0 => 3,
+        GgmlType::Q4_K => 4,
+        GgmlType::Q5_K => 5,
+        GgmlType::Q6_K => 6,
+        _ => -1,
+    }
 }
 
 #[derive(Clone, Copy)]
@@ -135,6 +189,8 @@ struct GSlot {
     kcache: u64,
     vcache: u64,
     cache_len: usize,
+    /// quantized KV descriptor (device pointer) of a full-attention slot, 0 for an f16 cache
+    kvd: u64,
 }
 
 struct Bufs {
@@ -221,44 +277,224 @@ impl Engine {
         let stream = ctx.new_stream()?;
 
         let t0 = std::time::Instant::now();
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4, KERNELS5, KERNELS6);
+        let src = format!(
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            tables_cuda(),
+            KERNELS.trim_start_matches('\u{feff}'),
+            KVQ,
+            KERNELS2,
+            KERNELS3,
+            KERNELS4,
+            KERNELS5,
+            KERNELS6,
+            KERNELS8,
+            KERNELS9
+        );
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
-            cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() },
+            cudarc::nvrtc::CompileOptions {
+                arch: Some("compute_120"),
+                ..Default::default()
+            },
         )
         .map_err(|e| anyhow::anyhow!("NVRTC: {e:?}"))?;
         let module = ctx.load_module(ptx)?;
         let mut funcs = HashMap::new();
         for name in [
-            "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq2_xxs",
-            "gemv_iq2_xs", "gemv_iq2_s", "gemv_iq3_xxs", "gemv_iq4_nl", "gemv_nvfp4", "embed_q4k", "rmsnorm", "mix",
-            "ctl_cat", "ctl_combine", "conv", "qkvr_post", "attn_decode", "moe_route", "moe_situ", "moe_combine",
-            "copy_f32", "logits_argmax", "mix2", "ctl_down", "ctl_up", "gemv_multi", "qkv_conv_post",
-            "down_situ_nvfp4", "down_situ_iq4_nl", "conv_moe", "quant_q8", "situ_q8", "moe_q8_iq2_xxs", "moe_q8_iq2_xs", "moe_q8_iq2_s",
-            "moe_q8_iq3_xxs", "moe_q8_nvfp4", "moe_q8_iq4_nl", "moe_q8s_iq2_xxs", "moe_q8s_iq2_xs", "moe_q8s_iq2_s",
-            "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk", "embed_b", "mix2_b", "ctl_down_b", "ctl_up_b",
-            "gemm_f32", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq2_xxs", "gemm_iq2_xs",
-            "gemm_iq2_s", "gemm_iq3_xxs", "gemm_iq4_nl", "gemm_nvfp4", "conv_b", "qkvr_post_b", "attn_b", "moe_route_b",
-            "moe_sort", "situ_b", "moe_combine_b", "pos_add", "ctl_cat_b", "ctl_combine_b", "attn_split", "attn_combine", "logits_sample",
+            "gemv_f32",
+            "gemv_f16",
+            "gemv_bf16",
+            "gemv_q8_0",
+            "gemv_q4_k",
+            "gemv_q5_k",
+            "gemv_q6_k",
+            "gemv_iq2_xxs",
+            "gemv_iq2_xs",
+            "gemv_iq2_s",
+            "gemv_iq3_xxs",
+            "gemv_iq4_nl",
+            "gemv_nvfp4",
+            "embed_q4k",
+            "rmsnorm",
+            "mix",
+            "ctl_cat",
+            "ctl_combine",
+            "conv",
+            "qkvr_post",
+            "attn_decode",
+            "moe_route",
+            "moe_situ",
+            "moe_combine",
+            "copy_f32",
+            "logits_argmax",
+            "mix2",
+            "ctl_down",
+            "ctl_up",
+            "gemv_multi",
+            "qkv_conv_post",
+            "down_situ_nvfp4",
+            "down_situ_iq4_nl",
+            "conv_moe",
+            "quant_q8",
+            "situ_q8",
+            "moe_q8_iq2_xxs",
+            "moe_q8_iq2_xs",
+            "moe_q8_iq2_s",
+            "moe_q8_iq3_xxs",
+            "moe_q8_nvfp4",
+            "moe_q8_iq4_nl",
+            "moe_q8s_iq2_xxs",
+            "moe_q8s_iq2_xs",
+            "moe_q8s_iq2_s",
+            "moe_q8s_iq3_xxs",
+            "moe_q8s_nvfp4",
+            "moe_q8s_iq4_nl",
+            "readbw",
+            "quant_q8s",
+            "gemv_qmulti",
+            "router_topk",
+            "embed_b",
+            "mix2_b",
+            "ctl_down_b",
+            "ctl_up_b",
+            "gemm_f32",
+            "gemm_bf16",
+            "gemm_q8_0",
+            "gemm_q4_k",
+            "gemm_q5_k",
+            "gemm_q6_k",
+            "gemm_iq2_xxs",
+            "gemm_iq2_xs",
+            "gemm_iq2_s",
+            "gemm_iq3_xxs",
+            "gemm_iq4_nl",
+            "gemm_nvfp4",
+            "conv_b",
+            "qkvr_post_b",
+            "attn_b",
+            "moe_route_b",
+            "moe_sort",
+            "situ_b",
+            "moe_combine_b",
+            "pos_add",
+            "ctl_cat_b",
+            "ctl_combine_b",
+            "attn_split",
+            "attn_combine",
+            "logits_sample",
+            "nll_rows",
+            "attn_flash_b",
+            "attn_tc_b",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
+        funcs["attn_flash_b"].set_attribute(
+            sys::CUfunction_attribute_enum::CU_FUNC_ATTRIBUTE_MAX_DYNAMIC_SHARED_SIZE_BYTES,
+            FLASH_SMEM as i32,
+        )?;
         eprintln!("kernels compiled in {:.2?}", t0.elapsed());
 
         let t0 = std::time::Instant::now();
+        // Weight placement: everything in VRAM if it fits next to the KV cache and the buffers; otherwise the
+        // experts of the layers visited once per token (outside the loop) move to pinned host memory, read by the
+        // kernels over PCIe. Prefill reads each weight once per chunk, so it barely notices.
+        let host_set: std::collections::HashSet<String> = {
+            let kv_mode = KvMode::from_env();
+            let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
+            let per_tok = match kv_mode {
+                KvMode::F16 => 4096,
+                KvMode::Q8 => 2176,
+                KvMode::Q4 | KvMode::Mix(_) => 1152,
+            } * n_full;
+            let ring = if let KvMode::Mix(r) = kv_mode { r.max(PT).min(max_ctx) * 2176 * n_full } else { 0 };
+            let swa_kv = (cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2)) * (cfg.n_swa + PT) * 4096;
+            let reserve = per_tok * max_ctx + ring + swa_kv + (900 << 20);
+            let (free, _) = ctx.mem_get_info()?;
+            let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
+            let mut set = std::collections::HashSet::new();
+            let forced: Option<f64> = std::env::var("INKLING_HOST_GB").ok().and_then(|v| v.parse().ok());
+            let mut need = total + reserve;
+            let target = match forced {
+                Some(gb) => total.saturating_sub((gb * 1073741824.0) as usize) + reserve,
+                None => free,
+            };
+            if need > target {
+                // candidates: experts of layers outside the loop first, then inside; largest first
+                let mut cands: Vec<(bool, usize, String)> = g
+                    .tensors
+                    .values()
+                    .filter(|t| t.name.contains("_exps.weight"))
+                    .map(|t| {
+                        let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(0);
+                        let looped = il >= cfg.core_start && il < cfg.core_end;
+                        (looped, usize::MAX - t.size, t.name.clone())
+                    })
+                    .collect();
+                cands.sort();
+                for (_, _, name) in cands {
+                    if need <= target {
+                        break;
+                    }
+                    need -= g.tensors[&name].size;
+                    set.insert(name);
+                }
+                let host_bytes: usize = set.iter().map(|n| g.tensors[n].size).sum();
+                eprintln!(
+                    "pesi in RAM (PCIe): {} tensori esperti, {:.2} GiB (VRAM libera {:.2} GiB, KV+buffer {:.2} GiB)",
+                    set.len(),
+                    host_bytes as f64 / 1073741824.0,
+                    free as f64 / 1073741824.0,
+                    reserve as f64 / 1073741824.0
+                );
+                if need > target {
+                    bail!("il modello non entra nemmeno con tutti gli esperti in RAM: riduci --ctx");
+                }
+            }
+            set
+        };
         let uploaded = std::cell::Cell::new(0usize);
         let up = |t: &TensorInfo| -> Result<GT> {
             let data = g.data(t);
-            let dev = stream.clone_htod(data)?.leak();
+            let dev = if host_set.contains(&t.name) {
+                let host = unsafe { result::malloc_host(data.len(), 0x02) }? as *mut u8;
+                unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), host, data.len()) };
+                let mut dptr: sys::CUdeviceptr = 0;
+                unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, host as *mut std::ffi::c_void, 0) }.result()?;
+                dptr
+            } else {
+                stream.clone_htod(data)?.leak()
+            };
             uploaded.set(uploaded.get() + data.len());
             let cols = t.dims[0] as usize;
             let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
             let row_bytes = quant::row_bytes(t.ty, cols);
-            Ok(GT { ptr: dev, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes })
+            Ok(GT {
+                ptr: dev,
+                ty: t.ty,
+                rows,
+                cols,
+                row_bytes,
+                mat_stride: rows * row_bytes,
+            })
         };
         let mut w = |n: &str| -> Result<GT> { up(g.tensor(n)?) };
         // macro-like helpers need the same closure; collect names first
-        let tok_embd = w("token_embd.weight")?;
+        // the embedding table (one row read per token) stays in pinned host memory mapped into the GPU
+        // address space: 260 MB of VRAM more for the KV cache, at no measurable cost
+        let tok_embd = if std::env::var_os("INKLING_EMBED_GPU").is_some() {
+            w("token_embd.weight")?
+        } else {
+            let t = g.tensor("token_embd.weight")?;
+            let data = g.data(t);
+            let host = unsafe { result::malloc_host(data.len(), 0x02 /* CU_MEMHOSTALLOC_DEVICEMAP */) }? as *mut u8;
+            unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), host, data.len()) };
+            let mut dptr: sys::CUdeviceptr = 0;
+            unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, host as *mut std::ffi::c_void, 0) }.result()?;
+            let cols = t.dims[0] as usize;
+            let rows = t.dims[1] as usize;
+            let row_bytes = quant::row_bytes(t.ty, cols);
+            GT { ptr: dptr, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes }
+        };
         let tok_norm = w("token_embd_norm.weight")?.ptr;
         let output = w("output.weight")?;
         let output_norm = w("output_norm.weight")?.ptr;
@@ -269,7 +505,11 @@ impl Engine {
         for i in 0..cfg.n_phys {
             let p = |s: &str| format!("blk.{i}.{s}");
             let opt = |w: &mut dyn FnMut(&str) -> Result<GT>, n: &str| -> Result<Option<GT>> {
-                if g.tensors.contains_key(n) { Ok(Some(w(n)?)) } else { Ok(None) }
+                if g.tensors.contains_key(n) {
+                    Ok(Some(w(n)?))
+                } else {
+                    Ok(None)
+                }
             };
             let swa = g.tensors.contains_key(&p("attn_norm.weight"));
             let attn_norm = opt(&mut w, &p("attn_norm.weight"))?.map_or(0, |t| t.ptr);
@@ -312,13 +552,20 @@ impl Engine {
             });
         }
         // legacy message queries: core layer i takes rows res[2i], kv[2i], kv[2i+1], res[2i+1]
-        let lrq = crate::model::W::from_tensor(g, g.tensor("loop_res_query.weight")?).to_f32();
-        let lkq = crate::model::W::from_tensor(g, g.tensor("loop_kv_res_query.weight")?).to_f32();
+        let legacy = g.tensors.contains_key("loop_res_query.weight");
+        let (lrq, lkq) = if legacy {
+            (
+                crate::model::W::from_tensor(g, g.tensor("loop_res_query.weight")?).to_f32(),
+                crate::model::W::from_tensor(g, g.tensor("loop_kv_res_query.weight")?).to_f32(),
+            )
+        } else {
+            (Vec::new(), Vec::new())
+        };
         let d = cfg.n_embd;
         let mut loops = Vec::new();
         for i in 0..n_core {
             let il = cfg.core_start + i;
-            let names = ["attn", "k", "v", "mlp"];
+            let names: [&str; 4] = if legacy { ["attn", "k", "v", "mlp"] } else { ["q_ctrl", "k_ctrl", "v_ctrl", "ffn_ctrl"] };
             let mut get = |kind: &str| -> Result<[GT; 4]> {
                 Ok([
                     w(&format!("blk.{il}.loop_{}_{kind}.weight", names[0]))?,
@@ -328,20 +575,36 @@ impl Engine {
                 ])
             };
             let (down, gain, forget) = (get("down")?, get("gain")?, get("forget")?);
-            let mut q = Vec::with_capacity(4 * d);
-            q.extend_from_slice(&lrq[(2 * i) * d..(2 * i + 1) * d]);
-            q.extend_from_slice(&lkq[(2 * i) * d..(2 * i + 1) * d]);
-            q.extend_from_slice(&lkq[(2 * i + 1) * d..(2 * i + 2) * d]);
-            q.extend_from_slice(&lrq[(2 * i + 1) * d..(2 * i + 2) * d]);
+            let q: Vec<f32> = if legacy {
+                let mut q = Vec::with_capacity(4 * d);
+                q.extend_from_slice(&lrq[(2 * i) * d..(2 * i + 1) * d]);
+                q.extend_from_slice(&lkq[(2 * i) * d..(2 * i + 1) * d]);
+                q.extend_from_slice(&lkq[(2 * i + 1) * d..(2 * i + 2) * d]);
+                q.extend_from_slice(&lrq[(2 * i + 1) * d..(2 * i + 2) * d]);
+                q
+            } else {
+                crate::model::W::from_tensor(g, g.tensor(&format!("blk.{il}.loop_msg_query.weight"))?).to_f32()
+            };
             let query = stream.clone_htod(&q)?.leak();
-            loops.push(GLoop { down, gain, forget, query });
+            loops.push(GLoop {
+                down,
+                gain,
+                forget,
+                query,
+            });
         }
-        eprintln!("uploaded {:.2} GiB of weights in {:.2?}", uploaded.get() as f64 / (1u64 << 30) as f64, t0.elapsed());
+        eprintln!(
+            "uploaded {:.2} GiB of weights in {:.2?}",
+            uploaded.get() as f64 / (1u64 << 30) as f64,
+            t0.elapsed()
+        );
 
         let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak()) };
         let f = |n: usize| alloc(4 * n);
         let kvd = cfg.n_head_kv * cfg.head_dim;
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
+        let kv_mode = KvMode::from_env();
+        eprintln!("KV cache dei layer globali: {kv_mode:?}");
         let mut slots = Vec::new();
         let hist_per_slot = 3 * (2 * kvd + 2 * d);
         let hist_bytes = 4 * hist_per_slot * n_slots;
@@ -349,16 +612,47 @@ impl Engine {
         let snaps = [alloc(hist_bytes)?, alloc(hist_bytes)?];
         for s in 0..n_slots {
             let hb = hist_all + (4 * hist_per_slot * s) as u64;
-            let phys = if s < cfg.n_phys { s } else { cfg.core_start + (s - cfg.n_phys) % n_core };
-            let cache_len = if layers[phys].swa { cfg.n_swa + PT } else { max_ctx };
+            let phys = if s < cfg.n_phys {
+                s
+            } else {
+                cfg.core_start + (s - cfg.n_phys) % n_core
+            };
+            let cache_len = if layers[phys].swa {
+                cfg.n_swa + PT
+            } else {
+                max_ctx
+            };
+            // full-attention slots: f16, or quantized (8-bit ring of the recent positions and/or 4-bit store)
+            let (r8, c4) = match kv_mode {
+                KvMode::F16 => (0, 0),
+                KvMode::Q8 => (max_ctx, 0),
+                KvMode::Q4 => (0, max_ctx),
+                KvMode::Mix(r) => (r.max(PT).min(max_ctx), max_ctx),
+            };
+            let quantized = !layers[phys].swa && (r8 > 0 || c4 > 0);
+            let (kcache, vcache, kvdesc) = if quantized {
+                let nkv = cfg.n_head_kv;
+                let mut desc: Vec<u64> = Vec::new();
+                let a8 = |n: usize| if r8 > 0 { alloc(n) } else { Ok(0) };
+                let a4 = |n: usize| if c4 > 0 { alloc(n) } else { Ok(0) };
+                let (k8, v8, k8s, v8s) = (a8(r8 * nkv * 128)?, a8(r8 * nkv * 128)?, a8(r8 * nkv * 8)?, a8(r8 * nkv * 8)?);
+                let (k4, v4, k4s, v4s) = (a4(c4 * nkv * 64)?, a4(c4 * nkv * 64)?, a4(c4 * nkv * 8)?, a4(c4 * nkv * 8)?);
+                desc.extend([k8, v8, k8s, v8s, k4, v4, k4s, v4s]);
+                desc.push((r8 as u64) | ((c4 as u64) << 32));
+                desc.push(nkv as u64);
+                (0, 0, stream.clone_htod(&desc)?.leak())
+            } else {
+                (alloc(2 * cache_len * kvd)?, alloc(2 * cache_len * kvd)?, 0)
+            };
             slots.push(GSlot {
                 hist_k: hb,
                 hist_v: hb + (4 * 3 * kvd) as u64,
                 hist_attn: hb + (4 * 6 * kvd) as u64,
                 hist_ffn: hb + (4 * (6 * kvd + 3 * d)) as u64,
-                kcache: alloc(2 * cache_len * kvd)?,
-                vcache: alloc(2 * cache_len * kvd)?,
+                kcache,
+                vcache,
                 cache_len,
+                kvd: kvdesc,
             });
         }
         let nh = cfg.n_head * cfg.head_dim;
@@ -456,7 +750,11 @@ impl Engine {
                 }
                 let n = tab.len() / 8;
                 let dev = stream.clone_htod(&tab)?.leak();
-                if sep { l.jobs_sep = (dev, n, cta) } else { l.jobs_same = (dev, n, cta) }
+                if sep {
+                    l.jobs_sep = (dev, n, cta)
+                } else {
+                    l.jobs_same = (dev, n, cta)
+                }
                 let _ = maxc;
             }
         }
@@ -474,7 +772,16 @@ impl Engine {
                     GgmlType::Q6_K => 6,
                     t => bail!("gemv_qmulti: unsupported type {t:?}"),
                 };
-                tab.extend([wt.ptr, xq, y, code | ((wt.row_bytes as u64) << 8), wt.rows as u64 | ((wt.cols as u64) << 32), cta as u64, xd, xs]);
+                tab.extend([
+                    wt.ptr,
+                    xq,
+                    y,
+                    code | ((wt.row_bytes as u64) << 8),
+                    wt.rows as u64 | ((wt.cols as u64) << 32),
+                    cta as u64,
+                    xd,
+                    xs,
+                ]);
                 cta += wt.rows.div_ceil(qrpc);
             }
             let n = tab.len() / 8;
@@ -483,7 +790,13 @@ impl Engine {
         let xs32 = (d / 32 * 4) as u64;
         for l in layers.iter_mut() {
             for sep in [false, true] {
-                let xin = |j: u64| if sep { (b.xqa + j * d as u64, b.xda + j * xs32, b.xsa + j * xs32) } else { (b.xqa, b.xda, b.xsa) };
+                let xin = |j: u64| {
+                    if sep {
+                        (b.xqa + j * d as u64, b.xda + j * xs32, b.xsa + j * xs32)
+                    } else {
+                        (b.xqa, b.xda, b.xsa)
+                    }
+                };
                 let mut list: Vec<(GT, u64, u64, u64, u64)> = Vec::new();
                 let mut push = |w: GT, j: u64, y: u64| {
                     let (q, dd, ss) = xin(j);
@@ -500,7 +813,11 @@ impl Engine {
                     push(vp, 2, b.vd);
                 }
                 let t = make_qjobs(list)?;
-                if sep { l.qjobs_sep = t } else { l.qjobs_same = t }
+                if sep {
+                    l.qjobs_sep = t
+                } else {
+                    l.qjobs_same = t
+                }
             }
             l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
         }
@@ -508,7 +825,11 @@ impl Engine {
         let pb = prefill::PBufs::new(&stream, &cfg)?;
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
-        eprintln!("VRAM: {:.2} GiB free of {:.2} GiB", free as f64 / 1073741824.0, total as f64 / 1073741824.0);
+        eprintln!(
+            "VRAM: {:.2} GiB free of {:.2} GiB",
+            free as f64 / 1073741824.0,
+            total as f64 / 1073741824.0
+        );
         Ok(Engine {
             n_vocab_pad: output.rows,
             cfg,
@@ -536,14 +857,27 @@ impl Engine {
         })
     }
 
-    fn launch(&self, name: &str, grid: (u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+    fn launch(
+        &self,
+        name: &str,
+        grid: (u32, u32),
+        block: u32,
+        smem: u32,
+        args: &[A],
+    ) -> Result<()> {
         // ablation timing: INKLING_SKIP=name1,name2 drops those kernels (results become garbage)
         if let Ok(skip) = std::env::var("INKLING_SKIP") {
-            if skip.split(',').any(|s| !s.is_empty() && name.starts_with(s)) {
+            if skip
+                .split(',')
+                .any(|s| !s.is_empty() && name.starts_with(s))
+            {
                 return Ok(());
             }
         }
-        let f = self.funcs.get(name).with_context(|| format!("no kernel {name}"))?;
+        let f = self
+            .funcs
+            .get(name)
+            .with_context(|| format!("no kernel {name}"))?;
         let mut lb = self.stream.launch_builder(f);
         for a in args {
             match a {
@@ -553,7 +887,11 @@ impl Engine {
                 A::F(v) => lb.arg(v),
             };
         }
-        let cfg = LaunchConfig { grid_dim: (grid.0, grid.1, 1), block_dim: (block, 1, 1), shared_mem_bytes: smem };
+        let cfg = LaunchConfig {
+            grid_dim: (grid.0, grid.1, 1),
+            block_dim: (block, 1, 1),
+            shared_mem_bytes: smem,
+        };
         let profiling = self.prof.borrow().is_some();
         if profiling {
             self.stream.synchronize()?;
@@ -562,7 +900,11 @@ impl Engine {
             self.stream.synchronize()?;
             let dt = t.elapsed().as_secs_f64();
             // key by kernel and weight type/shape class so that the GEMVs separate
-            let key = if name.starts_with("gemv") { format!("{name} g{}x{}", grid.0, grid.1) } else { name.to_string() };
+            let key = if name.starts_with("gemv") {
+                format!("{name} g{}x{}", grid.0, grid.1)
+            } else {
+                name.to_string()
+            };
             let mut p = self.prof.borrow_mut();
             let e = p.as_mut().unwrap().entry(key).or_insert((0, 0.0));
             e.0 += 1;
@@ -575,11 +917,17 @@ impl Engine {
 
     fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A]) -> Result<()> {
         if let Ok(skip) = std::env::var("INKLING_SKIP") {
-            if skip.split(',').any(|s| !s.is_empty() && name.starts_with(s)) {
+            if skip
+                .split(',')
+                .any(|s| !s.is_empty() && name.starts_with(s))
+            {
                 return Ok(());
             }
         }
-        let f = self.funcs.get(name).with_context(|| format!("no kernel {name}"))?;
+        let f = self
+            .funcs
+            .get(name)
+            .with_context(|| format!("no kernel {name}"))?;
         let mut lb = self.stream.launch_builder(f);
         for a in args {
             match a {
@@ -589,14 +937,20 @@ impl Engine {
                 A::F(v) => lb.arg(v),
             };
         }
-        let cfg = LaunchConfig { grid_dim: grid, block_dim: (block, 1, 1), shared_mem_bytes: 0 };
+        let cfg = LaunchConfig {
+            grid_dim: grid,
+            block_dim: (block, 1, 1),
+            shared_mem_bytes: 0,
+        };
         unsafe { lb.launch(cfg) }?;
         Ok(())
     }
 
     /// Time the GEMVs of a few representative weights in isolation (200 launches each) and print GB/s.
     pub fn kbench(&self) -> Result<()> {
-        let ids: Vec<i32> = (0..self.cfg.n_expert_used as i32).map(|i| i * 13 % 128).collect();
+        let ids: Vec<i32> = (0..self.cfg.n_expert_used as i32)
+            .map(|i| i * 13 % 128)
+            .collect();
         unsafe { result::memcpy_htod_async(self.b.ids, &ids, self.stream.cu_stream()) }?;
         let k = self.cfg.n_expert_used;
         let mut cases: Vec<(String, GT, bool)> = Vec::new();
@@ -607,7 +961,15 @@ impl Engine {
                 cases.push((tag("down", &l.down), l.down, true));
             }
             if il == 0 {
-                for (n, w) in [("q", &l.wq), ("k", &l.wk), ("gate", &l.wgate), ("o", &l.wo), ("rel", &l.wrel), ("sink", &l.sink_proj), ("router", &l.gate_inp)] {
+                for (n, w) in [
+                    ("q", &l.wq),
+                    ("k", &l.wk),
+                    ("gate", &l.wgate),
+                    ("o", &l.wo),
+                    ("rel", &l.wrel),
+                    ("sink", &l.sink_proj),
+                    ("router", &l.gate_inp),
+                ] {
                     cases.push((tag(n, w), *w, false));
                 }
             }
@@ -617,23 +979,44 @@ impl Engine {
             let w = &self.layers[9].gate_up;
             let n = (w.mat_stride * 128 / 16) as i64;
             for blocks in [144u32, 288, 576, 1152] {
-                self.launch("readbw", (blocks, 1), 256, 0, &[A::P(w.ptr), A::L(n), A::P(self.b.ids)])?;
+                self.launch(
+                    "readbw",
+                    (blocks, 1),
+                    256,
+                    0,
+                    &[A::P(w.ptr), A::L(n), A::P(self.b.ids)],
+                )?;
                 self.stream.synchronize()?;
                 let t = std::time::Instant::now();
                 for _ in 0..20 {
-                    self.launch("readbw", (blocks, 1), 256, 0, &[A::P(w.ptr), A::L(n), A::P(self.b.ids)])?;
+                    self.launch(
+                        "readbw",
+                        (blocks, 1),
+                        256,
+                        0,
+                        &[A::P(w.ptr), A::L(n), A::P(self.b.ids)],
+                    )?;
                 }
                 self.stream.synchronize()?;
                 let dt = t.elapsed().as_secs_f64() / 20.0;
-                println!("readbw {blocks} CTAs: {:.1} GB/s", (n * 16) as f64 / dt / 1e9);
+                println!(
+                    "readbw {blocks} CTAs: {:.1} GB/s",
+                    (n * 16) as f64 / dt / 1e9
+                );
             }
         }
         // graph launch overhead: 1000 tiny kernels in one graph
-        self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+        self.stream
+            .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
         for _ in 0..1000 {
             self.copy(self.b.x, self.b.xn, 32)?;
         }
-        let gr = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?.unwrap();
+        let gr = self
+            .stream
+            .end_capture(
+                sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
+            )?
+            .unwrap();
         gr.launch()?;
         self.stream.synchronize()?;
         let t = std::time::Instant::now();
@@ -641,12 +1024,37 @@ impl Engine {
             gr.launch()?;
         }
         self.stream.synchronize()?;
-        println!("graph node overhead: {:.2} us per tiny kernel", t.elapsed().as_secs_f64() / 10.0 / 1000.0 * 1e6);
+        println!(
+            "graph node overhead: {:.2} us per tiny kernel",
+            t.elapsed().as_secs_f64() / 10.0 / 1000.0 * 1e6
+        );
         for (name, w, moe) in cases {
             let n_slots = if moe { k } else { 1 };
-            let (xs, ys) = if moe && w.cols == self.cfg.n_ff_exp { (w.cols, w.rows) } else if moe { (0, w.rows) } else { (0, 0) };
-            let x = if w.cols == self.cfg.n_ff_exp { self.b.h } else if w.cols == 2 * self.cfg.n_embd { self.b.cat } else if w.cols == self.cfg.n_head * self.cfg.head_dim { self.b.att } else { self.b.xn };
-            let y = if moe { if w.cols == self.cfg.n_ff_exp { self.b.dy } else { self.b.gu } } else { self.b.logits };
+            let (xs, ys) = if moe && w.cols == self.cfg.n_ff_exp {
+                (w.cols, w.rows)
+            } else if moe {
+                (0, w.rows)
+            } else {
+                (0, 0)
+            };
+            let x = if w.cols == self.cfg.n_ff_exp {
+                self.b.h
+            } else if w.cols == 2 * self.cfg.n_embd {
+                self.b.cat
+            } else if w.cols == self.cfg.n_head * self.cfg.head_dim {
+                self.b.att
+            } else {
+                self.b.xn
+            };
+            let y = if moe {
+                if w.cols == self.cfg.n_ff_exp {
+                    self.b.dy
+                } else {
+                    self.b.gu
+                }
+            } else {
+                self.b.logits
+            };
             let ids = if moe { self.b.ids } else { 0 };
             for _ in 0..10 {
                 self.gemv(&w, ids, x, xs, y, ys, n_slots)?;
@@ -660,7 +1068,11 @@ impl Engine {
             self.stream.synchronize()?;
             let dt = t.elapsed().as_secs_f64() / n as f64;
             let bytes = (w.rows * w.row_bytes * n_slots) as f64;
-            println!("{name:48} {:8.1} us {:7.1} GB/s", dt * 1e6, bytes / dt / 1e9);
+            println!(
+                "{name:48} {:8.1} us {:7.1} GB/s",
+                dt * 1e6,
+                bytes / dt / 1e9
+            );
         }
         Ok(())
     }
@@ -680,16 +1092,34 @@ impl Engine {
         let mut v: Vec<_> = p.into_iter().collect();
         v.sort_by(|a, b| b.1.1.partial_cmp(&a.1.1).unwrap());
         let sum: f64 = v.iter().map(|x| x.1.1).sum();
-        println!("eager token: {:.2} ms (kernels incl. launch+sync {:.2} ms)", total * 1e3, sum * 1e3);
+        println!(
+            "eager token: {:.2} ms (kernels incl. launch+sync {:.2} ms)",
+            total * 1e3,
+            sum * 1e3
+        );
         for (k, (n, t)) in v.iter().take(30) {
-            println!("{:>8.3} ms {:5}x {:>8.1} us  {k}", t * 1e3, n, t / *n as f64 * 1e6);
+            println!(
+                "{:>8.3} ms {:5}x {:>8.1} us  {k}",
+                t * 1e3,
+                n,
+                t / *n as f64 * 1e6
+            );
         }
         Ok(())
     }
 
     /// y[slot] = W[ids[slot]] . x[slot] for n_slots slots (ids = 0: a plain matrix)
     #[allow(clippy::too_many_arguments)]
-    fn gemv(&self, w: &GT, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
+    fn gemv(
+        &self,
+        w: &GT,
+        ids: u64,
+        x: u64,
+        x_stride: usize,
+        y: u64,
+        y_stride: usize,
+        n_slots: usize,
+    ) -> Result<()> {
         let name = match w.ty {
             GgmlType::F32 => "gemv_f32",
             GgmlType::F16 => "gemv_f16",
@@ -707,7 +1137,11 @@ impl Engine {
             GgmlType::Other(t) => bail!("no gemv for type {t}"),
         };
         // enough CTAs to fill the 36 SMs: small matrices get fewer rows per CTA
-        let rpc = if w.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
+        let rpc = if w.rows * n_slots >= 36 * 4 * 32 {
+            32
+        } else {
+            8
+        };
         let grid = (w.rows.div_ceil(rpc) as u32, n_slots as u32);
         self.launch(
             name,
@@ -735,7 +1169,19 @@ impl Engine {
     }
 
     fn rmsnorm(&self, x: u64, w: u64, y: u64, n: usize, count: usize) -> Result<()> {
-        self.launch("rmsnorm", (count as u32, 1), 256, 0, &[A::P(x), A::P(w), A::P(y), A::I(n as i32), A::F(self.cfg.eps)])
+        self.launch(
+            "rmsnorm",
+            (count as u32, 1),
+            256,
+            0,
+            &[
+                A::P(x),
+                A::P(w),
+                A::P(y),
+                A::I(n as i32),
+                A::F(self.cfg.eps),
+            ],
+        )
     }
 
     fn mix(&self, blocks: &[usize], cur: u64, queries: u64, nq: usize, out: u64) -> Result<()> {
@@ -748,7 +1194,14 @@ impl Engine {
         }
         let mut args = vec![A::P(self.b.pool)];
         args.extend(idx.iter().map(|&v| A::I(v)));
-        args.extend([A::I(blocks.len() as i32), A::P(cur), A::P(queries), A::I(nq as i32), A::P(out), A::I(self.cfg.n_embd as i32)]);
+        args.extend([
+            A::I(blocks.len() as i32),
+            A::P(cur),
+            A::P(queries),
+            A::I(nq as i32),
+            A::P(out),
+            A::I(self.cfg.n_embd as i32),
+        ]);
         self.launch("mix", (1, 1), 512, 0, &args)
     }
 
@@ -757,10 +1210,25 @@ impl Engine {
     }
 
     fn copy(&self, src: u64, dst: u64, n: usize) -> Result<()> {
-        self.launch("copy_f32", (n.div_ceil(256) as u32, 1), 256, 0, &[A::P(src), A::P(dst), A::I(n as i32)])
+        self.launch(
+            "copy_f32",
+            (n.div_ceil(256) as u32, 1),
+            256,
+            0,
+            &[A::P(src), A::P(dst), A::I(n as i32)],
+        )
     }
 
-    fn conv(&self, cur: u64, w: u64, dynamic: Option<(u64, usize)>, hist: u64, resid: u64, out: u64, c: usize) -> Result<()> {
+    fn conv(
+        &self,
+        cur: u64,
+        w: u64,
+        dynamic: Option<(u64, usize)>,
+        hist: u64,
+        resid: u64,
+        out: u64,
+        c: usize,
+    ) -> Result<()> {
         let nc = self.cfg.n_conv;
         let div = ((if dynamic.is_some() { 2 } else { 1 } * nc + 1) as f32).sqrt();
         let (dy, nh) = dynamic.unwrap_or((0, 1));
@@ -769,13 +1237,29 @@ impl Engine {
             (c.div_ceil(256) as u32, 1),
             256,
             0,
-            &[A::P(cur), A::P(w), A::P(dy), A::I(nh as i32), A::P(hist), A::P(resid), A::P(out), A::I(c as i32), A::F(div)],
+            &[
+                A::P(cur),
+                A::P(w),
+                A::P(dy),
+                A::I(nh as i32),
+                A::P(hist),
+                A::P(resid),
+                A::P(out),
+                A::I(c as i32),
+                A::F(div),
+            ],
         )
     }
 
     fn control(&self, cur: u64, msg: u64, lp: &GLoop, j: usize, out: u64) -> Result<()> {
         let d = self.cfg.n_embd;
-        self.launch("ctl_cat", (1, 1), 512, 0, &[A::P(cur), A::P(msg), A::P(self.b.cat), A::I(d as i32)])?;
+        self.launch(
+            "ctl_cat",
+            (1, 1),
+            512,
+            0,
+            &[A::P(cur), A::P(msg), A::P(self.b.cat), A::I(d as i32)],
+        )?;
         self.mv(&lp.down[j], self.b.cat, self.b.ctlg)?;
         self.mv(&lp.gain[j], self.b.ctlg, self.b.ga)?;
         self.mv(&lp.forget[j], self.b.ctlg, self.b.fo)?;
@@ -784,12 +1268,27 @@ impl Engine {
             (d.div_ceil(256) as u32, 1),
             256,
             0,
-            &[A::P(cur), A::P(msg), A::P(self.b.ga), A::P(self.b.fo), A::P(out), A::I(d as i32)],
+            &[
+                A::P(cur),
+                A::P(msg),
+                A::P(self.b.ga),
+                A::P(self.b.fo),
+                A::P(out),
+                A::I(d as i32),
+            ],
         )
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn layer(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+    fn layer(
+        &self,
+        il: usize,
+        ip: usize,
+        slot: usize,
+        blocks: &mut Vec<usize>,
+        pool_next: &mut usize,
+        msgs: Option<&GLoop>,
+    ) -> Result<()> {
         let c = &self.cfg;
         let b = &self.b;
         let l = &self.layers[il];
@@ -802,7 +1301,11 @@ impl Engine {
         if let Some(q) = l.attn_res_query {
             let nq = if l.swa { 1 } else { 3 };
             self.mix(blocks, b.cur, q, nq, b.inbuf)?;
-            inp = if l.swa { [b.inbuf; 3] } else { [b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd] };
+            inp = if l.swa {
+                [b.inbuf; 3]
+            } else {
+                [b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd]
+            };
         }
         if let Some(lp) = msgs {
             for j in 0..3 {
@@ -926,7 +1429,15 @@ impl Engine {
             (1, 1),
             32,
             0,
-            &[A::P(b.rlog), A::P(l.exp_probs_b), A::P(b.ids), A::P(b.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
+            &[
+                A::P(b.rlog),
+                A::P(l.exp_probs_b),
+                A::P(b.ids),
+                A::P(b.w),
+                A::I(c.n_expert as i32),
+                A::I(k as i32),
+                A::F(c.expert_w_scale),
+            ],
         )?;
         self.gemv(&l.gate_up, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
         self.launch(
@@ -934,7 +1445,15 @@ impl Engine {
             (c.n_ff_exp.div_ceil(256) as u32, k as u32),
             256,
             0,
-            &[A::P(b.gu), A::P(l.gate_up_scale), A::P(b.ids), A::P(b.h), A::I(c.n_ff_exp as i32), A::F(c.situ_beta), A::F(c.situ_lb)],
+            &[
+                A::P(b.gu),
+                A::P(l.gate_up_scale),
+                A::P(b.ids),
+                A::P(b.h),
+                A::I(c.n_ff_exp as i32),
+                A::F(c.situ_beta),
+                A::F(c.situ_lb),
+            ],
         )?;
         self.gemv(&l.down, b.ids, b.h, c.n_ff_exp, b.dy, d, k)?;
         self.launch(
@@ -942,14 +1461,39 @@ impl Engine {
             (d.div_ceil(256) as u32, 1),
             256,
             0,
-            &[A::P(b.dy), A::P(b.w), A::P(l.down_scale), A::P(b.ids), A::I(k as i32), A::P(b.moe), A::I(d as i32)],
+            &[
+                A::P(b.dy),
+                A::P(b.w),
+                A::P(l.down_scale),
+                A::P(b.ids),
+                A::I(k as i32),
+                A::P(b.moe),
+                A::I(d as i32),
+            ],
         )?;
-        self.conv(b.moe, l.ffn_post_conv, None, s.hist_ffn, b.ffn_inp, b.cur, d)?;
+        self.conv(
+            b.moe,
+            l.ffn_post_conv,
+            None,
+            s.hist_ffn,
+            b.ffn_inp,
+            b.cur,
+            d,
+        )?;
         Ok(())
     }
 
     /// mix2: attention over the depth into `out`, and the RMS-normalized copy with weights `w` into `outn`.
-    fn mix2(&self, blocks: &[usize], cur: u64, queries: u64, nq: usize, out: u64, w: [u64; 3], outn: u64) -> Result<()> {
+    fn mix2(
+        &self,
+        blocks: &[usize],
+        cur: u64,
+        queries: u64,
+        nq: usize,
+        out: u64,
+        w: [u64; 3],
+        outn: u64,
+    ) -> Result<()> {
         if blocks.len() > 5 {
             bail!("too many blocks for mix");
         }
@@ -1031,7 +1575,15 @@ impl Engine {
         )
     }
 
-    fn run_layer(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+    fn run_layer(
+        &self,
+        il: usize,
+        ip: usize,
+        slot: usize,
+        blocks: &mut Vec<usize>,
+        pool_next: &mut usize,
+        msgs: Option<&GLoop>,
+    ) -> Result<()> {
         if std::env::var_os("INKLING_V1").is_some() {
             self.layer(il, ip, slot, blocks, pool_next, msgs)
         } else {
@@ -1040,7 +1592,19 @@ impl Engine {
     }
 
     fn quant(&self, x: u64, n: usize, nvec: usize) -> Result<()> {
-        self.launch("quant_q8s", (1, nvec as u32), 256, 0, &[A::P(x), A::P(self.b.xqa), A::P(self.b.xda), A::P(self.b.xsa), A::I(n as i32)])
+        self.launch(
+            "quant_q8s",
+            (1, nvec as u32),
+            256,
+            0,
+            &[
+                A::P(x),
+                A::P(self.b.xqa),
+                A::P(self.b.xda),
+                A::P(self.b.xsa),
+                A::I(n as i32),
+            ],
+        )
     }
 
     fn qmulti(&self, jobs: (u64, usize, usize), max_row_bytes: usize) -> Result<()> {
@@ -1048,14 +1612,25 @@ impl Engine {
             "gemv_qmulti",
             (jobs.2 as u32, 1),
             256,
-            { let _ = max_row_bytes; 0 },
+            {
+                let _ = max_row_bytes;
+                0
+            },
             &[A::P(jobs.0), A::I(jobs.1 as i32), A::I(QRPC as i32)],
         )
     }
 
     /// One layer visit with the fused kernels.
     #[allow(clippy::too_many_arguments)]
-    fn layer2(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+    fn layer2(
+        &self,
+        il: usize,
+        ip: usize,
+        slot: usize,
+        blocks: &mut Vec<usize>,
+        pool_next: &mut usize,
+        msgs: Option<&GLoop>,
+    ) -> Result<()> {
         let c = &self.cfg;
         let b = &self.b;
         let l = &self.layers[il];
@@ -1063,7 +1638,11 @@ impl Engine {
         let d = c.n_embd;
         let fd = (d * 4) as u64;
         let normed = [b.normed, b.normed + fd, b.normed + 2 * fd];
-        let norm_w = if l.swa { [l.attn_norm, l.attn_norm, l.attn_norm] } else { [l.q_inp_norm, l.k_inp_norm, l.v_inp_norm] };
+        let norm_w = if l.swa {
+            [l.attn_norm, l.attn_norm, l.attn_norm]
+        } else {
+            [l.q_inp_norm, l.k_inp_norm, l.v_inp_norm]
+        };
 
         // attention inputs, normalized into `normed`
         let sep;
@@ -1076,7 +1655,11 @@ impl Engine {
             (Some(q), Some(lp)) => {
                 let nq = if l.swa { 1 } else { 3 };
                 self.mix2(blocks, b.cur, q, nq, b.inbuf, [0; 3], 0)?;
-                let inp: Vec<u64> = if l.swa { vec![b.inbuf; 3] } else { vec![b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd] };
+                let inp: Vec<u64> = if l.swa {
+                    vec![b.inbuf; 3]
+                } else {
+                    vec![b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd]
+                };
                 let outs = [b.ctlout, b.ctlout + fd, b.ctlout + 2 * fd];
                 self.control2(lp, 0, &inp, &outs)?;
                 for j in 0..3 {
@@ -1096,11 +1679,22 @@ impl Engine {
         let qdense = std::env::var_os("INKLING_Q8_DENSE").is_some();
         if qdense {
             self.quant(b.normed, d, if sep { 3 } else { 1 })?;
-            let maxrb = [l.wq, l.wk, l.wv, l.wgate, l.wrel, l.sink_proj].iter().chain(l.k_conv_proj.iter()).map(|w| w.row_bytes).max().unwrap();
+            let maxrb = [l.wq, l.wk, l.wv, l.wgate, l.wrel, l.sink_proj]
+                .iter()
+                .chain(l.k_conv_proj.iter())
+                .map(|w| w.row_bytes)
+                .max()
+                .unwrap();
             self.qmulti(if sep { l.qjobs_sep } else { l.qjobs_same }, maxrb)?;
         } else {
             let (jobs, njobs, ctas) = if sep { l.jobs_sep } else { l.jobs_same };
-            self.launch("gemv_multi", (ctas as u32, 1), 256, (d * 4) as u32, &[A::P(jobs), A::I(njobs as i32)])?;
+            self.launch(
+                "gemv_multi",
+                (ctas as u32, 1),
+                256,
+                (d * 4) as u32,
+                &[A::P(jobs), A::I(njobs as i32)],
+            )?;
         }
         let rows = 2 * c.n_head + 2 * c.n_head_kv;
         let full = l.k_conv_proj.is_some();
@@ -1136,6 +1730,7 @@ impl Engine {
                 A::P(s.kcache),
                 A::P(s.vcache),
                 A::I(s.cache_len as i32),
+                A::P(s.kvd),
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
@@ -1193,6 +1788,7 @@ impl Engine {
                     A::F(1.0 / (c.head_dim as f32).sqrt()),
                     A::I(chunk as i32),
                     A::I(nsplit as i32),
+                    A::P(s.kvd),
                 ],
             )?;
             self.launch(
@@ -1200,7 +1796,14 @@ impl Engine {
                 (c.n_head as u32, 1),
                 128,
                 0,
-                &[A::P(b.part_ml), A::P(b.part_acc), A::P(b.sinks), A::P(b.gate), A::P(b.att), A::I(nsplit as i32)],
+                &[
+                    A::P(b.part_ml),
+                    A::P(b.part_acc),
+                    A::P(b.sinks),
+                    A::P(b.gate),
+                    A::P(b.att),
+                    A::I(nsplit as i32),
+                ],
             )?;
         }
         if qdense {
@@ -1218,10 +1821,26 @@ impl Engine {
             blocks.push(p);
             self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, 0, b.ffn_inp, d)?;
         } else {
-            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, b.cur, b.ffn_inp, d)?;
+            self.conv(
+                b.ao,
+                l.attn_post_conv,
+                None,
+                s.hist_attn,
+                b.cur,
+                b.ffn_inp,
+                d,
+            )?;
         }
         match msgs {
-            None => self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [l.ffn_norm, 0, 0], b.xn)?,
+            None => self.mix2(
+                blocks,
+                b.ffn_inp,
+                l.ffn_res_query,
+                1,
+                b.x,
+                [l.ffn_norm, 0, 0],
+                b.xn,
+            )?,
             Some(lp) => {
                 self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0)?;
                 self.control2(lp, 3, &[b.x], &[b.ctlout])?;
@@ -1250,9 +1869,24 @@ impl Engine {
             ],
         )?;
         let stage = std::env::var_os("INKLING_NO_STAGE").is_none();
-        let rpc: usize = std::env::var("INKLING_RPC").ok().and_then(|v| v.parse().ok()).unwrap_or(if stage { 16 } else { 32 });
-        let smem = |w: &GT| if stage { (rpc * w.row_bytes + 32) as u32 } else { 0 };
-        let kname = |n: &'static str| -> String { if stage { n.replace("moe_q8_", "moe_q8s_") } else { n.to_string() } };
+        let rpc: usize = std::env::var("INKLING_RPC")
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(if stage { 16 } else { 32 });
+        let smem = |w: &GT| {
+            if stage {
+                (rpc * w.row_bytes + 32) as u32
+            } else {
+                0
+            }
+        };
+        let kname = |n: &'static str| -> String {
+            if stage {
+                n.replace("moe_q8_", "moe_q8s_")
+            } else {
+                n.to_string()
+            }
+        };
         let q8_name = |t: GgmlType| -> Result<&'static str> {
             Ok(match t {
                 GgmlType::IQ2_XXS => "moe_q8_iq2_xxs",
@@ -1261,57 +1895,98 @@ impl Engine {
                 GgmlType::IQ3_XXS => "moe_q8_iq3_xxs",
                 GgmlType::NVFP4 => "moe_q8_nvfp4",
                 GgmlType::IQ4_NL => "moe_q8_iq4_nl",
-                t => bail!("no int8 expert kernel for {t:?}"),
+                _ => "",
             })
         };
-        self.launch("quant_q8", (1, 1), 256, 0, &[A::P(b.xn), A::P(b.xq), A::P(b.xd), A::I(d as i32)])?;
-        let gt = &l.gate_up;
+        // experts of other types (e.g. a fine-tuned GGUF exported as Q4_K_M): the float GEMV path
+        let gu_int = !q8_name(l.gate_up.ty)?.is_empty();
+        let dn_int = !q8_name(l.down.ty)?.is_empty();
         self.launch(
-            &kname(q8_name(gt.ty)?),
-            (gt.rows.div_ceil(rpc) as u32, k as u32),
-            256,
-            smem(gt),
-            &[
-                A::P(gt.ptr),
-                A::L(gt.mat_stride as i64),
-                A::I(gt.row_bytes as i32),
-                A::P(b.ids),
-                A::P(b.xq),
-                A::P(b.xd),
-                A::I(0),
-                A::P(b.gu),
-                A::I(gt.rows as i32),
-                A::I(gt.cols as i32),
-                A::I(rpc as i32),
-            ],
-        )?;
-        self.launch(
-            "situ_q8",
-            (1, k as u32),
+            "quant_q8",
+            (1, 1),
             256,
             0,
-            &[A::P(b.gu), A::P(l.gate_up_scale), A::P(b.ids), A::F(c.situ_beta), A::F(c.situ_lb), A::P(b.xq), A::P(b.xd), A::I(c.n_ff_exp as i32)],
+            &[A::P(b.xn), A::P(b.xq), A::P(b.xd), A::I(d as i32)],
         )?;
+        let gt = &l.gate_up;
+        if !gu_int {
+            self.gemv(gt, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
+        } else {
+            self.launch(
+                &kname(q8_name(gt.ty)?),
+                (gt.rows.div_ceil(rpc) as u32, k as u32),
+                256,
+                smem(gt),
+                &[
+                    A::P(gt.ptr),
+                    A::L(gt.mat_stride as i64),
+                    A::I(gt.row_bytes as i32),
+                    A::P(b.ids),
+                    A::P(b.xq),
+                    A::P(b.xd),
+                    A::I(0),
+                    A::P(b.gu),
+                    A::I(gt.rows as i32),
+                    A::I(gt.cols as i32),
+                    A::I(rpc as i32),
+                ],
+            )?;
+        }
         let dt = &l.down;
-        self.launch(
-            &kname(q8_name(dt.ty)?),
-            (dt.rows.div_ceil(rpc) as u32, k as u32),
-            256,
-            smem(dt),
-            &[
-                A::P(dt.ptr),
-                A::L(dt.mat_stride as i64),
-                A::I(dt.row_bytes as i32),
-                A::P(b.ids),
-                A::P(b.xq),
-                A::P(b.xd),
-                A::I(c.n_ff_exp as i32),
-                A::P(b.dy),
-                A::I(dt.rows as i32),
-                A::I(dt.cols as i32),
-                A::I(rpc as i32),
-            ],
-        )?;
+        if !dn_int {
+            self.launch(
+                "moe_situ",
+                (c.n_ff_exp.div_ceil(256) as u32, k as u32),
+                256,
+                0,
+                &[
+                    A::P(b.gu),
+                    A::P(l.gate_up_scale),
+                    A::P(b.ids),
+                    A::P(b.h),
+                    A::I(c.n_ff_exp as i32),
+                    A::F(c.situ_beta),
+                    A::F(c.situ_lb),
+                ],
+            )?;
+            self.gemv(dt, b.ids, b.h, c.n_ff_exp, b.dy, d, k)?;
+        } else {
+            self.launch(
+                "situ_q8",
+                (1, k as u32),
+                256,
+                0,
+                &[
+                    A::P(b.gu),
+                    A::P(l.gate_up_scale),
+                    A::P(b.ids),
+                    A::F(c.situ_beta),
+                    A::F(c.situ_lb),
+                    A::P(b.xq),
+                    A::P(b.xd),
+                    A::I(c.n_ff_exp as i32),
+                ],
+            )?;
+            self.launch(
+                &kname(q8_name(dt.ty)?),
+                (dt.rows.div_ceil(rpc) as u32, k as u32),
+                256,
+                smem(dt),
+                &[
+                    A::P(dt.ptr),
+                    A::L(dt.mat_stride as i64),
+                    A::I(dt.row_bytes as i32),
+                    A::P(b.ids),
+                    A::P(b.xq),
+                    A::P(b.xd),
+                    A::I(c.n_ff_exp as i32),
+                    A::P(b.dy),
+                    A::I(dt.rows as i32),
+                    A::I(dt.cols as i32),
+                    A::I(rpc as i32),
+                ],
+            )?;
+        }
         self.launch(
             "conv_moe",
             (d.div_ceil(256) as u32, 1),
@@ -1343,7 +2018,16 @@ impl Engine {
             (1, 1),
             (d / 8).next_multiple_of(32) as u32,
             0,
-            &[A::P(self.tok_embd.ptr), A::I(self.tok_embd.row_bytes as i32), A::P(b.tok), A::P(self.tok_norm), A::P(b.cur), A::I(d as i32), A::F(c.eps)],
+            &[
+                A::P(self.tok_embd.ptr),
+                A::I(self.tok_embd.row_bytes as i32),
+                A::P(b.tok),
+                A::P(self.tok_norm),
+                A::P(b.cur),
+                A::I(d as i32),
+                A::F(c.eps),
+                A::I(type_code(self.tok_embd.ty)),
+            ],
         )?;
         let mut blocks: Vec<usize> = Vec::new();
         let mut pool_next = 0usize;
@@ -1366,7 +2050,11 @@ impl Engine {
                 blocks = prelude_blocks.clone();
             }
             for ip in c.core_start..c.core_end {
-                let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
+                let slot = if pass == 0 {
+                    ip
+                } else {
+                    c.n_phys + (pass - 1) * n_core + (ip - c.core_start)
+                };
                 let lp = &self.loops[ip - c.core_start];
                 let msgs = if let Some((bk, bo)) = &bank {
                     self.mix2(bk, self.pool(*bo), lp.query, 4, b.msg, [0; 3], 0)?;
@@ -1383,7 +2071,15 @@ impl Engine {
         if pool_next > POOL {
             bail!("pool overflow");
         }
-        self.mix2(&blocks, b.cur, self.output_res_query, 1, b.x, [self.output_norm, 0, 0], b.xn)?;
+        self.mix2(
+            &blocks,
+            b.cur,
+            self.output_res_query,
+            1,
+            b.x,
+            [self.output_norm, 0, 0],
+            b.xn,
+        )?;
         if std::env::var_os("INKLING_Q8_DENSE").is_some() {
             self.quant(b.xn, d, 1)?;
             self.qmulti(self.qjob_lm, self.output.row_bytes)?;
@@ -1403,7 +2099,16 @@ impl Engine {
             (1, 1),
             1024,
             0,
-            &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(b.temp_d), A::P(b.rng), A::P(b.tok), A::P(b.pos), A::P(b.gen_buf)],
+            &[
+                A::P(b.logits),
+                A::I(c.n_vocab as i32),
+                A::F(c.softcap),
+                A::P(b.temp_d),
+                A::P(b.rng),
+                A::P(b.tok),
+                A::P(b.pos),
+                A::P(b.gen_buf),
+            ],
         )
     }
 
@@ -1430,14 +2135,20 @@ impl Engine {
 
     /// Copy the recurrent (convolution) state of every slot into snapshot i, or back from it.
     pub fn snapshot(&self, i: usize, restore: bool) -> Result<()> {
-        let (src, dst) = if restore { (self.snaps[i], self.hist_all) } else { (self.hist_all, self.snaps[i]) };
+        let (src, dst) = if restore {
+            (self.snaps[i], self.hist_all)
+        } else {
+            (self.hist_all, self.snaps[i])
+        };
         unsafe { result::memcpy_dtod_async(dst, src, self.hist_bytes, self.stream.cu_stream()) }?;
         Ok(())
     }
 
     /// Clear the recurrent state and the position (a new conversation).
     pub fn reset(&self) -> Result<()> {
-        unsafe { result::memset_d8_async(self.hist_all, 0, self.hist_bytes, self.stream.cu_stream()) }?;
+        unsafe {
+            result::memset_d8_async(self.hist_all, 0, self.hist_bytes, self.stream.cu_stream())
+        }?;
         self.set_pos(0)
     }
 
@@ -1455,9 +2166,12 @@ impl Engine {
     }
 
     pub fn capture(&mut self) -> Result<()> {
-        self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+        self.stream
+            .begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
         self.record()?;
-        let g = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?;
+        let g = self.stream.end_capture(
+            sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH,
+        )?;
         self.graph = g;
         Ok(())
     }
@@ -1529,7 +2243,11 @@ impl Engine {
         let first = start + prompt.len() - 1;
         let mut v = vec![0i32; n];
         unsafe {
-            result::memcpy_dtoh_async(&mut v, self.b.gen_buf + (4 * first) as u64, self.stream.cu_stream())
+            result::memcpy_dtoh_async(
+                &mut v,
+                self.b.gen_buf + (4 * first) as u64,
+                self.stream.cu_stream(),
+            )
         }?;
         self.stream.synchronize()?;
         Ok((v.into_iter().map(|t| t as u32).collect(), t_pp, t_tg))
