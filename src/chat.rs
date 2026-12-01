@@ -213,7 +213,7 @@ pub fn chat(
 ) -> Result<()> {
     let stdin = std::io::stdin();
     let mut first = true;
-    eprintln!("Inkling-2-Mini pronto. Scrivi un messaggio (riga vuota o /esci per uscire).");
+    eprintln!("Inkling-2-Mini ready. Type a message (empty line or /exit to quit).");
     loop {
         eprint!("\n> ");
         std::io::stderr().flush()?;

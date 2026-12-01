@@ -13,13 +13,74 @@ use anyhow::Result;
 use std::collections::BTreeMap;
 use std::path::PathBuf;
 
-const DEFAULT_MODEL: &str = r"F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e";
+/// Where the weights are, in order: command-line flags, the INKWELL_MODEL / INKWELL_MODEL_PRECISE environment
+/// variables, `inkwell.json` in the working directory ({"model": ..., "model_precise": ..., "corpus": ...}),
+/// then the `models/` directory and the Hugging Face caches (files named like Unsloth's).
+fn config_value(key: &str) -> Option<String> {
+    let env = match key {
+        "model" => "INKWELL_MODEL",
+        "model_precise" => "INKWELL_MODEL_PRECISE",
+        "corpus" => "INKWELL_CORPUS",
+        _ => "",
+    };
+    if let Ok(v) = std::env::var(env) {
+        return Some(v);
+    }
+    let cfg = std::fs::read_to_string("inkwell.json").ok()?;
+    let v: serde_json::Value = serde_json::from_str(&cfg).ok()?;
+    v.get(key).and_then(|x| x.as_str()).map(str::to_string)
+}
 
-const USAGE: &str = "uso:
-  inkling chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
-  inkling gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
-  inkling tokenize TESTO [--model F]
-  inkling serve [--host H] [--port 8085] [--ctx 131072] [--kv mix|q8|q4|f16] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
+fn find_model(pattern: &str) -> Option<PathBuf> {
+    let mut roots: Vec<PathBuf> = vec![PathBuf::from("models")];
+    if let Ok(h) = std::env::var("HF_HUB_CACHE") {
+        roots.push(h.into());
+    }
+    if let Ok(h) = std::env::var("HF_HOME") {
+        roots.push(PathBuf::from(h).join("hub"));
+    }
+    if let Ok(h) = std::env::var("USERPROFILE").or_else(|_| std::env::var("HOME")) {
+        roots.push(PathBuf::from(h).join(".cache").join("huggingface").join("hub"));
+    }
+    for r in roots {
+        let mut stack = vec![(r, 0)];
+        while let Some((d, depth)) = stack.pop() {
+            let Ok(rd) = std::fs::read_dir(&d) else { continue };
+            for e in rd.flatten() {
+                let p = e.path();
+                let name = p.file_name().and_then(|n| n.to_str()).unwrap_or("").to_string();
+                if p.is_dir() && depth < 4 && !name.starts_with('.') {
+                    stack.push((p, depth + 1));
+                } else if name.contains(pattern) && name.ends_with(".gguf") {
+                    return Some(p);
+                }
+            }
+        }
+    }
+    None
+}
+
+fn default_model() -> String {
+    config_value("model")
+        .or_else(|| find_model("Inkling-2-Mini-UD-IQ3_XXS").map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ3_XXS.gguf".into())
+}
+
+fn default_model_precise() -> String {
+    config_value("model_precise")
+        .or_else(|| find_model("Inkling-2-Mini-UD-Q4_K_XL").map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "models/Inkling-2-Mini-UD-Q4_K_XL.gguf".into())
+}
+
+fn default_corpus() -> String {
+    config_value("corpus").unwrap_or_else(|| ".".into())
+}
+
+const USAGE: &str = "usage:
+  inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
+  inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
+  inkwell tokenize TESTO [--model F]
+  inkwell serve [--host H] [--port 8085] [--ctx 131072] [--kv mix|q8|q4|f16] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -49,8 +110,8 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let (f, rest) = parse_flags(args);
     let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
     // SAFETY: before any other thread starts
-    unsafe { std::env::set_var("INKLING_KV", get("kv", "mix")) };
-    let path = PathBuf::from(get("model", DEFAULT_MODEL));
+    unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
+    let path = PathBuf::from(get("model", &default_model()));
     let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
     let tok = tokenizer::Tokenizer::load(g)?;
     if cmd == "tokenize" {
@@ -92,7 +153,7 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
             let n: usize = get("n", "1024").parse()?;
             let (_, _, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
             eprintln!(
-                "prompt {} token in {:.2}s ({:.0} tok/s), generati {} token in {:.2}s ({:.1} tok/s)",
+                "prompt {} tokens in {:.2}s ({:.0} tok/s), generated {} tokens in {:.2}s ({:.1} tok/s)",
                 st.prompt_tokens,
                 st.prefill_s,
                 st.prompt_tokens as f64 / st.prefill_s,
@@ -124,14 +185,14 @@ fn main() -> Result<()> {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         // SAFETY: before any other thread starts
-        unsafe { std::env::set_var("INKLING_KV", get("kv", "mix")) };
+        unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
         let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get(
             "model",
-            DEFAULT_MODEL,
+            &default_model(),
         )))?));
         gpu::setup_cuda_path();
         let effort = server_effort(&get("effort", "medium"));
-        let precise_path = PathBuf::from(get("model-precise", r"F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf"));
+        let precise_path = PathBuf::from(get("model-precise", &default_model_precise()));
         let precise: Option<&'static gguf::Gguf> = if precise_path.exists() && get("mode", "auto") != "fast" {
             Some(Box::leak(Box::new(gguf::Gguf::open(&precise_path)?)))
         } else {
@@ -147,12 +208,19 @@ fn main() -> Result<()> {
         let gb: f64 = get("kv-cache-gb", "40").parse()?;
         let disk = (gb > 0.0).then(|| {
             (
-                PathBuf::from(get("kv-cache-dir", r"F:\GitHub\Inference\kvcache")),
+                PathBuf::from(get("kv-cache-dir", "kvcache")),
                 (gb * 1073741824.0) as u64,
                 get("kv-cache-min", "8192").parse().unwrap_or(8192),
             )
         });
-        return server::serve(models, &get("host", "127.0.0.1"), get("port", "8085").parse()?, effort, disk);
+        return server::serve(
+            models,
+            &get("host", "127.0.0.1"),
+            get("port", "8085").parse()?,
+            effort,
+            disk,
+            PathBuf::from(get("profile", "inkwell-profile.json")),
+        );
     }
     if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {
         // ppl --corpus DIR --n N [--kv MODE] [--save F] [--ref F] | niah --corpus DIR --ctx N [--depths a,b,c] [--kv MODE]
@@ -160,13 +228,13 @@ fn main() -> Result<()> {
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         if let Some(kv) = f.get("kv") {
             // SAFETY: before any other thread starts
-            unsafe { std::env::set_var("INKLING_KV", kv) };
+            unsafe { std::env::set_var("INKWELL_KV", kv) };
         }
-        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get("model", DEFAULT_MODEL)))?));
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get("model", &default_model())))?));
         gpu::setup_cuda_path();
         let tok = tokenizer::Tokenizer::load(g)?;
         let n: usize = get(if cmd == "ppl" { "n" } else { "ctx" }, "32768").parse()?;
-        let corpus_dir = PathBuf::from(get("corpus", r"C:\Users\fullo\.unsloth\llama.cpp"));
+        let corpus_dir = PathBuf::from(get("corpus", &default_corpus()));
         let text = eval::corpus(&tok, &corpus_dir, n + 512)?;
         let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, n + 1024)?;
         if cmd == "ppl" {
@@ -189,7 +257,8 @@ fn main() -> Result<()> {
         println!("{USAGE}");
         return Ok(());
     }
-    let path = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(DEFAULT_MODEL));
+    let dm = default_model();
+    let path = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(&dm));
     match args.get(1).map(String::as_str) {
         Some("inspect") | None => inspect(&path),
         Some("dequant") => {
@@ -261,7 +330,7 @@ fn main() -> Result<()> {
                 .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
             let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
-            if std::env::var("INKLING_NO_GRAPH").is_err() {
+            if std::env::var("INKWELL_NO_GRAPH").is_err() {
                 eng.capture()?;
             }
             let mut st = m.new_state();
@@ -410,6 +479,39 @@ fn main() -> Result<()> {
             println!("--- output (speculative):\n{}", tok.decode(&outs[1]).chars().take(600).collect::<String>());
             Ok(())
         }
+        Some("matrix") => {
+            // matrix <model> <kv> <ctx> [label]: prefill `ctx` tokens of the corpus, then 128 decode steps;
+            // prints one JSON line (speed, memory)
+            gpu::setup_cuda_path();
+            // SAFETY: before any other thread starts
+            unsafe { std::env::set_var("INKWELL_KV", &args[3]) };
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let n: usize = args[4].parse()?;
+            let text = eval::corpus(&tok, &PathBuf::from(default_corpus()), n)?;
+            let toks = tok.encode(&text);
+            let toks = &toks[..toks.len().min(n)];
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, n + 1024)?;
+            eng.set_sampling(0.0, 1)?;
+            eng.capture()?;
+            let t0 = std::time::Instant::now();
+            eng.prefill(toks)?;
+            let _ = eng.next_token()?;
+            let tp = t0.elapsed().as_secs_f64();
+            let t1 = std::time::Instant::now();
+            for _ in 0..128 {
+                eng.step_next()?;
+            }
+            let _ = eng.next_token()?;
+            let td = t1.elapsed().as_secs_f64();
+            println!(
+                "{}",
+                serde_json::json!({"label": args.get(5).cloned().unwrap_or_default(), "kv": args[3], "ctx": toks.len(),
+                    "prefill_tok_s": toks.len() as f64 / tp, "decode_tok_s": 128.0 / td,
+                    "vram_gib": eng.vram_used as f64 / 1073741824.0, "host_weights_gib": eng.host_weight_bytes as f64 / 1073741824.0})
+            );
+            Ok(())
+        }
         Some("vbench") => {
             // vbench <model> <tokens>: cost of verifying T tokens in one batched pass vs one decode step
             gpu::setup_cuda_path();
@@ -431,7 +533,7 @@ fn main() -> Result<()> {
             let _ = eng.next_token()?;
             let dec = t.elapsed().as_secs_f64() / n as f64;
             println!("decode step: {:.2} ms", dec * 1e3);
-            if std::env::var_os("INKLING_PPROF").is_some() {
+            if std::env::var_os("INKWELL_PPROF").is_some() {
                 eng.profile_chunk(&toks[..1])?;
                 eng.profile_chunk(&toks[..4])?;
                 return Ok(());
@@ -463,7 +565,7 @@ fn main() -> Result<()> {
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
             let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
-            if std::env::var("INKLING_KBENCH").is_ok() {
+            if std::env::var("INKWELL_KBENCH").is_ok() {
                 eng.kbench()?;
             } else {
                 eng.profile(371)?;
@@ -479,7 +581,7 @@ fn main() -> Result<()> {
                 .map(|s| s.trim().parse())
                 .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(128);
-            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, std::env::var("INKLING_CTX").ok().and_then(|v| v.parse().ok()).unwrap_or(8192))?;
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, std::env::var("INKWELL_CTX").ok().and_then(|v| v.parse().ok()).unwrap_or(8192))?;
             eng.capture()?;
             let (out, tpp, ttg) = eng.generate(&toks, n_gen)?;
             println!(

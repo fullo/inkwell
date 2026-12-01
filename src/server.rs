@@ -391,7 +391,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if let (Some((ei, ci, p)), Some(dc)) = (disk_pick, &sess.disk) {
         let tl = Instant::now();
         eng.load_entry(&dc.entries[ei], ci)?;
-        eprintln!("KV da disco: {p} token in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
+        eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
         let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
         start = p;
         sess.cached = toks[..p].to_vec();
@@ -521,7 +521,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
                 gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &rows, &ckpts)?;
                 drop(rows);
-                eprintln!("KV salvata su disco: {n} token, {} checkpoint, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
+                eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
                 gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
                 dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
             }
@@ -559,7 +559,7 @@ pub struct Models {
 
 impl Models {
     /// Precise weights whenever the conversation fits their context (the KV is compressed first, see
-    /// INKLING_KV); fast weights for the longer ones. A model name asking for a mode wins.
+    /// INKWELL_KV); fast weights for the longer ones. A model name asking for a mode wins.
     fn choose(&self, job: &Job, n_prompt: usize) -> Mode {
         let name = job.model.to_lowercase();
         let forced = if name.contains("precis") { Some(Mode::Precise) } else if name.contains("fast") || name.contains("veloc") { Some(Mode::Fast) } else { None };
@@ -595,14 +595,20 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
         let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
         let sig = eng.kv_signature(&model_id);
         let entries = gpu::kvdisk::scan(&dir, &sig);
-        eprintln!("cache KV su disco: {} ({} file utilizzabili)", dir.display(), entries.len());
+        eprintln!("disk KV cache: {} ({} usable files)", dir.display(), entries.len());
         DiskCache { dir, max_bytes, min_tokens, sig, entries }
     });
-    eprintln!("modalità {mode:?} pronta in {:.1}s (contesto {ctx})", t.elapsed().as_secs_f64());
+    eprintln!("{mode:?} mode ready in {:.1}s (context {ctx})", t.elapsed().as_secs_f64());
     Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk } })
 }
 
-fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>) {
+fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>, status: Arc<Mutex<Value>>) {
+    let set_status = |l: &Option<Loaded>| {
+        let mut st = status.lock().unwrap();
+        st["current_mode"] = json!(l.as_ref().map(|l| format!("{:?}", l.mode).to_lowercase()));
+        st["cached_tokens"] = json!(l.as_ref().map_or(0, |l| l.sess.cached.len()));
+        st["disk_cache_entries"] = json!(l.as_ref().and_then(|l| l.sess.disk.as_ref()).map(|d| d.entries.iter().map(|e| json!({"tokens": e.lmax, "checkpoints": e.ckpts.iter().map(|c| c.0).collect::<Vec<_>>()})).collect::<Vec<_>>()));
+    };
     let tok = match Tokenizer::load(models.fast) {
         Ok(t) => t,
         Err(e) => {
@@ -621,6 +627,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             return;
         }
     };
+    set_status(&cur);
     for job in rx {
         let toks = tok.encode(&job.prompt);
         let mut want = models.choose(&job, toks.len());
@@ -639,7 +646,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             match load_mode(&models, want, &disk) {
                 Ok(l) => cur = Some(l),
                 Err(e) => {
-                    let _ = job.tx.send(Ev::Error(format!("cambio di modalità fallito: {e:#}")));
+                    let _ = job.tx.send(Ev::Error(format!("mode switch failed: {e:#}")));
                     cur = load_mode(&models, Mode::Fast, &disk).ok();
                     continue;
                 }
@@ -651,6 +658,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             l.sess.snap_at = [0, 0];
             let _ = job.tx.send(Ev::Error(format!("{e:#}")));
         }
+        set_status(&cur);
     }
 }
 
@@ -737,6 +745,21 @@ struct Ctx {
     jobs: Mutex<Sender<Job>>,
     default_effort: f32,
     max_ctx: usize,
+    /// live state for /v1/inkwell/profile (current mode, contexts, cache), written by the worker
+    status: Arc<Mutex<Value>>,
+    /// measured profile of this machine (benchmarks), from the --profile file
+    profile: Value,
+}
+
+/// Guidance for agent harnesses, served with the profile.
+fn harness_hints() -> Value {
+    json!([
+        "Put stable content first (system prompt, memory files, the book or documents) and append new turns at the end: a prompt that starts like an earlier one reuses its KV (in VRAM, or from the disk cache in about a second) instead of prefilling again.",
+        "Do not edit or reorder earlier messages: any change invalidates the cached state from that point on.",
+        "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond. 'inkling-2-mini-precise' / 'inkling-2-mini-fast' force a mode; switching weights takes 15-30 s.",
+        "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
+        "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use)."
+    ])
 }
 
 struct Params {
@@ -1174,12 +1197,19 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 boxed(r)
             }
             (Get, "/health") => boxed(json_response(200, &json!({"status": "ok"}))),
+            (Get, "/v1/inkwell/profile") | (Get, "/api/inkwell/profile") => {
+                let mut v = ctx.status.lock().unwrap().clone();
+                v["measured"] = ctx.profile.clone();
+                v["hints"] = harness_hints();
+                v["models"] = json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise")});
+                boxed(json_response(200, &v))
+            }
             (Get, "/v1/models") => boxed(json_response(
                 200,
                 &json!({"object": "list", "data": [
-                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx}]}),
+                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
+                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
+                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}]}),
             )),
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
             (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
@@ -1231,13 +1261,21 @@ pub fn serve(
     port: u16,
     effort: f32,
     disk: Option<(std::path::PathBuf, u64, usize)>,
+    profile_path: std::path::PathBuf,
 ) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
     let g = models.fast;
     let ctx_len = models.ctx_fast.max(models.ctx_precise);
     let has_precise = models.precise.is_some();
-    std::thread::spawn(move || worker(models, jrx, rtx, disk));
+    let status = Arc::new(Mutex::new(json!({
+        "policy": models.policy,
+        "contexts": {"fast": models.ctx_fast, "precise": if models.precise.is_some() { json!(models.ctx_precise) } else { Value::Null }},
+        "kv": std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
+    })));
+    let status_w = status.clone();
+    let profile: Value = std::fs::read_to_string(&profile_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    std::thread::spawn(move || worker(models, jrx, rtx, disk, status_w));
     rrx.recv()?.map_err(|e| anyhow!(e))?;
     let _ = has_precise;
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
@@ -1245,8 +1283,10 @@ pub fn serve(
         jobs: Mutex::new(jtx),
         default_effort: effort,
         max_ctx: ctx_len,
+        status,
+        profile,
     });
-    eprintln!("inkling in ascolto su http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api)");
+    eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api)");
     for req in server.incoming_requests() {
         let ctx = ctx.clone();
         std::thread::spawn(move || handle(&ctx, g, req));

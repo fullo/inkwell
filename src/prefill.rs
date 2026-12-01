@@ -119,7 +119,7 @@ impl Engine {
     fn gemm(&self, w: &GT, x: u64, x_div: usize, y: u64, n: usize, grouped: bool) -> Result<()> {
         // few activation rows (verification, short prompts): multi-token GEMV, each weight row read once
         let tokens = if grouped { n / self.cfg.n_expert_used } else { n };
-        if tokens <= 16 && !env_flag("INKLING_NO_GEMVT") {
+        if tokens <= 16 && !env_flag("INKWELL_NO_GEMVT") {
             let name = match w.ty {
                 GgmlType::F32 => "gemvt_f32",
                 GgmlType::BF16 => "gemvt_bf16",
@@ -448,8 +448,8 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        let flash = !env_flag("INKLING_ATTN_B_OLD");
-        let tc = !env_flag("INKLING_ATTN_NO_TC");
+        let flash = !env_flag("INKWELL_ATTN_B_OLD");
+        let tc = !env_flag("INKWELL_ATTN_NO_TC");
         if flash {
             self.launch(
                 if tc { "attn_tc_b" } else { "attn_flash_b" },
@@ -648,7 +648,7 @@ impl Engine {
         unsafe { result::memcpy_htod_async(p.tok, &tv, self.stream.cu_stream()) }?;
         // small chunks (chat turns, verification of drafted tokens) replay a CUDA graph per (size, last):
         // otherwise launching ~1400 kernels from the CPU costs more than running them
-        if t <= 16 && eval.is_none() && !env_flag("INKLING_NO_PGRAPH") {
+        if t <= 16 && eval.is_none() && !env_flag("INKWELL_NO_PGRAPH") {
             let key = (t, last);
             if !self.pgraphs.borrow().contains_key(&key) {
                 self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;

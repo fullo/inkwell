@@ -40,7 +40,7 @@ const QRPC: usize = 32;
 /// Make the NVRTC shipped with PyTorch (Unsloth Studio) loadable when no CUDA toolkit is installed.
 pub fn setup_cuda_path() {
     let candidates = [
-        std::env::var("INKLING_CUDA_LIB_DIR").ok(),
+        std::env::var("INKWELL_CUDA_LIB_DIR").ok(),
         std::env::var("USERPROFILE")
             .ok()
             .map(|h| format!(r"{h}\.unsloth\studio\unsloth_studio\Lib\site-packages\torch\lib")),
@@ -99,7 +99,7 @@ fn tables_cuda() -> String {
     s
 }
 
-/// Storage of the KV cache of the full-attention layers (INKLING_KV = f16 | q8 | q4 | mix[:recent]).
+/// Storage of the KV cache of the full-attention layers (INKWELL_KV = f16 | q8 | q4 | mix[:recent]).
 #[derive(Clone, Copy, Debug)]
 pub enum KvMode {
     F16,
@@ -111,7 +111,7 @@ pub enum KvMode {
 
 impl KvMode {
     pub fn from_env() -> Self {
-        let v = std::env::var("INKLING_KV").unwrap_or_else(|_| "f16".into());
+        let v = std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into());
         match v.as_str() {
             "q8" => KvMode::Q8,
             "q4" => KvMode::Q4,
@@ -133,7 +133,7 @@ pub fn env_flag(name: &str) -> bool {
 fn skip_kernel(name: &str) -> bool {
     static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
     let list = SKIP.get_or_init(|| {
-        std::env::var("INKLING_SKIP").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+        std::env::var("INKWELL_SKIP").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default()
     });
     !list.is_empty() && list.iter().any(|s| name.starts_with(s.as_str()))
 }
@@ -175,7 +175,7 @@ impl Drop for Engine {
         }
         let _ = self.stream.synchronize();
         if let Ok((free, _)) = self._ctx.mem_get_info() {
-            eprintln!("VRAM rilasciata: {:.2} GiB liberi", free as f64 / 1073741824.0);
+            eprintln!("VRAM released: {:.2} GiB free", free as f64 / 1073741824.0);
         }
     }
 }
@@ -325,6 +325,9 @@ struct Bufs {
 }
 
 pub struct Engine {
+    /// device memory in use after loading (weights, KV, buffers), and weights kept in pinned host memory
+    pub vram_used: usize,
+    pub host_weight_bytes: usize,
     pub cfg: Config,
     _ctx: Arc<CudaContext>,
     stream: Arc<CudaStream>,
@@ -568,7 +571,7 @@ impl Engine {
             let (free, _) = ctx.mem_get_info()?;
             let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
             let mut set = std::collections::HashSet::new();
-            let forced: Option<f64> = std::env::var("INKLING_HOST_GB").ok().and_then(|v| v.parse().ok());
+            let forced: Option<f64> = std::env::var("INKWELL_HOST_GB").ok().and_then(|v| v.parse().ok());
             let mut need = total + reserve;
             let target = match forced {
                 Some(gb) => total.saturating_sub((gb * 1073741824.0) as usize) + reserve,
@@ -596,14 +599,14 @@ impl Engine {
                 }
                 let host_bytes: usize = set.iter().map(|n| g.tensors[n].size).sum();
                 eprintln!(
-                    "pesi in RAM (PCIe): {} tensori esperti, {:.2} GiB (VRAM libera {:.2} GiB, KV+buffer {:.2} GiB)",
+                    "weights in RAM (PCIe): {} expert tensors, {:.2} GiB (free VRAM {:.2} GiB, KV+buffers {:.2} GiB)",
                     set.len(),
                     host_bytes as f64 / 1073741824.0,
                     free as f64 / 1073741824.0,
                     reserve as f64 / 1073741824.0
                 );
                 if need > target {
-                    bail!("il modello non entra nemmeno con tutti gli esperti in RAM: riduci --ctx");
+                    bail!("the model does not fit even with every expert in RAM: lower --ctx");
                 }
             }
             set
@@ -638,7 +641,7 @@ impl Engine {
         // macro-like helpers need the same closure; collect names first
         // the embedding table (one row read per token) stays in pinned host memory mapped into the GPU
         // address space: 260 MB of VRAM more for the KV cache, at no measurable cost
-        let tok_embd = if std::env::var_os("INKLING_EMBED_GPU").is_some() {
+        let tok_embd = if std::env::var_os("INKWELL_EMBED_GPU").is_some() {
             w("token_embd.weight")?
         } else {
             let t = g.tensor("token_embd.weight")?;
@@ -762,7 +765,7 @@ impl Engine {
         let kvd = cfg.n_head_kv * cfg.head_dim;
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
         let kv_mode = KvMode::from_env();
-        eprintln!("KV cache dei layer globali: {kv_mode:?}");
+        eprintln!("KV cache of the global-attention layers: {kv_mode:?}");
         let mut slots = Vec::new();
         let hist_per_slot = 3 * (2 * kvd + 2 * d);
         let hist_bytes = 4 * hist_per_slot * n_slots;
@@ -1008,7 +1011,10 @@ impl Engine {
             free as f64 / 1073741824.0,
             total as f64 / 1073741824.0
         );
+        let host_weight_bytes: usize = host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + tok_embd.rows * tok_embd.row_bytes;
         Ok(Engine {
+            vram_used: total - free,
+            host_weight_bytes,
             n_vocab_pad: output.rows,
             cfg,
             _ctx: ctx,
@@ -1028,7 +1034,7 @@ impl Engine {
             max_ctx,
             graph: None,
             temp: 0.0,
-            pdl: std::env::var_os("INKLING_NO_PDL").is_none(),
+            pdl: std::env::var_os("INKWELL_NO_PDL").is_none(),
             spec_on: std::cell::Cell::new(false),
             hseq_all,
             qcache: std::cell::Cell::new((0, 0, 0)),
@@ -1048,7 +1054,7 @@ impl Engine {
         smem: u32,
         args: &[A],
     ) -> Result<()> {
-        // ablation timing: INKLING_SKIP=name1,name2 drops those kernels (results become garbage)
+        // ablation timing: INKWELL_SKIP=name1,name2 drops those kernels (results become garbage)
         if skip_kernel(name) {
             return Ok(());
         }
@@ -1834,7 +1840,7 @@ impl Engine {
         pool_next: &mut usize,
         msgs: Option<&GLoop>,
     ) -> Result<()> {
-        if env_flag("INKLING_V1") {
+        if env_flag("INKWELL_V1") {
             self.layer(il, ip, slot, blocks, pool_next, msgs)
         } else {
             self.layer2(il, ip, slot, blocks, pool_next, msgs)
@@ -1926,7 +1932,7 @@ impl Engine {
             }
             (None, Some(_)) => bail!("looped layer without attention residual query"),
         }
-        let qdense = env_flag("INKLING_Q8_DENSE");
+        let qdense = env_flag("INKWELL_Q8_DENSE");
         if qdense {
             self.quant(b.normed, d, if sep { 3 } else { 1 })?;
             let maxrb = [l.wq, l.wk, l.wv, l.wgate, l.wrel, l.sink_proj]
@@ -1984,7 +1990,7 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        if env_flag("INKLING_ATTN_V1") {
+        if env_flag("INKWELL_ATTN_V1") {
             self.launch(
                 "attn_decode",
                 (c.n_head as u32, 1),
@@ -2118,8 +2124,8 @@ impl Engine {
                 A::P(b.counter),
             ],
         )?;
-        let stage = !env_flag("INKLING_NO_STAGE");
-        let rpc: usize = std::env::var("INKLING_RPC")
+        let stage = !env_flag("INKWELL_NO_STAGE");
+        let rpc: usize = std::env::var("INKWELL_RPC")
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(if stage { 16 } else { 32 });
@@ -2330,7 +2336,7 @@ impl Engine {
             [self.output_norm, 0, 0],
             b.xn,
         )?;
-        if env_flag("INKLING_Q8_DENSE") {
+        if env_flag("INKWELL_Q8_DENSE") {
             self.quant(b.xn, d, 1)?;
             self.qmulti(self.qjob_lm, self.output.row_bytes)?;
         } else {
@@ -2344,7 +2350,7 @@ impl Engine {
     fn sample_kernel(&self) -> Result<()> {
         let b = &self.b;
         let c = &self.cfg;
-        if !env_flag("INKLING_SAMPLE_V1") {
+        if !env_flag("INKWELL_SAMPLE_V1") {
             let parts = 96usize;
             let (pm, pi, ps) = (b.lsbuf, b.lsbuf + 4 * parts as u64, b.lsbuf + 8 * parts as u64);
             self.launch("lsamp1", (parts as u32, 1), 256, 0, &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(pm), A::P(pi)])?;
@@ -2498,7 +2504,7 @@ impl Engine {
             bail!("context full");
         }
         let t0 = std::time::Instant::now();
-        if std::env::var_os("INKLING_SEQ_PREFILL").is_some() {
+        if std::env::var_os("INKWELL_SEQ_PREFILL").is_some() {
             for &t in prompt {
                 self.set_tok(t)?;
                 self.step()?;
