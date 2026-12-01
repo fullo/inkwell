@@ -137,6 +137,10 @@ fn main() -> Result<()> {
             get("port", "8085").parse()?,
             get("ctx", "131072").parse()?,
             effort,
+            {
+                let gb: f64 = get("kv-cache-gb", "40").parse()?;
+                (gb > 0.0).then(|| (PathBuf::from(get("kv-cache-dir", r"F:\GitHub\Inference\kvcache")), (gb * 1073741824.0) as u64, get("kv-cache-min", "8192").parse().unwrap_or(8192)))
+            },
         );
     }
     if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {

@@ -241,6 +241,21 @@ struct Session {
     cached: Vec<u32>,
     // snapshots of the recurrent state: (position, valid)
     snap_at: [usize; 2],
+    disk: Option<DiskCache>,
+}
+
+/// KV cache on disk (see gpu::kvdisk): long prompts are saved, and a later prompt with the same beginning
+/// reloads them instead of prefilling again.
+pub struct DiskCache {
+    pub dir: std::path::PathBuf,
+    pub max_bytes: u64,
+    pub min_tokens: usize,
+    pub sig: String,
+    entries: Vec<gpu::kvdisk::Entry>,
+}
+
+fn common_prefix(a: &[u32], b: &[u32]) -> usize {
+    a.iter().zip(b).take_while(|(x, y)| x == y).count()
 }
 
 /// Splits the model's output into thinking, answer text and tool calls as it streams.
@@ -360,16 +375,69 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Resu
         }
     }
     let t0 = Instant::now();
-    match restore {
-        Some(i) => eng.snapshot(i, true)?,
-        None => eng.reset()?,
+    // a longer prefix saved on disk?
+    let mut disk_pick: Option<(usize, usize, usize)> = None;
+    if let Some(dc) = &sess.disk {
+        for (ei, e) in dc.entries.iter().enumerate() {
+            let l = common_prefix(&e.tokens, &toks);
+            for (ci, &(p, _, _)) in e.ckpts.iter().enumerate() {
+                if p <= l && p < toks.len() && p > disk_pick.map_or(start + 1024, |d| d.2) {
+                    disk_pick = Some((ei, ci, p));
+                }
+            }
+        }
     }
-    eng.set_pos(start)?;
-    sess.cached.truncate(start);
+    let mut ckpts: Vec<gpu::kvdisk::Ckpt> = Vec::new();
+    if let (Some((ei, ci, p)), Some(dc)) = (disk_pick, &sess.disk) {
+        let tl = Instant::now();
+        eng.load_entry(&dc.entries[ei], ci)?;
+        eprintln!("KV da disco: {p} token in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
+        let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+        start = p;
+        sess.cached = toks[..p].to_vec();
+        ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    } else {
+        match restore {
+            Some(i) => eng.snapshot(i, true)?,
+            None => eng.reset()?,
+        }
+        eng.set_pos(start)?;
+        sess.cached.truncate(start);
+    }
     sess.snap_at = [0, 0];
     let gpu_sampling = job.top_p >= 1.0;
     eng.set_sampling_now(job.temp, job.seed)?;
-    eng.prefill(&toks[start..])?;
+    // checkpoints at the message boundaries of a long prompt, so that a later prompt diverging after any of
+    // them reloads from there
+    let saving = sess.disk.as_ref().is_some_and(|dc| toks.len() >= dc.min_tokens && toks.len() - start >= 2048);
+    let mut cuts: Vec<usize> = Vec::new();
+    if saving {
+        let end_msg = tok.token_id("<|end_message|>").unwrap_or(u32::MAX);
+        let mut lastc = start;
+        for i in start..toks.len() {
+            if toks[i] == end_msg && i + 1 < toks.len() && i + 1 >= lastc + 4096 {
+                cuts.push(i + 1);
+                lastc = i + 1;
+            }
+        }
+        if cuts.len() > 8 {
+            cuts = cuts.split_off(cuts.len() - 8);
+        }
+    }
+    let mut a = start;
+    for &cpos in &cuts {
+        eng.prefill_part(&toks[a..cpos], false)?;
+        ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data: eng.capture_ckpt()? });
+        a = cpos;
+    }
+    eng.prefill_part(&toks[a..], true)?;
+    if saving {
+        // the state right after the prompt, before the answer changes the rings
+        let pos_now = toks.len();
+        let save_pos = eng.pos()?;
+        let _ = save_pos;
+        ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last()? });
+    }
     sess.cached.extend_from_slice(&toks[start..]);
     eng.snapshot(0, false)?;
     sess.snap_at[0] = sess.cached.len();
@@ -443,6 +511,22 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Resu
     parser.flush(&job.tx);
     eng.snapshot(1, false)?;
     sess.snap_at[1] = sess.cached.len();
+    if saving && !ckpts.is_empty() {
+        if let Some(dc) = &mut sess.disk {
+            let n = toks.len();
+            let covered = dc.entries.iter().any(|e| e.lmax >= n && e.ckpts.iter().any(|c| c.0 == n) && common_prefix(&e.tokens, &toks) >= n);
+            if !covered {
+                let ts = Instant::now();
+                let rows = eng.dump_rows(n)?;
+                let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
+                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &rows, &ckpts)?;
+                drop(rows);
+                eprintln!("KV salvata su disco: {n} token, {} checkpoint, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
+                gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
+                dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
+            }
+        }
+    }
     if tool_called && reason == "stop" {
         reason = "tool_calls";
     }
@@ -457,7 +541,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Resu
     Ok(())
 }
 
-fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<(), String>>) {
+fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>) {
     let setup = || -> Result<(Engine, Tokenizer)> {
         let tok = Tokenizer::load(g)?;
         let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
@@ -475,9 +559,18 @@ fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<
             return;
         }
     };
+    let disk = disk.map(|(dir, max_bytes, min_tokens)| {
+        let _ = std::fs::create_dir_all(&dir);
+        let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
+        let sig = eng.kv_signature(&model_id);
+        let entries = gpu::kvdisk::scan(&dir, &sig);
+        eprintln!("cache KV su disco: {} ({} file utilizzabili)", dir.display(), entries.len());
+        DiskCache { dir, max_bytes, min_tokens, sig, entries }
+    });
     let mut sess = Session {
         cached: Vec::new(),
         snap_at: [0, 0],
+        disk,
     };
     for job in rx {
         if let Err(e) = run_job(&eng, &tok, &mut sess, &job) {
@@ -1044,10 +1137,10 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
     let _ = req.respond(cors(r));
 }
 
-pub fn serve(g: &'static Gguf, host: &str, port: u16, ctx_len: usize, effort: f32) -> Result<()> {
+pub fn serve(g: &'static Gguf, host: &str, port: u16, ctx_len: usize, effort: f32, disk: Option<(std::path::PathBuf, u64, usize)>) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
-    std::thread::spawn(move || worker(g, ctx_len, jrx, rtx));
+    std::thread::spawn(move || worker(g, ctx_len, jrx, rtx, disk));
     rrx.recv()?.map_err(|e| anyhow!(e))?;
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
     let ctx = Arc::new(Ctx {

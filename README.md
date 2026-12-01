@@ -37,6 +37,15 @@ Gira accanto a Ollama (che resta sulla 11434). Endpoint:
 Tra una richiesta e l'altra il server riusa la KV cache e lo stato ricorrente quando il nuovo prompt
 inizia come il precedente (i client di chat e gli agenti rimandano tutta la conversazione a ogni turno).
 
+### Cache della KV su disco
+
+Il server salva su disco lo stato dopo ogni prompt lungo (default: da 8192 token in su) in
+`F:\GitHub\Inference\kvcache` (righe KV dei layer globali condivise + checkpoint ai confini dei messaggi).
+Un prompt successivo che inizia allo stesso modo (stesso system prompt, stessi file di memoria, stesso libro)
+ricarica il prefisso più lungo invece di rifare il prefill: 27.600 token in 0,27 s invece di 68 s.
+Opzioni: `--kv-cache-dir`, `--kv-cache-gb 40` (spazio massimo, i file usati meno di recente vengono cancellati;
+0 disattiva), `--kv-cache-min 8192`.
+
 ### pi
 
 In `~/.pi/agent/models.json` (già aggiunto su TELETRAN-1):

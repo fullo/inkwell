@@ -918,6 +918,18 @@ impl Engine {
         Ok((nv, av.into_iter().map(|x| x as u32).collect()))
     }
 
+    /// Prefill a part of a prompt; with `last`, the next token ends up in d_tok (as `prefill`).
+    pub fn prefill_part(&self, toks: &[u32], last: bool) -> Result<()> {
+        let n = toks.len();
+        let mut i = 0;
+        while i < n {
+            let e = (i + PT).min(n);
+            self.prefill_chunk(&toks[i..e], last && e == n)?;
+            i = e;
+        }
+        Ok(())
+    }
+
     /// Prefill a whole prompt in chunks; the next token ends up in d_tok.
     pub fn prefill(&self, toks: &[u32]) -> Result<()> {
         let n = toks.len();

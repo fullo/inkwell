@@ -29,6 +29,8 @@ const KERNELS11: &str = include_str!("kernels11.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
+#[path = "kvdisk.rs"]
+pub mod kvdisk;
 pub use prefill::PT;
 const POOL: usize = 16;
 /// shared memory of attn_flash_b: Q (48x129) K (32x129) V (32x128) S (48x33) R (48x16) M/L/C (3x48) floats
@@ -224,6 +226,10 @@ struct GSlot {
     cache_len: usize,
     /// quantized KV descriptor (device pointer) of a full-attention slot, 0 for an f16 cache
     kvd: u64,
+    /// KV streams indexed by position (row r = position r): (device pointer, bytes per row)
+    rows: Vec<(u64, usize)>,
+    /// state that is not indexed by position (ring buffers): (device pointer, bytes), saved whole
+    blobs: Vec<(u64, usize)>,
 }
 
 struct Bufs {
@@ -739,6 +745,8 @@ impl Engine {
                 KvMode::Mix(r) => (r.max(PT).min(max_ctx), max_ctx),
             };
             let quantized = !layers[phys].swa && (r8 > 0 || c4 > 0);
+            let mut rows: Vec<(u64, usize)> = Vec::new();
+            let mut blobs: Vec<(u64, usize)> = Vec::new();
             let (kcache, vcache, kvdesc) = if quantized {
                 let nkv = cfg.n_head_kv;
                 let mut desc: Vec<u64> = Vec::new();
@@ -749,9 +757,23 @@ impl Engine {
                 desc.extend([k8, v8, k8s, v8s, k4, v4, k4s, v4s]);
                 desc.push((r8 as u64) | ((c4 as u64) << 32));
                 desc.push(nkv as u64);
+                if c4 > 0 {
+                    rows.extend([(k4, nkv * 64), (v4, nkv * 64), (k4s, nkv * 8), (v4s, nkv * 8)]);
+                }
+                if r8 >= max_ctx {
+                    rows.extend([(k8, nkv * 128), (v8, nkv * 128), (k8s, nkv * 8), (v8s, nkv * 8)]);
+                } else if r8 > 0 {
+                    blobs.extend([(k8, r8 * nkv * 128), (v8, r8 * nkv * 128), (k8s, r8 * nkv * 8), (v8s, r8 * nkv * 8)]);
+                }
                 (0, 0, stream.clone_htod(&desc)?.leak())
             } else {
-                (alloc(2 * cache_len * kvd)?, alloc(2 * cache_len * kvd)?, 0)
+                let (kc, vc) = (alloc(2 * cache_len * kvd)?, alloc(2 * cache_len * kvd)?);
+                if layers[phys].swa {
+                    blobs.extend([(kc, 2 * cache_len * kvd), (vc, 2 * cache_len * kvd)]);
+                } else {
+                    rows.extend([(kc, 2 * kvd), (vc, 2 * kvd)]);
+                }
+                (kc, vc, 0)
             };
             slots.push(GSlot {
                 hist_k: hb,
@@ -762,6 +784,8 @@ impl Engine {
                 vcache,
                 cache_len,
                 kvd: kvdesc,
+                rows,
+                blobs,
             });
         }
         let nh = cfg.n_head * cfg.head_dim;
