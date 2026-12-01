@@ -43,10 +43,39 @@ dal riferimento a 8 bit. I numeri completi sono in [Benchmark](#benchmark).
 Requisiti:
 
 - Una GPU NVIDIA con compute capability 12.0 (serie RTX 50, Blackwell) e un driver con supporto CUDA 13.
-- Il compilatore runtime NVRTC 13 (`nvrtc64_130_0.dll`). Il CUDA Toolkit **non** serve: Inkwell compila i kernel
-  all'avvio con NVRTC, che è incluso anche in PyTorch (per esempio in Unsloth Studio, trovato da solo); altrimenti si
-  indica la cartella con `INKWELL_CUDA_LIB_DIR`.
-- Rust 1.85 o successivo.
+- Una CPU x86 a 64 bit con AVX2 (per i binari pubblicati; la compilazione locale usa `target-cpu=znver2`, vedi
+  `.cargo/config.toml`).
+- Il compilatore runtime NVRTC 13. Il CUDA Toolkit **non** serve: Inkwell compila i kernel all'avvio con NVRTC, che è
+  incluso anche in PyTorch e nel pacchetto Python `nvidia-cuda-nvrtc`.
+
+### Binari pronti
+
+Scaricate l'archivio per il vostro sistema da [Releases](https://github.com/fullo/inkwell/releases) e scompattatelo.
+
+**Windows** (`inkwell-<versione>-x86_64-pc-windows-msvc.zip`): Inkwell trova `nvrtc64_130_0.dll` nel `PATH`, nel
+PyTorch di Unsloth Studio o nella cartella indicata da `INKWELL_CUDA_LIB_DIR`. Se non c'è da nessuna parte:
+
+```powershell
+pip install --target $HOME\nvrtc "nvidia-cuda-nvrtc>=13,<14"
+$env:INKWELL_CUDA_LIB_DIR = "$HOME\nvrtc\nvidia\cu13\bin\x86_64"   # la cartella che contiene nvrtc64_130_0.dll
+.\inkwell.exe serve --model C:\percorso\Inkling-2-Mini-UD-IQ3_XXS.gguf
+```
+
+**Linux** (`inkwell-<versione>-x86_64-unknown-linux-gnu.tar.gz`, glibc 2.35 o successiva, funziona anche in WSL 2):
+Inkwell carica `libnvrtc.so.13` dal percorso delle librerie (un'installazione di CUDA 13 in `/usr/local/cuda` viene
+trovata) o da `INKWELL_CUDA_LIB_DIR`:
+
+```bash
+python3 -m venv ~/nvrtc && ~/nvrtc/bin/pip install "nvidia-cuda-nvrtc>=13,<14"
+export INKWELL_CUDA_LIB_DIR=$(echo ~/nvrtc/lib/python3*/site-packages/nvidia/cu13/lib)
+./inkwell serve --model /percorso/Inkling-2-Mini-UD-IQ3_XXS.gguf
+```
+
+In WSL tenete il modello nel file system Linux: leggerlo da `/mnt/c` o `/mnt/f` richiede minuti.
+
+### Dai sorgenti
+
+Rust 1.85 o successivo; nemmeno per compilare serve il CUDA toolkit.
 
 ```powershell
 cargo build --release
@@ -218,7 +247,7 @@ regole:
 | `INKWELL_KV` | formato della KV quando non c'è `--kv`: `f16`, `q8`, `q4`, `mix[:N]` |
 | `INKWELL_HOST_GB` | forza questi GB di esperti nella RAM della CPU |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
-| `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` |
+| `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
 | `INKWELL_CTX` | contesto del comando `bench` |
 | `INKWELL_SKIP=k1,k2` | salta questi kernel (misure per ablazione: i risultati diventano spazzatura) |
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disattivano il graph della generazione, i graph dei blocchi piccoli, il programmatic dependent launch |
@@ -349,7 +378,7 @@ Richiamo su contesto lungo (needle in a haystack, KV mista): 3/3 a 32K, 64K e 12
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
-- La piattaforma provata è Windows.
+- Provato su Windows 11 e su Linux in WSL 2 (Ubuntu 24.04); non ancora su un Linux installato direttamente.
 
 ## Ringraziamenti
 
