@@ -36,6 +36,7 @@ faster, it keeps 256K tokens of context in 16 GB, and its precise mode stays wit
 - [Validation](#validation)
 - [Limitations](#limitations)
 - [Acknowledgements](#acknowledgements)
+- [License](#license)
 
 ## Quick start
 
@@ -352,3 +353,7 @@ Long-context recall (needle in a haystack, mixed KV): 3/3 at 32K, 64K and 128K t
 - GGUF quantizations by [Unsloth](https://unsloth.ai/docs/models/inkling-2-mini).
 - The architecture was ported from Unsloth's llama.cpp implementation (`src/models/inkling2*.cpp`); the
   quantization lookup tables in `src/tables.rs` come from ggml (MIT license, the ggml authors).
+
+## License
+
+MIT, see [LICENSE](LICENSE). The model weights are not part of this repository and keep their own licenses.

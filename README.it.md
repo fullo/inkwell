@@ -36,6 +36,7 @@ dal riferimento a 8 bit. I numeri completi sono in [Benchmark](#benchmark).
 - [Verifiche](#verifiche)
 - [Limiti](#limiti)
 - [Ringraziamenti](#ringraziamenti)
+- [Licenza](#licenza)
 
 ## Avvio rapido
 
@@ -356,3 +357,7 @@ Richiamo su contesto lungo (needle in a haystack, KV mista): 3/3 a 32K, 64K e 12
 - Quantizzazioni GGUF di [Unsloth](https://unsloth.ai/docs/models/inkling-2-mini).
 - L'architettura è stata portata dall'implementazione di Unsloth in llama.cpp (`src/models/inkling2*.cpp`); le tabelle
   di quantizzazione in `src/tables.rs` vengono da ggml (licenza MIT, gli autori di ggml).
+
+## Licenza
+
+MIT, vedi [LICENSE](LICENSE). I pesi del modello non fanno parte di questo repository e mantengono le loro licenze.
