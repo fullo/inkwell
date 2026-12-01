@@ -18,6 +18,7 @@ const KERNELS2: &str = include_str!("kernels2.cu");
 const KERNELS3: &str = include_str!("kernels3.cu");
 const KERNELS4: &str = include_str!("kernels4.cu");
 const KERNELS5: &str = include_str!("kernels5.cu");
+const KERNELS6: &str = include_str!("kernels6.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -175,6 +176,8 @@ struct Bufs {
     xda: u64,
     xsa: u64,
     counter: u64,
+    part_ml: u64,
+    part_acc: u64,
     logits: u64,
     tok: u64,
     pos: u64,
@@ -211,7 +214,7 @@ impl Engine {
         let stream = ctx.new_stream()?;
 
         let t0 = std::time::Instant::now();
-        let src = format!("{}\n{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4, KERNELS5);
+        let src = format!("{}\n{}\n{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4, KERNELS5, KERNELS6);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
             cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() },
@@ -229,7 +232,7 @@ impl Engine {
             "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk", "embed_b", "mix2_b", "ctl_down_b", "ctl_up_b",
             "gemm_f32", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq2_xxs", "gemm_iq2_xs",
             "gemm_iq2_s", "gemm_iq3_xxs", "gemm_iq4_nl", "gemm_nvfp4", "conv_b", "qkvr_post_b", "attn_b", "moe_route_b",
-            "moe_sort", "situ_b", "moe_combine_b", "pos_add", "ctl_cat_b", "ctl_combine_b",
+            "moe_sort", "situ_b", "moe_combine_b", "pos_add", "ctl_cat_b", "ctl_combine_b", "attn_split", "attn_combine",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -387,6 +390,8 @@ impl Engine {
             xda: f(3 * nh.max(d) / 32)?,
             xsa: f(3 * nh.max(d) / 32)?,
             counter: alloc(4)?,
+            part_ml: f(cfg.n_head * 64 * 2)?,
+            part_acc: f(cfg.n_head * 64 * 128)?,
             logits: f(output.rows)?,
             tok: alloc(4)?,
             pos: alloc(4)?,
@@ -1116,31 +1121,70 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        self.launch(
-            "attn_decode",
-            (c.n_head as u32, 1),
-            256,
-            0,
-            &[
-                A::P(b.q),
-                A::P(b.r),
-                A::P(b.sinks),
-                A::P(b.gate),
-                A::P(s.kcache),
-                A::P(s.vcache),
-                A::P(l.rel_bias),
-                A::P(b.pos),
-                A::P(b.att),
-                A::I(c.n_head as i32),
-                A::I(c.n_head_kv as i32),
-                A::I(c.head_dim as i32),
-                A::I(c.n_rel as i32),
-                A::I(extent as i32),
-                A::I(if l.swa { c.n_swa as i32 } else { 0 }),
-                A::I(s.cache_len as i32),
-                A::F(1.0 / (c.head_dim as f32).sqrt()),
-            ],
-        )?;
+        if std::env::var_os("INKLING_ATTN_V1").is_some() {
+            self.launch(
+                "attn_decode",
+                (c.n_head as u32, 1),
+                256,
+                0,
+                &[
+                    A::P(b.q),
+                    A::P(b.r),
+                    A::P(b.sinks),
+                    A::P(b.gate),
+                    A::P(s.kcache),
+                    A::P(s.vcache),
+                    A::P(l.rel_bias),
+                    A::P(b.pos),
+                    A::P(b.att),
+                    A::I(c.n_head as i32),
+                    A::I(c.n_head_kv as i32),
+                    A::I(c.head_dim as i32),
+                    A::I(c.n_rel as i32),
+                    A::I(extent as i32),
+                    A::I(if l.swa { c.n_swa as i32 } else { 0 }),
+                    A::I(s.cache_len as i32),
+                    A::F(1.0 / (c.head_dim as f32).sqrt()),
+                ],
+            )?;
+        } else {
+            // keys per split: SWA windows in 8 splits, full layers in up to 32 splits of the context
+            let span = if l.swa { c.n_swa } else { self.max_ctx };
+            let nsplit = if l.swa { 8 } else { 32 };
+            let chunk = span.div_ceil(nsplit).next_multiple_of(32);
+            self.launch(
+                "attn_split",
+                (c.n_head_kv as u32, nsplit as u32),
+                128,
+                0,
+                &[
+                    A::P(b.q),
+                    A::P(b.r),
+                    A::P(s.kcache),
+                    A::P(s.vcache),
+                    A::P(l.rel_bias),
+                    A::P(b.pos),
+                    A::P(b.part_ml),
+                    A::P(b.part_acc),
+                    A::I(c.n_head as i32),
+                    A::I(c.n_head_kv as i32),
+                    A::I(c.n_rel as i32),
+                    A::I(extent as i32),
+                    A::I(if l.swa { c.n_swa as i32 } else { 0 }),
+                    A::I(s.cache_len as i32),
+                    A::F(1.0 / (c.head_dim as f32).sqrt()),
+                    A::I(chunk as i32),
+                    A::I(nsplit as i32),
+                ],
+            )?;
+            self.launch(
+                "attn_combine",
+                (c.n_head as u32, 1),
+                128,
+                0,
+                &[A::P(b.part_ml), A::P(b.part_acc), A::P(b.sinks), A::P(b.gate), A::P(b.att), A::I(nsplit as i32)],
+            )?;
+        }
         if qdense {
             let nh = c.n_head * c.head_dim;
             self.quant(b.att, nh, 1)?;
