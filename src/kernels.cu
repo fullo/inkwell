@@ -185,7 +185,7 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
 template <int T>
 __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int row_bytes, const int* __restrict__ ids,
                           const float* __restrict__ x, int x_stride, float* __restrict__ y, int y_stride,
-                          int rows, int cols) {
+                          int rows, int cols, int rpc) {
     extern __shared__ float xs[];
     __shared__ u64 s64[(T == T_IQ2_S) ? 1024 : (T == T_IQ2_XS) ? 512 : (T == T_IQ2_XXS) ? 256 : 1];
     __shared__ u32 s32[(T == T_IQ3_XXS) ? 256 : 1];
@@ -202,10 +202,11 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
     __syncthreads();
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int G = cols >> 3;
-    int r_end = min(rows, (int)(blockIdx.x + 1) * GEMV_ROWS);
-    for (int r = blockIdx.x * GEMV_ROWS + warp; r < r_end; r += nw) {
+    int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
+    for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
         const u8* rowp = W + (long long)mat * mat_stride + (long long)r * row_bytes;
         float acc = 0.0f;
+        #pragma unroll 4
         for (int g = lane; g < G; g += 32) {
             float v[8];
             deq8<T>(rowp, g, v, s64, s32, ssg);
@@ -220,8 +221,8 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
 
 #define GEMV_KERNEL(NAME, T)                                                                                   \
     extern "C" __global__ void NAME(const u8* W, long long mat_stride, int row_bytes, const int* ids,          \
-                                    const float* x, int x_stride, float* y, int y_stride, int rows, int cols) { \
-        gemv_impl<T>(W, mat_stride, row_bytes, ids, x, x_stride, y, y_stride, rows, cols);                    \
+                                    const float* x, int x_stride, float* y, int y_stride, int rows, int cols, int rpc) { \
+        gemv_impl<T>(W, mat_stride, row_bytes, ids, x, x_stride, y, y_stride, rows, cols, rpc);                    \
     }
 GEMV_KERNEL(gemv_f32, T_F32)
 GEMV_KERNEL(gemv_f16, T_F16)

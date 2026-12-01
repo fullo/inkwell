@@ -15,7 +15,10 @@ use std::sync::Arc;
 
 const KERNELS: &str = include_str!("kernels.cu");
 const KERNELS2: &str = include_str!("kernels2.cu");
+const KERNELS3: &str = include_str!("kernels3.cu");
+const KERNELS4: &str = include_str!("kernels4.cu");
 const POOL: usize = 16;
+const QRPC: usize = 32;
 
 /// Make the NVRTC shipped with PyTorch (Unsloth Studio) loadable when no CUDA toolkit is installed.
 pub fn setup_cuda_path() {
@@ -41,7 +44,7 @@ fn tables_cuda() -> String {
             .iter()
             .map(|x| if hex { format!("0x{:x}ull", x.to_string().parse::<u64>().unwrap()) } else { x.to_string() })
             .collect();
-        format!("__device__ {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
+        format!("__device__ __align__(16) {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
     }
     let mut s = String::new();
     s += &arr("KSIGNS_IQ2XS", "unsigned char", &KSIGNS_IQ2XS, false);
@@ -106,6 +109,9 @@ struct GLayer {
     /// gemv_multi job tables of the attention projections: inputs all from normed[0], or from normed[0..3]
     jobs_same: (u64, usize, usize),
     jobs_sep: (u64, usize, usize),
+    qjobs_same: (u64, usize, usize),
+    qjobs_sep: (u64, usize, usize),
+    qjob_wo: (u64, usize, usize),
 }
 
 struct GLoop {
@@ -158,6 +164,12 @@ struct Bufs {
     h: u64,
     dy: u64,
     moe: u64,
+    xq: u64,
+    xd: u64,
+    xqa: u64,
+    xda: u64,
+    xsa: u64,
+    counter: u64,
     logits: u64,
     tok: u64,
     pos: u64,
@@ -174,6 +186,7 @@ pub struct Engine {
     output: GT,
     output_norm: u64,
     output_res_query: u64,
+    qjob_lm: (u64, usize, usize),
     layers: Vec<GLayer>,
     loops: Vec<GLoop>,
     slots: Vec<GSlot>,
@@ -192,7 +205,7 @@ impl Engine {
         let stream = ctx.new_stream()?;
 
         let t0 = std::time::Instant::now();
-        let src = format!("{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2);
+        let src = format!("{}\n{}\n{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2, KERNELS3, KERNELS4);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
             cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() },
@@ -205,7 +218,9 @@ impl Engine {
             "gemv_iq2_xs", "gemv_iq2_s", "gemv_iq3_xxs", "gemv_iq4_nl", "gemv_nvfp4", "embed_q4k", "rmsnorm", "mix",
             "ctl_cat", "ctl_combine", "conv", "qkvr_post", "attn_decode", "moe_route", "moe_situ", "moe_combine",
             "copy_f32", "logits_argmax", "mix2", "ctl_down", "ctl_up", "gemv_multi", "qkv_conv_post",
-            "down_situ_nvfp4", "down_situ_iq4_nl", "conv_moe",
+            "down_situ_nvfp4", "down_situ_iq4_nl", "conv_moe", "quant_q8", "situ_q8", "moe_q8_iq2_xxs", "moe_q8_iq2_xs", "moe_q8_iq2_s",
+            "moe_q8_iq3_xxs", "moe_q8_nvfp4", "moe_q8_iq4_nl", "moe_q8s_iq2_xxs", "moe_q8s_iq2_xs", "moe_q8s_iq2_s",
+            "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -272,6 +287,9 @@ impl Engine {
                 down_scale: opt(&mut w, &p("ffn_down_exps.scale"))?.map_or(0, |t| t.ptr),
                 jobs_same: (0, 0, 0),
                 jobs_sep: (0, 0, 0),
+                qjobs_same: (0, 0, 0),
+                qjobs_sep: (0, 0, 0),
+                qjob_wo: (0, 0, 0),
             });
         }
         // legacy message queries: core layer i takes rows res[2i], kv[2i], kv[2i+1], res[2i+1]
@@ -354,6 +372,12 @@ impl Engine {
             h: f(k * cfg.n_ff_exp)?,
             dy: f(k * d)?,
             moe: f(d)?,
+            xq: alloc(k * d.max(cfg.n_ff_exp))?,
+            xd: f(k * d.max(cfg.n_ff_exp) / 32)?,
+            xqa: alloc(3 * nh.max(d))?,
+            xda: f(3 * nh.max(d) / 32)?,
+            xsa: f(3 * nh.max(d) / 32)?,
+            counter: alloc(4)?,
             logits: f(output.rows)?,
             tok: alloc(4)?,
             pos: alloc(4)?,
@@ -408,6 +432,51 @@ impl Engine {
                 let _ = maxc;
             }
         }
+        let qrpc = QRPC;
+        let make_qjobs = |list: Vec<(GT, u64, u64, u64, u64)>| -> Result<(u64, usize, usize)> {
+            let mut tab: Vec<u64> = Vec::new();
+            let mut cta = 0usize;
+            for (wt, xq, xd, xs, y) in list {
+                let code: u64 = match wt.ty {
+                    GgmlType::F32 => 0,
+                    GgmlType::BF16 => 2,
+                    GgmlType::Q8_0 => 3,
+                    GgmlType::Q4_K => 4,
+                    GgmlType::Q5_K => 5,
+                    GgmlType::Q6_K => 6,
+                    t => bail!("gemv_qmulti: unsupported type {t:?}"),
+                };
+                tab.extend([wt.ptr, xq, y, code | ((wt.row_bytes as u64) << 8), wt.rows as u64 | ((wt.cols as u64) << 32), cta as u64, xd, xs]);
+                cta += wt.rows.div_ceil(qrpc);
+            }
+            let n = tab.len() / 8;
+            Ok((stream.clone_htod(&tab)?.leak(), n, cta))
+        };
+        let xs32 = (d / 32 * 4) as u64;
+        for l in layers.iter_mut() {
+            for sep in [false, true] {
+                let xin = |j: u64| if sep { (b.xqa + j * d as u64, b.xda + j * xs32, b.xsa + j * xs32) } else { (b.xqa, b.xda, b.xsa) };
+                let mut list: Vec<(GT, u64, u64, u64, u64)> = Vec::new();
+                let mut push = |w: GT, j: u64, y: u64| {
+                    let (q, dd, ss) = xin(j);
+                    list.push((w, q, dd, ss, y));
+                };
+                push(l.wq, 0, b.q);
+                push(l.wk, 1, b.kr);
+                push(l.wv, 2, b.vr);
+                push(l.wrel, 0, b.r);
+                push(l.sink_proj, 0, b.sinks);
+                push(l.wgate, 0, b.gate);
+                if let (Some(kp), Some(vp)) = (l.k_conv_proj, l.v_conv_proj) {
+                    push(kp, 1, b.kd);
+                    push(vp, 2, b.vd);
+                }
+                let t = make_qjobs(list)?;
+                if sep { l.qjobs_sep = t } else { l.qjobs_same = t }
+            }
+            l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
+        }
+        let qjob_lm = make_qjobs(vec![(output, b.xqa, b.xda, b.xsa, b.logits)])?;
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
         eprintln!("VRAM: {:.2} GiB free of {:.2} GiB", free as f64 / 1073741824.0, total as f64 / 1073741824.0);
@@ -422,6 +491,7 @@ impl Engine {
             output,
             output_norm,
             output_res_query,
+            qjob_lm,
             layers,
             loops,
             slots,
@@ -433,6 +503,12 @@ impl Engine {
     }
 
     fn launch(&self, name: &str, grid: (u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        // ablation timing: INKLING_SKIP=name1,name2 drops those kernels (results become garbage)
+        if let Ok(skip) = std::env::var("INKLING_SKIP") {
+            if skip.split(',').any(|s| !s.is_empty() && name.starts_with(s)) {
+                return Ok(());
+            }
+        }
         let f = self.funcs.get(name).with_context(|| format!("no kernel {name}"))?;
         let mut lb = self.stream.launch_builder(f);
         for a in args {
@@ -482,6 +558,35 @@ impl Engine {
             }
         }
         cases.push(("lm_head".into(), self.output, false));
+        {
+            let w = &self.layers[9].gate_up;
+            let n = (w.mat_stride * 128 / 16) as i64;
+            for blocks in [144u32, 288, 576, 1152] {
+                self.launch("readbw", (blocks, 1), 256, 0, &[A::P(w.ptr), A::L(n), A::P(self.b.ids)])?;
+                self.stream.synchronize()?;
+                let t = std::time::Instant::now();
+                for _ in 0..20 {
+                    self.launch("readbw", (blocks, 1), 256, 0, &[A::P(w.ptr), A::L(n), A::P(self.b.ids)])?;
+                }
+                self.stream.synchronize()?;
+                let dt = t.elapsed().as_secs_f64() / 20.0;
+                println!("readbw {blocks} CTAs: {:.1} GB/s", (n * 16) as f64 / dt / 1e9);
+            }
+        }
+        // graph launch overhead: 1000 tiny kernels in one graph
+        self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+        for _ in 0..1000 {
+            self.copy(self.b.x, self.b.xn, 32)?;
+        }
+        let gr = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?.unwrap();
+        gr.launch()?;
+        self.stream.synchronize()?;
+        let t = std::time::Instant::now();
+        for _ in 0..10 {
+            gr.launch()?;
+        }
+        self.stream.synchronize()?;
+        println!("graph node overhead: {:.2} us per tiny kernel", t.elapsed().as_secs_f64() / 10.0 / 1000.0 * 1e6);
         for (name, w, moe) in cases {
             let n_slots = if moe { k } else { 1 };
             let (xs, ys) = if moe && w.cols == self.cfg.n_ff_exp { (w.cols, w.rows) } else if moe { (0, w.rows) } else { (0, 0) };
@@ -546,7 +651,9 @@ impl Engine {
             GgmlType::NVFP4 => "gemv_nvfp4",
             GgmlType::Other(t) => bail!("no gemv for type {t}"),
         };
-        let grid = (w.rows.div_ceil(32) as u32, n_slots as u32);
+        // enough CTAs to fill the 36 SMs: small matrices get fewer rows per CTA
+        let rpc = if w.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
+        let grid = (w.rows.div_ceil(rpc) as u32, n_slots as u32);
         self.launch(
             name,
             grid,
@@ -563,6 +670,7 @@ impl Engine {
                 A::I(y_stride as i32),
                 A::I(w.rows as i32),
                 A::I(w.cols as i32),
+                A::I(rpc as i32),
             ],
         )
     }
@@ -787,7 +895,7 @@ impl Engine {
 
     /// mix2: attention over the depth into `out`, and the RMS-normalized copy with weights `w` into `outn`.
     fn mix2(&self, blocks: &[usize], cur: u64, queries: u64, nq: usize, out: u64, w: [u64; 3], outn: u64) -> Result<()> {
-        if blocks.len() > 6 {
+        if blocks.len() > 5 {
             bail!("too many blocks for mix");
         }
         let mut idx = [0i32; 6];
@@ -822,8 +930,8 @@ impl Engine {
         let rank = lp.down[0].rows;
         self.launch(
             "ctl_down",
-            (rank.div_ceil(8) as u32, n as u32),
-            256,
+            (rank.div_ceil(4) as u32, n as u32),
+            128,
             0,
             &[
                 A::P(pick(inp, 0)),
@@ -876,6 +984,20 @@ impl Engine {
         }
     }
 
+    fn quant(&self, x: u64, n: usize, nvec: usize) -> Result<()> {
+        self.launch("quant_q8s", (1, nvec as u32), 256, 0, &[A::P(x), A::P(self.b.xqa), A::P(self.b.xda), A::P(self.b.xsa), A::I(n as i32)])
+    }
+
+    fn qmulti(&self, jobs: (u64, usize, usize), max_row_bytes: usize) -> Result<()> {
+        self.launch(
+            "gemv_qmulti",
+            (jobs.2 as u32, 1),
+            256,
+            { let _ = max_row_bytes; 0 },
+            &[A::P(jobs.0), A::I(jobs.1 as i32), A::I(QRPC as i32)],
+        )
+    }
+
     /// One layer visit with the fused kernels.
     #[allow(clippy::too_many_arguments)]
     fn layer2(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
@@ -916,8 +1038,15 @@ impl Engine {
             }
             (None, Some(_)) => bail!("looped layer without attention residual query"),
         }
-        let (jobs, njobs, ctas) = if sep { l.jobs_sep } else { l.jobs_same };
-        self.launch("gemv_multi", (ctas as u32, 1), 256, (d * 4) as u32, &[A::P(jobs), A::I(njobs as i32)])?;
+        let qdense = std::env::var_os("INKLING_Q8_DENSE").is_some();
+        if qdense {
+            self.quant(b.normed, d, if sep { 3 } else { 1 })?;
+            let maxrb = [l.wq, l.wk, l.wv, l.wgate, l.wrel, l.sink_proj].iter().chain(l.k_conv_proj.iter()).map(|w| w.row_bytes).max().unwrap();
+            self.qmulti(if sep { l.qjobs_sep } else { l.qjobs_same }, maxrb)?;
+        } else {
+            let (jobs, njobs, ctas) = if sep { l.jobs_sep } else { l.jobs_same };
+            self.launch("gemv_multi", (ctas as u32, 1), 256, (d * 4) as u32, &[A::P(jobs), A::I(njobs as i32)])?;
+        }
         let rows = 2 * c.n_head + 2 * c.n_head_kv;
         let full = l.k_conv_proj.is_some();
         self.launch(
@@ -980,7 +1109,13 @@ impl Engine {
                 A::F(1.0 / (c.head_dim as f32).sqrt()),
             ],
         )?;
-        self.mv(&l.wo, b.att, b.ao)?;
+        if qdense {
+            let nh = c.n_head * c.head_dim;
+            self.quant(b.att, nh, 1)?;
+            self.qmulti(l.qjob_wo, l.wo.row_bytes)?;
+        } else {
+            self.mv(&l.wo, b.att, b.ao)?;
+        }
         // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds
         if ip % c.block == 0 {
             let p = *pool_next;
@@ -1001,37 +1136,86 @@ impl Engine {
         }
         // MoE
         let k = c.n_expert_used;
-        self.mv(&l.gate_inp, b.xn, b.rlog)?;
         self.launch(
-            "moe_route",
-            (1, 1),
-            32,
+            "router_topk",
+            (c.n_expert as u32, 1),
+            128,
             0,
-            &[A::P(b.rlog), A::P(l.exp_probs_b), A::P(b.ids), A::P(b.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
-        )?;
-        self.gemv(&l.gate_up, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
-        let dn = match l.down.ty {
-            GgmlType::NVFP4 => "down_situ_nvfp4",
-            GgmlType::IQ4_NL => "down_situ_iq4_nl",
-            t => bail!("no fused down kernel for {t:?}"),
-        };
-        self.launch(
-            dn,
-            (l.down.rows.div_ceil(32) as u32, k as u32),
-            256,
-            (c.n_ff_exp * 4) as u32,
             &[
-                A::P(l.down.ptr),
-                A::L(l.down.mat_stride as i64),
-                A::I(l.down.row_bytes as i32),
+                A::P(l.gate_inp.ptr),
+                A::P(b.xn),
+                A::P(b.rlog),
+                A::P(l.exp_probs_b),
                 A::P(b.ids),
+                A::P(b.w),
+                A::I(c.n_expert as i32),
+                A::I(k as i32),
+                A::F(c.expert_w_scale),
+                A::I(d as i32),
+                A::P(b.counter),
+            ],
+        )?;
+        let stage = std::env::var_os("INKLING_NO_STAGE").is_none();
+        let rpc: usize = std::env::var("INKLING_RPC").ok().and_then(|v| v.parse().ok()).unwrap_or(if stage { 16 } else { 32 });
+        let smem = |w: &GT| if stage { (rpc * w.row_bytes + 32) as u32 } else { 0 };
+        let kname = |n: &'static str| -> String { if stage { n.replace("moe_q8_", "moe_q8s_") } else { n.to_string() } };
+        let q8_name = |t: GgmlType| -> Result<&'static str> {
+            Ok(match t {
+                GgmlType::IQ2_XXS => "moe_q8_iq2_xxs",
+                GgmlType::IQ2_XS => "moe_q8_iq2_xs",
+                GgmlType::IQ2_S => "moe_q8_iq2_s",
+                GgmlType::IQ3_XXS => "moe_q8_iq3_xxs",
+                GgmlType::NVFP4 => "moe_q8_nvfp4",
+                GgmlType::IQ4_NL => "moe_q8_iq4_nl",
+                t => bail!("no int8 expert kernel for {t:?}"),
+            })
+        };
+        self.launch("quant_q8", (1, 1), 256, 0, &[A::P(b.xn), A::P(b.xq), A::P(b.xd), A::I(d as i32)])?;
+        let gt = &l.gate_up;
+        self.launch(
+            &kname(q8_name(gt.ty)?),
+            (gt.rows.div_ceil(rpc) as u32, k as u32),
+            256,
+            smem(gt),
+            &[
+                A::P(gt.ptr),
+                A::L(gt.mat_stride as i64),
+                A::I(gt.row_bytes as i32),
+                A::P(b.ids),
+                A::P(b.xq),
+                A::P(b.xd),
+                A::I(0),
                 A::P(b.gu),
-                A::P(l.gate_up_scale),
-                A::F(c.situ_beta),
-                A::F(c.situ_lb),
-                A::P(b.dy),
-                A::I(l.down.rows as i32),
+                A::I(gt.rows as i32),
+                A::I(gt.cols as i32),
+                A::I(rpc as i32),
+            ],
+        )?;
+        self.launch(
+            "situ_q8",
+            (1, k as u32),
+            256,
+            0,
+            &[A::P(b.gu), A::P(l.gate_up_scale), A::P(b.ids), A::F(c.situ_beta), A::F(c.situ_lb), A::P(b.xq), A::P(b.xd), A::I(c.n_ff_exp as i32)],
+        )?;
+        let dt = &l.down;
+        self.launch(
+            &kname(q8_name(dt.ty)?),
+            (dt.rows.div_ceil(rpc) as u32, k as u32),
+            256,
+            smem(dt),
+            &[
+                A::P(dt.ptr),
+                A::L(dt.mat_stride as i64),
+                A::I(dt.row_bytes as i32),
+                A::P(b.ids),
+                A::P(b.xq),
+                A::P(b.xd),
                 A::I(c.n_ff_exp as i32),
+                A::P(b.dy),
+                A::I(dt.rows as i32),
+                A::I(dt.cols as i32),
+                A::I(rpc as i32),
             ],
         )?;
         self.launch(
@@ -1106,7 +1290,12 @@ impl Engine {
             bail!("pool overflow");
         }
         self.mix2(&blocks, b.cur, self.output_res_query, 1, b.x, [self.output_norm, 0, 0], b.xn)?;
-        self.mv(&self.output, b.xn, b.logits)?;
+        if std::env::var_os("INKLING_Q8_DENSE").is_some() {
+            self.quant(b.xn, d, 1)?;
+            self.qmulti(self.qjob_lm, self.output.row_bytes)?;
+        } else {
+            self.mv(&self.output, b.xn, b.logits)?;
+        }
         self.launch(
             "logits_argmax",
             (1, 1),

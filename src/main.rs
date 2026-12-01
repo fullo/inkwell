@@ -83,7 +83,18 @@ fn main() -> Result<()> {
                 let maxdiff = lg.iter().zip(&lc).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
                 let am = |v: &[f32]| v.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
                 let (ag, ac) = (am(&lg), am(&lc));
-                println!("pos {i:3} tok {t:6}: max|dlogit| {maxdiff:.4}  argmax gpu {ag} cpu {ac}");
+                // KL(cpu || gpu) of the softmax distributions
+                let lse = |v: &[f32]| {
+                    let m = v.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
+                    m + v.iter().map(|x| (x - m).exp()).sum::<f32>().ln()
+                };
+                let (zc, zg) = (lse(&lc), lse(&lg));
+                let kl: f64 = lc.iter().zip(&lg).map(|(c, g)| {
+                    let pc = ((c - zc) as f64).exp();
+                    pc * ((c - zc) as f64 - (g - zg) as f64)
+                }).sum();
+                println!("pos {i:3} tok {t:6}: max|dlogit| {maxdiff:.4}  KL {kl:.5}  p_top cpu {:.4} gpu {:.4}  argmax gpu {ag} cpu {ac}",
+                    ((lc[ac] - zc) as f64).exp(), ((lg[ag] - zg) as f64).exp());
                 if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
                     seq.push(ac as u32);
                 }

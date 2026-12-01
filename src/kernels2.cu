@@ -5,80 +5,97 @@
 // Attention over the depth in one pass, optionally followed by an RMS norm with a weight per query.
 // out[q] = mix (raw), outn[q] = rms_norm(out[q]) * w_q when outn != 0. One CTA of 1024 threads.
 #define MIXQ 4
+#define MIXS 6
 extern "C" __global__ void mix2(const float* pool, int i0, int i1, int i2, int i3, int i4, int i5, int nb,
                                 const float* cur, const float* queries, int nq, float* out, int n,
                                 const float* w0, const float* w1, const float* w2, float eps, float* outn) {
-    __shared__ float red[MIX_MAXS * (MIXQ + 1)][32];
-    __shared__ float tot[MIX_MAXS * (MIXQ + 1)];
-    __shared__ float p[MIXQ][MIX_MAXS];
-    int idx[6] = {i0, i1, i2, i3, i4, i5};
-    int S = nb + 1;
-    const float* st[MIX_MAXS];
-    for (int s = 0; s < nb; ++s) st[s] = pool + (long long)idx[s] * n;
-    st[nb] = cur;
+    __shared__ float red[MIXS * (MIXQ + 1)][32];
+    __shared__ float tot[MIXS * (MIXQ + 1)];
+    __shared__ float p[MIXQ][MIXS];
+    __shared__ float qn[MIXQ];
+    const int S = nb + 1;
+    const float* st[MIXS];
+    st[0] = nb > 0 ? pool + (long long)i0 * n : cur;
+    st[1] = nb > 1 ? pool + (long long)i1 * n : cur;
+    st[2] = nb > 2 ? pool + (long long)i2 * n : cur;
+    st[3] = nb > 3 ? pool + (long long)i3 * n : cur;
+    st[4] = nb > 4 ? pool + (long long)i4 * n : cur;
+    st[5] = cur;
+    if (nb < MIXS) st[nb] = cur;
     int lane = threadIdx.x & 31, w = threadIdx.x >> 5, nw = blockDim.x >> 5;
-    int nv = S * (nq + 1);
-    float acc[MIX_MAXS * (MIXQ + 1)];
-    for (int k = 0; k < nv; ++k) acc[k] = 0.0f;
+    float acc[MIXS * (MIXQ + 1)];
+    #pragma unroll
+    for (int k = 0; k < MIXS * (MIXQ + 1); ++k) acc[k] = 0.0f;
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        for (int s = 0; s < S; ++s) {
-            float x = st[s][i];
-            acc[s] += x * x;
-            for (int q = 0; q < nq; ++q) acc[S * (q + 1) + s] += x * queries[q * n + i];
+        float qv[MIXQ];
+        #pragma unroll
+        for (int q = 0; q < MIXQ; ++q) qv[q] = q < nq ? queries[q * n + i] : 0.0f;
+        #pragma unroll
+        for (int s = 0; s < MIXS; ++s) {
+            if (s < S) {
+                float x = st[s][i];
+                acc[s] += x * x;
+                #pragma unroll
+                for (int q = 0; q < MIXQ; ++q) acc[MIXS * (q + 1) + s] += x * qv[q];
+            }
         }
     }
-    for (int k = 0; k < nv; ++k) {
+    #pragma unroll
+    for (int k = 0; k < MIXS * (MIXQ + 1); ++k) {
         float v = warp_sum(acc[k]);
         if (lane == 0) red[k][w] = v;
     }
     __syncthreads();
-    if (w == 0) {
-        for (int k = 0; k < nv; ++k) {
-            float v = lane < nw ? red[k][lane] : 0.0f;
-            v = warp_sum(v);
-            if (lane == 0) tot[k] = v;
-        }
+    for (int k = w; k < MIXS * (MIXQ + 1); k += nw) {
+        float v = lane < nw ? red[k][lane] : 0.0f;
+        v = warp_sum(v);
+        if (lane == 0) tot[k] = v;
     }
     __syncthreads();
     if (threadIdx.x < nq) {
         int q = threadIdx.x;
-        float scale = rsqrtf((float)n), m = -1e30f, sc[MIX_MAXS];
+        float scale = rsqrtf((float)n), m = -1e30f, sc[MIXS];
         for (int s = 0; s < S; ++s) {
-            float inv = rsqrtf(tot[s] / n + 1e-6f);
-            sc[s] = tot[S * (q + 1) + s] * inv * scale;
+            sc[s] = tot[MIXS * (q + 1) + s] * rsqrtf(tot[s] / n + 1e-6f) * scale;
             m = fmaxf(m, sc[s]);
         }
         float z = 0.0f;
         for (int s = 0; s < S; ++s) { sc[s] = __expf(sc[s] - m); z += sc[s]; }
-        for (int s = 0; s < S; ++s) p[q][s] = sc[s] / z * rsqrtf(tot[s] / n + 1e-6f);
+        for (int s = 0; s < MIXS; ++s) p[q][s] = s < S ? sc[s] / z * rsqrtf(tot[s] / n + 1e-6f) : 0.0f;
     }
     __syncthreads();
-    const float* ws[3] = {w0, w1, w2};
     float ss[MIXQ] = {0, 0, 0, 0};
     for (int i = threadIdx.x; i < n; i += blockDim.x) {
-        for (int q = 0; q < nq; ++q) {
-            float a = 0.0f;
-            for (int s = 0; s < S; ++s) a += p[q][s] * st[s][i];
-            out[q * n + i] = a;
-            ss[q] += a * a;
+        float xv[MIXS];
+        #pragma unroll
+        for (int s = 0; s < MIXS; ++s) xv[s] = s < S ? st[s][i] : 0.0f;
+        #pragma unroll
+        for (int q = 0; q < MIXQ; ++q) {
+            if (q < nq) {
+                float a = 0.0f;
+                #pragma unroll
+                for (int s = 0; s < MIXS; ++s) a += p[q][s] * xv[s];
+                out[q * n + i] = a;
+                ss[q] += a * a;
+            }
         }
     }
     if (!outn) return;
-    __syncthreads();
-    for (int q = 0; q < nq; ++q) {
+    #pragma unroll
+    for (int q = 0; q < MIXQ; ++q) {
         float v = warp_sum(ss[q]);
         if (lane == 0) red[q][w] = v;
     }
     __syncthreads();
-    if (w == 0)
-        for (int q = 0; q < nq; ++q) {
-            float v = lane < nw ? red[q][lane] : 0.0f;
-            v = warp_sum(v);
-            if (lane == 0) tot[q] = rsqrtf(v / n + eps);
-        }
+    if (w < nq) {
+        float v = lane < nw ? red[w][lane] : 0.0f;
+        v = warp_sum(v);
+        if (lane == 0) qn[w] = rsqrtf(v / n + eps);
+    }
     __syncthreads();
+    const float* ws[3] = {w0, w1, w2};
     for (int i = threadIdx.x; i < n; i += blockDim.x)
-        for (int q = 0; q < nq; ++q) outn[q * n + i] = out[q * n + i] * tot[q] * ws[q][i];
+        for (int q = 0; q < nq; ++q) outn[q * n + i] = out[q * n + i] * qn[q] * ws[q][i];
 }
 
 // loop controller, down projection: g[j][r] = W_j[r] . [rms(in_j), rms(msg_j)]; grid (rows/8, njobs), 256 threads
@@ -97,7 +114,7 @@ extern "C" __global__ void ctl_down(const float* in0, const float* in1, const fl
     b = block_sum(b, red);
     float sa = rsqrtf(a / n + 1e-6f), sb = rsqrtf(b / n + 1e-6f);
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
-    int r = blockIdx.x * 8 + warp;
+    int r = blockIdx.x * (blockDim.x >> 5) + warp;
     if (r >= rows) return;
     const float* wr = W + (long long)r * 2 * n;
     float acc = 0.0f;
@@ -139,6 +156,7 @@ struct Job { u64 W, x, y, tr, rc, cta, pad0, pad1; };
 template <int T>
 __device__ __forceinline__ float row_dot(const u8* rowp, const float* xs, int G, int lane) {
     float acc = 0.0f;
+    #pragma unroll 4
     for (int g = lane; g < G; g += 32) {
         float v[8];
         deq8<T>(rowp, g, v);
