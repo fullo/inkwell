@@ -1,0 +1,425 @@
+<!doctype html>
+<html lang="it">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Console di Inkwell</title>
+<style>
+  :root { --bg:#f7f7f5; --fg:#1d1d1b; --muted:#6b6b66; --line:#e2e2dd; --accent:#2f5d8a; --card:#ffffff;
+          --heat:47,93,138; --ram:#b5651d; --global:#7a3fa0; --ok:#2e7d4f; }
+  @media (prefers-color-scheme: dark) { :root { --bg:#161615; --fg:#ececea; --muted:#9a9a94; --line:#2c2c2a; --accent:#7fb0e0; --card:#1f1f1d;
+          --heat:127,176,224; --ram:#e0a060; --global:#c89be6; --ok:#6fcf97; } }
+  * { box-sizing:border-box; }
+  body { margin:0; font:14px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif; background:var(--bg); color:var(--fg); }
+  header { position:sticky; top:0; z-index:2; background:var(--bg); padding:10px 16px; border-bottom:1px solid var(--line);
+           display:flex; gap:14px; align-items:center; flex-wrap:wrap; }
+  header h1 { font-size:15px; margin:0; font-weight:600; }
+  header a { color:var(--accent); font-size:13px; }
+  .seg { display:inline-flex; border:1px solid var(--line); border-radius:7px; overflow:hidden; }
+  .seg button { border:none; border-radius:0; }
+  .seg button.on { background:var(--accent); color:#fff; }
+  button, select, input { font:inherit; font-size:13px; background:var(--card); color:var(--fg); border:1px solid var(--line); border-radius:6px; padding:4px 10px; }
+  button { cursor:pointer; }
+  label { color:var(--muted); font-size:13px; display:inline-flex; gap:6px; align-items:center; }
+  .phase { font-weight:600; padding:2px 10px; border-radius:20px; border:1px solid var(--line); }
+  .phase.prefill { background:rgba(var(--heat),.18); }
+  .phase.decode { background:rgba(46,125,79,.18); }
+  main { padding:16px; display:grid; gap:14px; grid-template-columns:repeat(auto-fit, minmax(340px, 1fr)); max-width:1500px; margin:0 auto; }
+  section { background:var(--card); border:1px solid var(--line); border-radius:10px; padding:12px 14px; min-width:0; }
+  section.wide { grid-column:1 / -1; }
+  h2 { font-size:14px; margin:0 0 6px; }
+  details.why { color:var(--muted); font-size:13px; margin:4px 0 10px; }
+  details.why summary { cursor:pointer; }
+  details.why p { margin:6px 0; }
+  .muted { color:var(--muted); }
+  .num { font-variant-numeric:tabular-nums; }
+  .kv { display:grid; grid-template-columns:auto 1fr; gap:2px 12px; font-size:13px; }
+  .kv div:nth-child(odd) { color:var(--muted); }
+  .bar { height:14px; background:var(--line); border-radius:4px; overflow:hidden; display:flex; margin:4px 0 2px; }
+  .bar > div { height:100%; }
+  .legend { font-size:12px; color:var(--muted); display:flex; gap:12px; flex-wrap:wrap; }
+  .sw { display:inline-block; width:10px; height:10px; border-radius:2px; margin-right:4px; vertical-align:-1px; }
+  /* the path of a token */
+  #path { display:flex; gap:10px; align-items:flex-start; overflow-x:auto; padding-bottom:4px; }
+  .grp { border:1px dashed var(--line); border-radius:8px; padding:6px; }
+  .grp .t { font-size:12px; color:var(--muted); margin-bottom:4px; white-space:nowrap; }
+  .visits { display:flex; gap:3px; }
+  .visit { width:30px; display:flex; flex-direction:column; align-items:center; gap:2px; }
+  .visit .box { width:26px; height:22px; border-radius:4px; border:1px solid var(--line); font-size:10px; display:flex; align-items:center; justify-content:center; }
+  .visit .box.global { border-color:var(--global); border-width:2px; }
+  .visit .box.ram { background:rgba(181,101,29,.15); }
+  .visit .box.lit { background:var(--accent); color:#fff; }
+  .visit .ex { font-size:9px; color:var(--muted); line-height:1.05; text-align:center; font-variant-numeric:tabular-nums; }
+  /* routing map */
+  #mapwrap { position:relative; }
+  #map { width:100%; image-rendering:pixelated; border:1px solid var(--line); border-radius:4px; display:block; }
+  #tip { position:absolute; pointer-events:none; background:var(--card); border:1px solid var(--line); border-radius:6px; padding:4px 8px; font-size:12px; display:none; white-space:nowrap; box-shadow:0 2px 8px rgba(0,0,0,.15); }
+  /* tokens */
+  #tokens { display:flex; flex-wrap:wrap; gap:3px; max-height:180px; overflow-y:auto; font-family:ui-monospace, Consolas, monospace; font-size:13px; }
+  #tokens span { padding:1px 4px; border:1px solid var(--line); border-radius:4px; cursor:pointer; white-space:pre; }
+  #tokens span.sel { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .alts div { display:grid; grid-template-columns:120px 1fr 60px; gap:8px; align-items:center; font-size:13px; }
+  .alts .b { height:10px; background:var(--accent); border-radius:3px; }
+  table { border-collapse:collapse; width:100%; font-size:13px; }
+  th, td { text-align:right; padding:3px 8px; border-bottom:1px solid var(--line); font-variant-numeric:tabular-nums; }
+  th:first-child, td:first-child { text-align:left; }
+  th { color:var(--muted); font-weight:500; }
+  .note { font-size:12px; color:var(--muted); }
+  .warn { color:var(--ram); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Console di Inkwell</h1>
+  <span id="phase" class="phase">…</span>
+  <span id="model" class="muted"></span>
+  <span class="seg" title="Cumulato: quanto è stato scelto ogni esperto. Token per token: la generazione rallenta e si segue un token alla volta.">
+    <button id="m-cum" class="on">Cumulato</button><button id="m-tok">Token per token</button>
+  </span>
+  <label id="delay-l" hidden>Pausa tra i token <input id="delay" type="range" min="0" max="2000" step="50" value="400"> <span id="delay-v" class="num">400 ms</span></label>
+  <button id="reset" title="Azzera i conteggi totali e i token mostrati">Azzera</button>
+  <a href="/" target="_blank">Chat</a>
+</header>
+<main>
+
+<section class="wide">
+  <h2>Il percorso di un token</h2>
+  <details class="why"><summary>Cosa stai guardando</summary>
+    <p>Ogni token attraversa i 24 layer del modello, ma i layer 6-17 vengono ripetuti tre volte (il "loop"): in tutto sono <b>48 passaggi</b>.
+    A ogni passaggio un piccolo strato, il <i>router</i>, sceglie 8 esperti su 128 e solo quelli lavorano su quel token: per questo il modello ha 26 miliardi di parametri ma ne usa circa 3,4 per token.</p>
+    <p>I riquadri con il bordo viola usano l'attenzione <b>globale</b> (leggono tutto il contesto e tengono la KV completa); gli altri guardano solo una finestra recente.
+    I riquadri color ruggine hanno gli esperti in <b>RAM</b> invece che in VRAM: quando vengono scelti, i loro pesi passano sul bus PCIe.</p>
+    <p>In modalità token per token, sotto ogni passaggio compaiono gli esperti scelti per il token selezionato.</p>
+  </details>
+  <div id="path"></div>
+  <div class="legend" style="margin-top:6px">
+    <span><span class="sw" style="border:2px solid var(--global)"></span>attenzione globale</span>
+    <span><span class="sw" style="background:rgba(181,101,29,.35)"></span>esperti in RAM (PCIe)</span>
+    <span><span class="sw" style="background:var(--accent)"></span>fase in corso</span>
+  </div>
+</section>
+
+<section class="wide">
+  <h2>Mappa del routing: quali esperti sceglie ogni passaggio</h2>
+  <details class="why"><summary>Cosa stai guardando</summary>
+    <p>Ogni riga è un passaggio (dall'alto: layer 0-5, poi le tre ripetizioni del loop, poi 18-23), ogni colonna uno dei 128 esperti.
+    Più la cella è scura, più spesso il router ha scelto quell'esperto. Le righe non sono uniformi: ogni layer ha i suoi esperti "preferiti".</p>
+    <p>Confronta il <b>prefill</b> (la lettura del prompt, migliaia di token alla volta) con la <b>generazione</b>: il testo che il modello scrive può usare esperti diversi da quelli del testo che legge.</p>
+    <p class="warn">La mappa si riempie dalla richiesta successiva all'apertura della console: registrare le scelte del router richiede di ricostruire il grafo CUDA, e lo si fa solo tra una richiesta e l'altra.</p>
+  </details>
+  <div style="display:flex; gap:12px; flex-wrap:wrap; align-items:center; margin-bottom:6px">
+    <label>Mostra <select id="mapsel">
+      <option value="request_decode">ultima richiesta: generazione</option>
+      <option value="request_prefill">ultima richiesta: prefill</option>
+      <option value="total_decode">dall'azzeramento: generazione</option>
+      <option value="total_prefill">dall'azzeramento: prefill</option>
+    </select></label>
+    <label><input type="checkbox" id="lognorm" checked> scala logaritmica</label>
+    <span id="mapstats" class="note"></span>
+  </div>
+  <div id="mapwrap"><canvas id="map" width="128" height="48"></canvas><div id="tip"></div></div>
+  <div class="legend" style="margin-top:4px"><span>riga = passaggio, colonna = esperto 0-127; le righe con il segno a sinistra hanno gli esperti in RAM; in modalità token per token il contorno indica gli 8 esperti del token selezionato</span></div>
+</section>
+
+<section id="tok-sec" class="wide" hidden>
+  <h2>Token per token</h2>
+  <details class="why" open><summary>Cosa stai guardando</summary>
+    <p>La generazione viene <b>rallentata di proposito</b> (la pausa che scegli in alto) per darti il tempo di seguire ogni token. Misurare costa pochissimo: il rallentamento è solo per gli occhi.
+    Clicca un token per vedere quali esperti ha scelto in ogni passaggio e quali parole il modello considerava subito dopo.</p>
+  </details>
+  <div id="tokens"></div>
+  <div style="display:grid; grid-template-columns:repeat(auto-fit,minmax(300px,1fr)); gap:14px; margin-top:10px">
+    <div>
+      <div class="muted" style="font-size:13px" id="alts-t">Dopo questo token, il modello sceglieva tra:</div>
+      <div class="alts" id="alts"></div>
+    </div>
+    <div class="kv" id="tokinfo"></div>
+  </div>
+</section>
+
+<section>
+  <h2>Prefill e generazione</h2>
+  <details class="why"><summary>Cosa stai guardando</summary>
+    <p><b>Prefill</b>: il modello legge il prompt a blocchi di molti token. Ogni peso letto dalla memoria serve a molti token insieme, quindi conta la potenza di calcolo: centinaia di token al secondo.</p>
+    <p><b>Generazione</b>: un token alla volta. Per ogni token bisogna rileggere tutti i pesi usati (circa 2-3 GB), quindi conta la <b>banda</b> della memoria: qualche decina di token al secondo.
+    La stima della banda sotto divide i byte letti per token per il tempo di un token, e la confronta con i ~420 GB/s misurati su questa scheda.</p>
+  </details>
+  <div class="kv" id="timing"></div>
+  <div style="margin-top:10px" class="muted">Banda stimata in generazione</div>
+  <div class="bar"><div id="bw-bar" style="background:var(--ok); width:0"></div></div>
+  <div class="note num" id="bw-txt"></div>
+</section>
+
+<section>
+  <h2>Dove sta la memoria</h2>
+  <details class="why"><summary>Cosa stai guardando</summary>
+    <p>La VRAM contiene i pesi, la <b>cache KV</b> (le chiavi e i valori dell'attenzione per ogni token già letto: è ciò che permette di non rileggere il contesto) e i buffer di lavoro.
+    Se i pesi non ci stanno, Inkwell sposta in RAM gli esperti dei layer visitati una sola volta per token: la GPU li legge sul bus PCIe solo quando il router li sceglie.</p>
+    <p>La KV cresce a ogni token: comprimerla (q8, q4, mista) lascia spazio a contesti più lunghi con poca perdita di qualità.</p>
+  </details>
+  <div class="muted">VRAM della scheda</div>
+  <div class="bar" id="vram-bar"></div>
+  <div class="legend" id="vram-leg"></div>
+  <div class="kv" id="mem" style="margin-top:8px"></div>
+</section>
+
+<section>
+  <h2>La scheda video</h2>
+  <details class="why"><summary>Cosa stai guardando</summary>
+    <p>Letture dei sensori del driver NVIDIA (NVML), una volta al secondo e solo mentre questa pagina è aperta. Il traffico PCIe è quello reale misurato dal driver;
+    accanto c'è quello atteso dagli esperti in RAM scelti dal router.</p>
+  </details>
+  <div class="kv" id="gpu"></div>
+</section>
+
+<section class="wide">
+  <h2>Ultime richieste</h2>
+  <table id="reqs"><thead><tr><th>#</th><th>prompt</th><th>riusati</th><th>prefill tok/s</th><th>generati</th><th>generazione tok/s</th><th>durata</th><th>fine</th><th>routing</th></tr></thead><tbody></tbody></table>
+</section>
+
+</main>
+<script>
+"use strict";
+const $ = id => document.getElementById(id);
+const GB = 1073741824, MB = 1048576;
+const fmtB = b => b == null ? "–" : b >= GB ? (b / GB).toFixed(2) + " GB" : b >= 10 * MB ? (b / MB).toFixed(0) + " MB" : b >= MB ? (b / MB).toFixed(1) + " MB" : (b / 1024).toFixed(0) + " KB";
+const fmtN = (x, d = 0) => x == null ? "–" : Number(x).toLocaleString("it-IT", {maximumFractionDigits: d, minimumFractionDigits: d});
+const MEASURED_BW = 420e9; // bytes/s, measured on the RTX 5060 Ti (README)
+const PHASES = {loading: "caricamento", idle: "in attesa", prefill: "prefill: legge il prompt", decode: "generazione"};
+
+let T = null;            // last telemetry
+let tokens = [];         // token records (token-by-token)
+let lastSeq = 0;
+let selTok = null;       // selected token record
+let mode = "cumulative";
+let pathBuilt = "";
+
+async function post(body) {
+  const r = await fetch("/v1/inkwell/console", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  return r.json();
+}
+function setMode(m, send = true) {
+  mode = m;
+  $("m-cum").classList.toggle("on", m === "cumulative");
+  $("m-tok").classList.toggle("on", m === "token");
+  $("delay-l").hidden = m !== "token";
+  $("tok-sec").hidden = m !== "token";
+  if (send) post({mode: m});
+}
+$("m-cum").onclick = () => setMode("cumulative");
+$("m-tok").onclick = () => setMode("token");
+$("delay").oninput = () => { $("delay-v").textContent = $("delay").value + " ms"; };
+$("delay").onchange = () => post({delay_ms: +$("delay").value});
+$("reset").onclick = async () => { await post({reset: true}); tokens = []; selTok = null; renderTokens(); };
+$("mapsel").onchange = () => drawMap();
+$("lognorm").onchange = () => drawMap();
+
+function visitLabel(v) { return `layer ${v.layer}` + (v.layer >= 6 && v.layer < 18 ? `, ripetizione ${v.pass + 1} di 3` : ""); }
+
+function buildPath() {
+  const m = T.model, key = m.name + m.mode + m.visits.length;
+  if (key === pathBuilt) return;
+  pathBuilt = key;
+  const groups = [["Layer 0-5", v => v.layer < 6], ["Loop, 1ª volta (6-17)", v => v.layer >= 6 && v.layer < 18 && v.pass === 0],
+                  ["Loop, 2ª volta", v => v.pass === 1], ["Loop, 3ª volta", v => v.pass === 2], ["Layer 18-23", v => v.layer >= 18]];
+  const p = $("path");
+  p.innerHTML = "";
+  groups.forEach(([title, f]) => {
+    const g = document.createElement("div"); g.className = "grp";
+    g.innerHTML = `<div class="t">${title}</div><div class="visits"></div>`;
+    m.visits.forEach((v, i) => {
+      if (!f(v)) return;
+      const d = document.createElement("div"); d.className = "visit";
+      const ram = (m.host_expert_bytes[v.layer] || 0) > 0;
+      d.innerHTML = `<div class="box${v.attn === "global" ? " global" : ""}${ram ? " ram" : ""}" id="vb${i}" title="${visitLabel(v)} · attenzione ${v.attn === "global" ? "globale" : "a finestra"}${ram ? " · esperti in RAM" : ""}">${v.layer}</div><div class="ex" id="vx${i}"></div>`;
+      g.querySelector(".visits").appendChild(d);
+    });
+    p.appendChild(g);
+  });
+}
+
+let sweep = 0;
+function animatePath() {
+  if (!T) return;
+  const n = T.model.visits.length, ph = T.state.phase;
+  for (let i = 0; i < n; i++) {
+    const b = $("vb" + i); if (!b) continue;
+    let lit = false;
+    if (ph === "prefill") lit = true;                          // the whole block of tokens goes through every visit
+    else if (ph === "decode" && mode === "cumulative") lit = i === sweep % n;  // illustrative: one token after another
+    b.classList.toggle("lit", lit);
+  }
+  sweep++;
+  const k = T.model.k;
+  for (let i = 0; i < n; i++) {
+    const x = $("vx" + i); if (!x) continue;
+    x.textContent = selTok && mode === "token" ? selTok.ids.slice(i * k, i * k + k).join("\n") : "";
+  }
+}
+setInterval(animatePath, 60);
+
+function drawMap() {
+  if (!T) return;
+  const sel = $("mapsel").value, h = T.routing[sel] || [], m = T.model, ne = m.n_expert, nv = h.length;
+  const cv = $("map"), cs = getComputedStyle(document.documentElement);
+  const heat = cs.getPropertyValue("--heat").trim(), line = cs.getPropertyValue("--line").trim(), ram = cs.getPropertyValue("--ram").trim();
+  const cell = 7, padL = 10;
+  cv.width = padL + ne * cell; cv.height = Math.max(1, nv) * cell;
+  const g = cv.getContext("2d");
+  g.clearRect(0, 0, cv.width, cv.height);
+  let mx = 0, tot = 0;
+  h.forEach(r => r.forEach(x => { mx = Math.max(mx, x); tot += x; }));
+  const lg = $("lognorm").checked;
+  for (let v = 0; v < nv; v++) {
+    const vis = m.visits[v];
+    if ((m.host_expert_bytes[vis.layer] || 0) > 0) { g.fillStyle = ram; g.fillRect(0, v * cell + 1, 6, cell - 2); }
+    for (let e = 0; e < ne; e++) {
+      const x = h[v][e] || 0;
+      const a = mx ? (lg ? Math.log1p(x) / Math.log1p(mx) : x / mx) : 0;
+      g.fillStyle = x ? `rgba(${heat},${0.08 + 0.92 * a})` : line;
+      g.fillRect(padL + e * cell, v * cell, cell - 1, cell - 1);
+    }
+    if (vis.pass > 0 && vis.layer === 6) { g.fillStyle = cs.getPropertyValue("--fg"); g.fillRect(padL, v * cell - 1, ne * cell, 1); }
+    if (vis.layer === 18 && vis.pass === 0) { g.fillStyle = cs.getPropertyValue("--fg"); g.fillRect(padL, v * cell - 1, ne * cell, 1); }
+  }
+  if (selTok && mode === "token") {
+    g.strokeStyle = cs.getPropertyValue("--global"); g.lineWidth = 1.5;
+    for (let v = 0; v < nv; v++) for (let j = 0; j < m.k; j++) {
+      const e = selTok.ids[v * m.k + j]; if (e < 0) continue;
+      g.strokeRect(padL + e * cell + 0.5, v * cell + 0.5, cell - 2, cell - 2);
+    }
+  }
+  const used = h.map(r => r.filter(x => x > 0).length);
+  $("mapstats").textContent = tot ? `${fmtN(tot)} scelte; esperti diversi usati per passaggio: da ${Math.min(...used)} a ${Math.max(...used)} su ${ne}` : "nessun dato: apri la console e invia una richiesta";
+}
+$("map").onmousemove = ev => {
+  if (!T) return;
+  const r = $("map").getBoundingClientRect(), sx = $("map").width / r.width;
+  const x = (ev.clientX - r.left) * sx - 10, y = (ev.clientY - r.top) * sx;
+  const e = Math.floor(x / 7), v = Math.floor(y / 7), h = T.routing[$("mapsel").value];
+  if (e < 0 || e >= T.model.n_expert || !h || v < 0 || v >= h.length) { $("tip").style.display = "none"; return; }
+  const vis = T.model.visits[v], ram = (T.model.host_expert_bytes[vis.layer] || 0) > 0;
+  const tip = $("tip");
+  tip.innerHTML = `${visitLabel(vis)} · esperto ${e}<br>scelto ${fmtN(h[v][e])} volte · ${ram ? "in RAM" : "in VRAM"} · ${fmtB(T.model.expert_bytes[vis.layer])} di pesi`;
+  tip.style.display = "block";
+  tip.style.left = Math.min(ev.clientX - r.left + 12, r.width - 260) + "px";
+  tip.style.top = (ev.clientY - r.top + 12) + "px";
+};
+$("map").onmouseleave = () => { $("tip").style.display = "none"; };
+
+function kv(el, rows) { el.innerHTML = rows.map(([k, v]) => `<div>${k}</div><div class="num">${v}</div>`).join(""); }
+
+function renderTiming() {
+  const r = T.state.request, mem = T.memory;
+  if (!r) { kv($("timing"), [["", "nessuna richiesta ancora"]]); return; }
+  kv($("timing"), [
+    ["Prompt", `${fmtN(r.prompt_tokens)} token, di cui ${fmtN(r.reused)} riusati dalla cache`],
+    ["Prefill", r.prefill_s == null ? "in corso…" : `${fmtN(r.prefill_s, 2)} s · ${fmtN(r.prefill_tps)} token/s`],
+    ["Generazione", `${fmtN(r.gen_tokens)} token in ${fmtN(r.decode_s, 1)} s · ${fmtN(r.decode_tps, 1)} token/s`],
+    ["Posizione nel contesto", `${fmtN(T.state.pos)} di ${fmtN(T.model.max_ctx)}`],
+  ]);
+  const perTok = mem.weights_read_per_token + mem.kv_read_per_token;
+  // in token-by-token mode the pauses would hide the real speed
+  const tps = mode === "token" ? null : r.decode_tps;
+  const bw = tps ? perTok * tps : null;
+  $("bw-bar").style.width = bw ? Math.min(100, bw / MEASURED_BW * 100) + "%" : "0";
+  $("bw-txt").textContent = `Ogni token legge ${fmtB(mem.weights_read_per_token)} di pesi e ${fmtB(mem.kv_read_per_token)} di KV. ` +
+    (bw ? `A ${fmtN(tps, 1)} token/s sono circa ${fmtN(bw / 1e9)} GB/s su ~420 misurati (${fmtN(bw / MEASURED_BW * 100)} %).` :
+     mode === "token" ? "In modalità token per token le pause nascondono la velocità reale." : "");
+}
+
+function renderMem() {
+  const mem = T.memory, gpu = T.gpu || {};
+  const total = gpu.vram_total || 16 * GB;
+  const kvr = mem.kv_reserved, ours = mem.vram_used;
+  const weights = Math.max(0, ours - kvr);
+  const other = gpu.vram_used ? Math.max(0, gpu.vram_used - ours) : 0;
+  const seg = (b, c) => `<div style="width:${b / total * 100}%;background:${c}"></div>`;
+  $("vram-bar").innerHTML = seg(weights, "var(--accent)") + seg(kvr, "var(--global)") + seg(other, "var(--muted)");
+  $("vram-leg").innerHTML = `<span><span class="sw" style="background:var(--accent)"></span>pesi e buffer ${fmtB(weights)}</span>` +
+    `<span><span class="sw" style="background:var(--global)"></span>KV riservata ${fmtB(kvr)}</span>` +
+    (gpu.vram_used ? `<span><span class="sw" style="background:var(--muted)"></span>altri programmi ${fmtB(other)}</span><span>libera ${fmtB(total - gpu.vram_used)}</span>` : "");
+  kv($("mem"), [
+    ["Cache KV", `${mem.kv_type} · ${fmtB(mem.kv_per_token)} per token · in uso ${fmtB(mem.kv_used)}`],
+    ["Esperti in RAM", mem.host_weight_bytes ? `${fmtB(mem.host_weight_bytes)} (letti via PCIe)` : "nessuno: tutto in VRAM"],
+    ["PCIe atteso", mem.pcie_per_token_expected ? `${fmtB(mem.pcie_per_token_expected)} per token` : "–"],
+  ]);
+}
+
+function renderGpu() {
+  const g = T.gpu || {};
+  if (g.error) { kv($("gpu"), [["NVML", g.error]]); return; }
+  const r = T.state.request, last = tokens[tokens.length - 1];
+  kv($("gpu"), [
+    ["Carico", g.util == null ? "–" : `${g.util} % calcolo · ${g.mem_util} % memoria`],
+    ["Potenza", g.power_w == null ? "–" : `${fmtN(g.power_w)} W di ${fmtN(g.power_limit_w)} W`],
+    ["Temperatura", g.temp_c == null ? "–" : `${g.temp_c} °C`],
+    ["Frequenze", g.clock_sm_mhz == null ? "–" : `${fmtN(g.clock_sm_mhz)} MHz core · ${fmtN(g.clock_mem_mhz)} MHz memoria`],
+    ["PCIe", g.pcie_gen == null ? "–" : `Gen${g.pcie_gen} x${g.pcie_width} · verso la GPU ${fmtN(g.pcie_rx_mb_s)} MB/s · verso la CPU ${fmtN(g.pcie_tx_mb_s)} MB/s`],
+    ["PCIe dagli esperti", last && T.memory.host_weight_bytes ? `${fmtB(last.pcie_bytes)} per l'ultimo token` : "–"],
+  ]);
+}
+
+function renderReqs() {
+  const tb = $("reqs").querySelector("tbody");
+  tb.innerHTML = (T.requests || []).map(r => `<tr><td>${r.id}</td><td>${fmtN(r.prompt_tokens)}</td><td>${fmtN(r.reused)}</td><td>${fmtN(r.prefill_tps)}</td>` +
+    `<td>${fmtN(r.gen_tokens)}</td><td>${fmtN(r.decode_tps, 1)}</td><td>${fmtN(r.elapsed_s, 1)} s</td><td>${r.reason}</td><td>${r.traced ? "registrato" : "–"}</td></tr>`).join("");
+}
+
+function esc(s) { return s.replace(/&/g, "&amp;").replace(/</g, "&lt;"); }
+function showTok(t) {
+  return t.text.replace(/\n/g, "↵").replace(/ /g, "·") || "∅";
+}
+function renderTokens() {
+  const box = $("tokens"), atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 4;
+  box.innerHTML = tokens.map((t, i) => `<span data-i="${i}" class="${t === selTok ? "sel" : ""}" title="posizione ${t.pos}">${esc(showTok(t))}</span>`).join("");
+  if (atEnd) box.scrollTop = box.scrollHeight;
+  const t = selTok;
+  $("alts").innerHTML = t ? t.alts.map(([s, p]) => `<div><span>${esc(showTok({text: s}))}</span><div class="b" style="width:${(p * 100).toFixed(1)}%"></div><span class="num">${(p * 100).toFixed(1)} %</span></div>`).join("") : "";
+  if (t) {
+    const k = T.model.k, nv = T.model.visits.length;
+    let ws = 0; for (let v = 0; v < nv; v++) ws += Math.max(...t.w.slice(v * k, v * k + k));
+    const distinct = new Set(); t.ids.forEach((e, i) => distinct.add(T.model.visits[Math.floor(i / k)].layer * 1000 + e));
+    kv($("tokinfo"), [
+      ["Token", esc(showTok(t)) + ` (posizione ${t.pos})`],
+      ["Esperti attivati", `${t.ids.length} (8 × ${nv} passaggi), ${distinct.size} diversi`],
+      ["Peso medio dell'esperto principale", fmtN(ws / nv, 2)],
+      ["Pesi letti via PCIe", fmtB(t.pcie_bytes)],
+    ]);
+  } else kv($("tokinfo"), []);
+}
+$("tokens").onclick = ev => {
+  const i = ev.target.dataset && ev.target.dataset.i;
+  if (i == null) return;
+  selTok = tokens[+i]; follow = selTok === tokens[tokens.length - 1];
+  renderTokens(); drawMap();
+};
+let follow = true;
+
+async function poll() {
+  try {
+    const r = await fetch("/v1/inkwell/telemetry?since=" + lastSeq);
+    T = await r.json();
+    if (T.config.mode !== mode) setMode(T.config.mode, false);
+    if (document.activeElement !== $("delay")) { $("delay").value = T.config.delay_ms; $("delay-v").textContent = T.config.delay_ms + " ms"; }
+    if (T.last_token_seq < lastSeq) { tokens = []; lastSeq = 0; }
+    if (T.tokens.length) {
+      tokens.push(...T.tokens);
+      lastSeq = T.tokens[T.tokens.length - 1].seq;
+      if (tokens.length > 256) tokens = tokens.slice(-256);
+      if (follow || !selTok) selTok = tokens[tokens.length - 1];
+      if (mode === "token") renderTokens();
+    }
+    $("phase").textContent = PHASES[T.state.phase] || T.state.phase;
+    $("phase").className = "phase " + T.state.phase;
+    $("model").textContent = `${T.model.name} · modalità ${T.model.mode === "precise" ? "precisa" : "veloce"} · contesto ${fmtN(T.model.max_ctx)}`;
+    buildPath(); drawMap(); renderTiming(); renderMem(); renderGpu(); renderReqs();
+  } catch (e) {
+    $("phase").textContent = "server non raggiungibile";
+  }
+  setTimeout(poll, mode === "token" ? 250 : 700);
+}
+poll();
+</script>
+</body>
+</html>

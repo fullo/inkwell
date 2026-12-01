@@ -568,6 +568,7 @@ impl Engine {
                 A::F(c.expert_w_scale),
             ],
         )?;
+        self.trace_prefill(p.ids, t * k, slot)?;
         self.launch(
             "moe_sort",
             (1, 1),
