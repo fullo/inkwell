@@ -24,6 +24,8 @@ const KERNELS5: &str = include_str!("kernels5.cu");
 const KERNELS6: &str = include_str!("kernels6.cu");
 const KERNELS8: &str = include_str!("kernels8.cu");
 const KERNELS9: &str = include_str!("kernels9.cu");
+const KERNELS10: &str = include_str!("kernels10.cu");
+const KERNELS11: &str = include_str!("kernels11.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -116,6 +118,22 @@ impl KvMode {
             _ => KvMode::F16,
         }
     }
+}
+
+/// Environment switches, read once (the hot paths call these per kernel launch).
+pub fn env_flag(name: &str) -> bool {
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, bool>>> = std::sync::OnceLock::new();
+    let m = CACHE.get_or_init(|| std::sync::Mutex::new(HashMap::new()));
+    let mut g = m.lock().unwrap();
+    *g.entry(name.to_string()).or_insert_with(|| std::env::var_os(name).is_some())
+}
+
+fn skip_kernel(name: &str) -> bool {
+    static SKIP: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let list = SKIP.get_or_init(|| {
+        std::env::var("INKLING_SKIP").map(|v| v.split(',').filter(|x| !x.is_empty()).map(str::to_string).collect()).unwrap_or_default()
+    });
+    !list.is_empty() && list.iter().any(|s| name.starts_with(s.as_str()))
 }
 
 /// type codes of the device-side dequantizers (enum in kernels.cu)
@@ -280,6 +298,11 @@ pub struct Engine {
     /// sampling temperature baked into the graph (<= 0: greedy)
     pub temp: f32,
     pdl: bool,
+    spec_on: std::cell::Cell<bool>,
+    hseq_all: u64,
+    /// (x, rows, cols) of the activations last quantized for gemvt; any other kernel invalidates it
+    pub(crate) qcache: std::cell::Cell<(u64, usize, usize)>,
+    pgraphs: std::cell::RefCell<HashMap<(usize, bool), CudaGraph>>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -295,7 +318,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -305,7 +328,9 @@ impl Engine {
             KERNELS5,
             KERNELS6,
             KERNELS8,
-            KERNELS9
+            KERNELS9,
+            KERNELS10,
+            KERNELS11
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -406,6 +431,68 @@ impl Engine {
             "lsamp1",
             "lsamp2",
             "lsamp3",
+            "spec_rows",
+            "rng_bump",
+            "gemvt_f32_1",
+            "gemvt_f32_2",
+            "gemvt_f32_4",
+            "gemvt_f32_8",
+            "gemvt_f32_16",
+            "gemvt_bf16_1",
+            "gemvt_bf16_2",
+            "gemvt_bf16_4",
+            "gemvt_bf16_8",
+            "gemvt_bf16_16",
+            "gemvt_q8_0_1",
+            "gemvt_q8_0_2",
+            "gemvt_q8_0_4",
+            "gemvt_q8_0_8",
+            "gemvt_q8_0_16",
+            "gemvt_q4_k_1",
+            "gemvt_q4_k_2",
+            "gemvt_q4_k_4",
+            "gemvt_q4_k_8",
+            "gemvt_q4_k_16",
+            "gemvt_q5_k_1",
+            "gemvt_q5_k_2",
+            "gemvt_q5_k_4",
+            "gemvt_q5_k_8",
+            "gemvt_q5_k_16",
+            "gemvt_q6_k_1",
+            "gemvt_q6_k_2",
+            "gemvt_q6_k_4",
+            "gemvt_q6_k_8",
+            "gemvt_q6_k_16",
+            "gemvt_iq2_xxs_1",
+            "gemvt_iq2_xxs_2",
+            "gemvt_iq2_xxs_4",
+            "gemvt_iq2_xxs_8",
+            "gemvt_iq2_xxs_16",
+            "gemvt_iq2_xs_1",
+            "gemvt_iq2_xs_2",
+            "gemvt_iq2_xs_4",
+            "gemvt_iq2_xs_8",
+            "gemvt_iq2_xs_16",
+            "gemvt_iq2_s_1",
+            "gemvt_iq2_s_2",
+            "gemvt_iq2_s_4",
+            "gemvt_iq2_s_8",
+            "gemvt_iq2_s_16",
+            "gemvt_iq3_xxs_1",
+            "gemvt_iq3_xxs_2",
+            "gemvt_iq3_xxs_4",
+            "gemvt_iq3_xxs_8",
+            "gemvt_iq3_xxs_16",
+            "gemvt_iq4_nl_1",
+            "gemvt_iq4_nl_2",
+            "gemvt_iq4_nl_4",
+            "gemvt_iq4_nl_8",
+            "gemvt_iq4_nl_16",
+            "gemvt_nvfp4_1",
+            "gemvt_nvfp4_2",
+            "gemvt_nvfp4_4",
+            "gemvt_nvfp4_8",
+            "gemvt_nvfp4_16",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -631,6 +718,7 @@ impl Engine {
         let hist_bytes = 4 * hist_per_slot * n_slots;
         let hist_all = alloc(hist_bytes)?;
         let snaps = [alloc(hist_bytes)?, alloc(hist_bytes)?];
+        let hseq_all = alloc(16 * hist_bytes)?;
         for s in 0..n_slots {
             let hb = hist_all + (4 * hist_per_slot * s) as u64;
             let phys = if s < cfg.n_phys {
@@ -873,6 +961,10 @@ impl Engine {
             graph: None,
             temp: 0.0,
             pdl: std::env::var_os("INKLING_NO_PDL").is_none(),
+            spec_on: std::cell::Cell::new(false),
+            hseq_all,
+            qcache: std::cell::Cell::new((0, 0, 0)),
+            pgraphs: std::cell::RefCell::new(HashMap::new()),
             hist_all,
             hist_bytes,
             snaps,
@@ -889,13 +981,11 @@ impl Engine {
         args: &[A],
     ) -> Result<()> {
         // ablation timing: INKLING_SKIP=name1,name2 drops those kernels (results become garbage)
-        if let Ok(skip) = std::env::var("INKLING_SKIP") {
-            if skip
-                .split(',')
-                .any(|s| !s.is_empty() && name.starts_with(s))
-            {
-                return Ok(());
-            }
+        if skip_kernel(name) {
+            return Ok(());
+        }
+        if !name.starts_with("gemvt") && name != "quant_q8s" {
+            self.qcache.set((0, 0, 0));
         }
         let f = self
             .funcs
@@ -973,13 +1063,11 @@ impl Engine {
     }
 
     fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A]) -> Result<()> {
-        if let Ok(skip) = std::env::var("INKLING_SKIP") {
-            if skip
-                .split(',')
-                .any(|s| !s.is_empty() && name.starts_with(s))
-            {
-                return Ok(());
-            }
+        if skip_kernel(name) {
+            return Ok(());
+        }
+        if !name.starts_with("gemvt") && name != "quant_q8s" {
+            self.qcache.set((0, 0, 0));
         }
         let f = self
             .funcs
@@ -993,6 +1081,19 @@ impl Engine {
                 A::L(v) => lb.arg(v),
                 A::F(v) => lb.arg(v),
             };
+        }
+        if self.prof.borrow().is_some() {
+            drop(lb);
+            self.stream.synchronize()?;
+            let t = std::time::Instant::now();
+            self.raw_launch(f, grid, block, 0, args)?;
+            self.stream.synchronize()?;
+            let dt = t.elapsed().as_secs_f64();
+            let mut p = self.prof.borrow_mut();
+            let e = p.as_mut().unwrap().entry(name.to_string()).or_insert((0, 0.0));
+            e.0 += 1;
+            e.1 += dt;
+            return Ok(());
         }
         if self.pdl {
             drop(lb);
@@ -1134,6 +1235,26 @@ impl Engine {
                 dt * 1e6,
                 bytes / dt / 1e9
             );
+        }
+        Ok(())
+    }
+
+    /// Profile one eager prefill chunk of `toks` at the current position.
+    pub fn profile_chunk(&self, toks: &[u32]) -> Result<()> {
+        *self.prof.borrow_mut() = Some(HashMap::new());
+        let p0 = self.pos()?;
+        let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
+        unsafe { result::memcpy_htod_async(self.pb_tok(), &tv, self.stream.cu_stream()) }?;
+        let t = std::time::Instant::now();
+        self.chunk_body_pub(toks.len())?;
+        let total = t.elapsed().as_secs_f64();
+        self.set_pos(p0)?;
+        let p = self.prof.borrow_mut().take().unwrap();
+        let mut v: Vec<_> = p.into_iter().collect();
+        v.sort_by(|a, b| b.1 .1.partial_cmp(&a.1 .1).unwrap());
+        println!("eager chunk of {}: {:.2} ms", toks.len(), total * 1e3);
+        for (k, (n, t)) in v.iter().take(25) {
+            println!("{:>8.3} ms {:5}x {:>8.1} us  {k}", t * 1e3, n, t / *n as f64 * 1e6);
         }
         Ok(())
     }
@@ -1645,7 +1766,7 @@ impl Engine {
         pool_next: &mut usize,
         msgs: Option<&GLoop>,
     ) -> Result<()> {
-        if std::env::var_os("INKLING_V1").is_some() {
+        if env_flag("INKLING_V1") {
             self.layer(il, ip, slot, blocks, pool_next, msgs)
         } else {
             self.layer2(il, ip, slot, blocks, pool_next, msgs)
@@ -1737,7 +1858,7 @@ impl Engine {
             }
             (None, Some(_)) => bail!("looped layer without attention residual query"),
         }
-        let qdense = std::env::var_os("INKLING_Q8_DENSE").is_some();
+        let qdense = env_flag("INKLING_Q8_DENSE");
         if qdense {
             self.quant(b.normed, d, if sep { 3 } else { 1 })?;
             let maxrb = [l.wq, l.wk, l.wv, l.wgate, l.wrel, l.sink_proj]
@@ -1795,7 +1916,7 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        if std::env::var_os("INKLING_ATTN_V1").is_some() {
+        if env_flag("INKLING_ATTN_V1") {
             self.launch(
                 "attn_decode",
                 (c.n_head as u32, 1),
@@ -1929,7 +2050,7 @@ impl Engine {
                 A::P(b.counter),
             ],
         )?;
-        let stage = std::env::var_os("INKLING_NO_STAGE").is_none();
+        let stage = !env_flag("INKLING_NO_STAGE");
         let rpc: usize = std::env::var("INKLING_RPC")
             .ok()
             .and_then(|v| v.parse().ok())
@@ -2141,7 +2262,7 @@ impl Engine {
             [self.output_norm, 0, 0],
             b.xn,
         )?;
-        if std::env::var_os("INKLING_Q8_DENSE").is_some() {
+        if env_flag("INKLING_Q8_DENSE") {
             self.quant(b.xn, d, 1)?;
             self.qmulti(self.qjob_lm, self.output.row_bytes)?;
         } else {
@@ -2155,7 +2276,7 @@ impl Engine {
     fn sample_kernel(&self) -> Result<()> {
         let b = &self.b;
         let c = &self.cfg;
-        if std::env::var_os("INKLING_SAMPLE_V1").is_none() {
+        if !env_flag("INKLING_SAMPLE_V1") {
             let parts = 96usize;
             let (pm, pi, ps) = (b.lsbuf, b.lsbuf + 4 * parts as u64, b.lsbuf + 8 * parts as u64);
             self.launch("lsamp1", (parts as u32, 1), 256, 0, &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(pm), A::P(pi)])?;

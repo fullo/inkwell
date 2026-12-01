@@ -5,6 +5,7 @@ mod gpu;
 mod model;
 mod quant;
 mod server;
+mod spec;
 mod tables;
 mod tokenizer;
 
@@ -340,6 +341,106 @@ fn main() -> Result<()> {
                 }
                 lc = m.forward(&mut st, ac as u32);
                 lg = eng.forward_logits(ac as u32)?;
+            }
+            Ok(())
+        }
+        Some("specbench") => {
+            // specbench <model> <file> [temp] [max_draft]: plain vs speculative decoding on a copy-heavy task
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let file = std::fs::read_to_string(&args[3])?;
+            let temp: f32 = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(0.0);
+            let kmax: usize = args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let user = format!("Riscrivi questo file sostituendo ogni commento con la sua traduzione in italiano, senza cambiare il codice. Rispondi solo con il file.\n\n{file}");
+            let ids = tok.encode(&tokenizer::chat_prompt(&[("user".into(), user)], 0.1));
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 16384)?;
+            eng.set_sampling(temp, 7)?;
+            eng.capture()?;
+            let mut outs = Vec::new();
+            for &kd in &[0usize, kmax] {
+                eng.reset()?;
+                eng.set_sampling_now(temp, 7)?;
+                eng.prefill(&ids)?;
+                let first = eng.next_token()?;
+                let mut out = Vec::new();
+                let mut seed = 99u64;
+                let mut u01 = move || {
+                    seed ^= seed << 13;
+                    seed ^= seed >> 7;
+                    seed ^= seed << 17;
+                    (seed >> 40) as f32 / 16777216.0
+                };
+                let t0 = std::time::Instant::now();
+                let st = spec::decode(&eng, &ids, first, 1500, tok.eos, kd, &mut u01, &mut |t| {
+                    out.push(t);
+                    true
+                })?;
+                let dt = t0.elapsed().as_secs_f64();
+                println!(
+                    "max_draft {kd}: {} token in {:.2}s = {:.1} tok/s | verify {} drafted {} accepted {} ({:.0}%) steps {}",
+                    out.len(),
+                    dt,
+                    out.len() as f64 / dt,
+                    st.verifies,
+                    st.drafted,
+                    st.accepted,
+                    100.0 * st.accepted as f64 / st.drafted.max(1) as f64,
+                    st.steps
+                );
+                outs.push(out);
+            }
+            let same = outs[0].iter().zip(&outs[1]).take_while(|(a, b)| a == b).count();
+            println!("identical prefix: {same} / {} tokens", outs[0].len().min(outs[1].len()));
+            println!("--- output (speculative):\n{}", tok.decode(&outs[1]).chars().take(600).collect::<String>());
+            Ok(())
+        }
+        Some("vbench") => {
+            // vbench <model> <tokens>: cost of verifying T tokens in one batched pass vs one decode step
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 8192)?;
+            eng.capture()?;
+            eng.prefill(&toks)?;
+            let p0 = eng.pos()?;
+            for _ in 0..5 {
+                eng.step_next()?;
+            }
+            let _ = eng.next_token()?;
+            let n = 50;
+            let t = std::time::Instant::now();
+            for _ in 0..n {
+                eng.step_next()?;
+            }
+            let _ = eng.next_token()?;
+            let dec = t.elapsed().as_secs_f64() / n as f64;
+            println!("decode step: {:.2} ms", dec * 1e3);
+            if std::env::var_os("INKLING_PPROF").is_some() {
+                eng.profile_chunk(&toks[..1])?;
+                eng.profile_chunk(&toks[..4])?;
+                return Ok(());
+            }
+            for tt in [1usize, 2, 3, 4, 6, 8, 12, 16] {
+                let chunk: Vec<u32> = toks.iter().cycle().take(tt).cloned().collect();
+                let reps = 20;
+                eng.set_pos(p0)?;
+                eng.prefill_chunk(&chunk, true)?;
+                let _ = eng.next_token()?;
+                let t = std::time::Instant::now();
+                for _ in 0..reps {
+                    eng.set_pos(p0)?;
+                    eng.prefill_chunk(&chunk, true)?;
+                }
+                let _ = eng.next_token()?;
+                let dt = t.elapsed().as_secs_f64() / reps as f64;
+                // host enqueue time alone
+                let t2 = std::time::Instant::now();
+                eng.set_pos(p0)?;
+                eng.prefill_chunk(&chunk, true)?;
+                let host = t2.elapsed().as_secs_f64();
+                let _ = eng.next_token()?;
+                println!("verify {tt:2} tokens: {:.2} ms = {:.2} decode steps (host enqueue {:.2} ms)", dt * 1e3, dt / dec, host * 1e3);
             }
             Ok(())
         }

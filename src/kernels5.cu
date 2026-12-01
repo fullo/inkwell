@@ -265,7 +265,8 @@ GEMM_KERNEL(gemm_nvfp4, T_NVFP4, 32)
 // causal short convolution over a chunk: x [T][C], hist [3][C] (updated), dyn [T][n_heads*4] or null,
 // out[t] = resid[t] + (x[t] + conv)/div. One thread per channel walking the chunk.
 extern "C" __global__ void conv_b(const float* x, const float* w, const float* dyn, int n_heads, float* hist,
-                                  const float* resid, float* out, int C, float div, int T) {
+                                  const float* resid, float* out, int C, float div, int T, float* hseq,
+                                  long long hstride) {
     int c = blockIdx.x * blockDim.x + threadIdx.x;
     if (c >= C) return;
     float h0 = hist[c], h1 = hist[C + c], h2 = hist[2 * C + c];
@@ -283,6 +284,13 @@ extern "C" __global__ void conv_b(const float* x, const float* w, const float* d
         h0 = h1;
         h1 = h2;
         h2 = x3;
+        if (hseq) {
+            // the state after every token of the chunk, for rolling back rejected drafted tokens
+            float* hs = hseq + (long long)t * hstride;
+            hs[c] = h0;
+            hs[C + c] = h1;
+            hs[2 * C + c] = h2;
+        }
     }
     hist[c] = h0;
     hist[C + c] = h1;
@@ -452,8 +460,15 @@ extern "C" __global__ void moe_sort(const int* ids, int na, int n_exp, int* off,
     __syncthreads();
     if (threadIdx.x == 0) {
         int s = 0;
-        for (int e = 0; e < n_exp; ++e) { off[e] = s; pos[e] = s; s += cnt[e]; }
+        int na2 = 0;
+        for (int e = 0; e < n_exp; ++e) {
+            off[e] = s;
+            pos[e] = s;
+            s += cnt[e];
+            if (cnt[e] > 0) off[n_exp + 2 + na2++] = e;  // active experts after the offsets
+        }
         off[n_exp] = s;
+        off[n_exp + 1] = na2;
     }
     __syncthreads();
     for (int a = threadIdx.x; a < na; a += blockDim.x) {

@@ -40,6 +40,12 @@ pub struct PBufs {
     h: u64,
     dy: u64,
     moe: u64,
+    vlogits: u64,
+    vdrafts: u64,
+    vout: u64,
+    sxq: u64,
+    sxd: u64,
+    sxs: u64,
     cat: u64,
     cg: u64,
     ga: u64,
@@ -81,12 +87,18 @@ impl PBufs {
             rlog: f(c.n_expert)?,
             ids: f(k)?,
             w: f(k)?,
-            off: alloc(4 * (c.n_expert + 1))?,
+            off: alloc(4 * (2 * c.n_expert + 3))?,
             alist: f(k)?,
             gu: f(k * 2 * c.n_ff_exp)?,
             h: f(k * c.n_ff_exp)?,
             dy: f(k * d)?,
             moe: f(d)?,
+            vlogits: alloc(4 * 16 * 201024)?,
+            vdrafts: alloc(4 * 16)?,
+            vout: alloc(4 * 4 * 16)?,
+            sxq: alloc(16 * 8 * 4608)?,
+            sxd: alloc(4 * 16 * 8 * 144)?,
+            sxs: alloc(4 * 16 * 8 * 144)?,
             cat: f(2 * d)?,
             cg: f(64)?,
             ga: f(d)?,
@@ -105,6 +117,66 @@ impl Engine {
     /// Y[a] = W . X[a / x_div] for a in 0..n (dense) or grouped by expert (alist/off set)
     #[allow(clippy::too_many_arguments)]
     fn gemm(&self, w: &GT, x: u64, x_div: usize, y: u64, n: usize, grouped: bool) -> Result<()> {
+        // few activation rows (verification, short prompts): multi-token GEMV, each weight row read once
+        let tokens = if grouped { n / self.cfg.n_expert_used } else { n };
+        if tokens <= 16 && !env_flag("INKLING_NO_GEMVT") {
+            let name = match w.ty {
+                GgmlType::F32 => "gemvt_f32",
+                GgmlType::BF16 => "gemvt_bf16",
+                GgmlType::Q8_0 => "gemvt_q8_0",
+                GgmlType::Q4_K => "gemvt_q4_k",
+                GgmlType::Q5_K => "gemvt_q5_k",
+                GgmlType::Q6_K => "gemvt_q6_k",
+                GgmlType::IQ2_XXS => "gemvt_iq2_xxs",
+                GgmlType::IQ2_XS => "gemvt_iq2_xs",
+                GgmlType::IQ2_S => "gemvt_iq2_s",
+                GgmlType::IQ3_XXS => "gemvt_iq3_xxs",
+                GgmlType::IQ4_NL => "gemvt_iq4_nl",
+                GgmlType::NVFP4 => "gemvt_nvfp4",
+                _ => bail!("no gemvt for {:?}", w.ty),
+            };
+            let nx = n.div_ceil(x_div);
+            let p = &self.pb;
+            let key = (x, nx, w.cols);
+            if !matches!(w.ty, GgmlType::F32 | GgmlType::BF16) && self.qcache.get() != key {
+                self.qcache.set(key);
+                self.launch(
+                    "quant_q8s",
+                    (1, nx as u32),
+                    256,
+                    0,
+                    &[A::P(x), A::P(p.sxq), A::P(p.sxd), A::P(p.sxs), A::I(w.cols as i32)],
+                )?;
+            }
+            let (gz, alist, off) = if grouped { (n.min(self.cfg.n_expert) as u32, p.alist, p.off) } else { (1, 0, 0) };
+            // enough CTAs for the small matrices (router, sinks, controller)
+            let rpc = (w.rows / 128).clamp(1, 32);
+            let nm = [1usize, 2, 4, 8, 16].into_iter().find(|&m| m >= tokens).unwrap_or(16);
+            let name = format!("{name}_{nm}");
+            return self.launch3(
+                &name,
+                (w.rows.div_ceil(rpc) as u32, 1, gz),
+                256,
+                &[
+                    A::P(w.ptr),
+                    A::L(w.mat_stride as i64),
+                    A::I(w.row_bytes as i32),
+                    A::I(w.rows as i32),
+                    A::I(w.cols as i32),
+                    A::P(x),
+                    A::P(p.sxq),
+                    A::P(p.sxd),
+                    A::P(p.sxs),
+                    A::I(x_div as i32),
+                    A::P(y),
+                    A::I(n as i32),
+                    A::P(alist),
+                    A::P(off),
+                    A::I(rpc as i32),
+                    A::I(self.cfg.n_expert as i32),
+                ],
+            );
+        }
         let (name, bn) = match w.ty {
             GgmlType::F32 => ("gemm_f32", 64),
             GgmlType::BF16 => ("gemm_bf16", 64),
@@ -254,6 +326,8 @@ impl Engine {
                 A::I(c as i32),
                 A::F(div),
                 A::I(t as i32),
+                A::P(if self.spec_on.get() { self.hseq_all + (hist - self.hist_all) } else { 0 }),
+                A::L((self.hist_bytes / 4) as i64),
             ],
         )
     }
@@ -374,8 +448,8 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        let flash = std::env::var_os("INKLING_ATTN_B_OLD").is_none();
-        let tc = std::env::var_os("INKLING_ATTN_NO_TC").is_none();
+        let flash = !env_flag("INKLING_ATTN_B_OLD");
+        let tc = !env_flag("INKLING_ATTN_NO_TC");
         if flash {
             self.launch(
                 if tc { "attn_tc_b" } else { "attn_flash_b" },
@@ -572,6 +646,40 @@ impl Engine {
         let td = (t * d * 4) as u64;
         let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
         unsafe { result::memcpy_htod_async(p.tok, &tv, self.stream.cu_stream()) }?;
+        // small chunks (chat turns, verification of drafted tokens) replay a CUDA graph per (size, last):
+        // otherwise launching ~1400 kernels from the CPU costs more than running them
+        if t <= 16 && eval.is_none() && !env_flag("INKLING_NO_PGRAPH") {
+            let key = (t, last);
+            if !self.pgraphs.borrow().contains_key(&key) {
+                self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+                let r = self.chunk_body(t, last, None);
+                let g = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?;
+                r?;
+                if let Some(g) = g {
+                    self.pgraphs.borrow_mut().insert(key, g);
+                }
+            }
+            if let Some(g) = self.pgraphs.borrow().get(&key) {
+                g.launch()?;
+                return Ok(());
+            }
+        }
+        self.chunk_body(t, last, eval)
+    }
+
+    pub fn pb_tok(&self) -> u64 {
+        self.pb.tok
+    }
+
+    pub fn chunk_body_pub(&self, t: usize) -> Result<()> {
+        self.chunk_body(t, true, None)
+    }
+
+    fn chunk_body(&self, t: usize, last: bool, eval: Option<(u64, u64, u64, u64)>) -> Result<()> {
+        let c = &self.cfg;
+        let p = &self.pb;
+        let d = c.n_embd;
+        let td = (t * d * 4) as u64;
         self.launch(
             "embed_b",
             (t as u32, 1),
@@ -639,6 +747,28 @@ impl Engine {
         if pool_next > POOL {
             bail!("pool overflow");
         }
+        if self.spec_on.get() {
+            // verification: logits of every row, then the acceptance statistics of the drafted tokens
+            self.mix_b(t, &blocks, p.cur, self.output_res_query, 1, p.x, [self.output_norm, 0, 0], p.xn)?;
+            self.gemm(&self.output, p.xn, 1, p.vlogits, t, false)?;
+            self.launch(
+                "spec_rows",
+                (t as u32, 1),
+                256,
+                0,
+                &[
+                    A::P(p.vlogits),
+                    A::I(c.n_vocab as i32),
+                    A::I(self.output.rows as i32),
+                    A::F(c.softcap),
+                    A::P(self.b.temp_d),
+                    A::P(self.b.rng),
+                    A::P(p.vdrafts),
+                    A::P(p.vout),
+                ],
+            )?;
+            return self.launch("rng_bump", (1, 1), 1, 0, &[A::P(self.b.rng), A::L(1009)]);
+        }
         if let Some((lbuf, tgt, nll, am)) = eval {
             self.mix_b(t, &blocks, p.cur, self.output_res_query, 1, p.x, [self.output_norm, 0, 0], p.xn)?;
             let mut r0 = 0;
@@ -689,6 +819,74 @@ impl Engine {
         }
         let _ = self.pool_b(0, 0);
         Ok(())
+    }
+
+    /// Speculative step: process `cur` (the token at the current position) and the drafted continuation in one
+    /// batched pass, accept the drafts by exact rejection sampling (greedy when the temperature is 0), roll the
+    /// recurrent state back to the last accepted token. Returns the accepted drafts followed by the next token,
+    /// which is left in d_tok at the new position (as after a decode step).
+    pub fn spec_verify(&self, cur: u32, drafts: &[u32], u01: &mut dyn FnMut() -> f32) -> Result<Vec<u32>> {
+        let k = drafts.len();
+        let t = k + 1;
+        if t > 16 {
+            bail!("at most 15 drafted tokens");
+        }
+        let p = &self.pb;
+        let p0 = self.pos()?;
+        let mut toks = vec![cur as i32];
+        toks.extend(drafts.iter().map(|&x| x as i32));
+        let mut dr: Vec<i32> = drafts.iter().map(|&x| x as i32).collect();
+        dr.push(-1);
+        unsafe { result::memcpy_htod_async(p.tok, &toks, self.stream.cu_stream()) }?;
+        unsafe { result::memcpy_htod_async(p.vdrafts, &dr, self.stream.cu_stream()) }?;
+        self.spec_on.set(true);
+        let key = (t + 1000, false);
+        let res = (|| -> Result<()> {
+            if !self.pgraphs.borrow().contains_key(&key) {
+                self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+                let r = self.chunk_body(t, false, None);
+                let g = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?;
+                r?;
+                if let Some(g) = g {
+                    self.pgraphs.borrow_mut().insert(key, g);
+                }
+            }
+            match self.pgraphs.borrow().get(&key) {
+                Some(g) => g.launch()?,
+                None => self.chunk_body(t, false, None)?,
+            }
+            Ok(())
+        })();
+        self.spec_on.set(false);
+        res?;
+        let mut out = vec![0f32; 4 * t];
+        unsafe { result::memcpy_dtoh_async(&mut out, p.vout, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
+        let mut acc = Vec::with_capacity(t);
+        let mut a = 0;
+        let next;
+        loop {
+            if a == k {
+                next = out[4 * a + 2].to_bits();
+                break;
+            }
+            if u01() < out[4 * a] {
+                acc.push(drafts[a]);
+                a += 1;
+            } else {
+                next = out[4 * a + 1].to_bits();
+                break;
+            }
+        }
+        acc.push(next);
+        // recurrent state after token a of the chunk; KV past it is simply overwritten later
+        unsafe {
+            result::memcpy_dtod_async(self.hist_all, self.hseq_all + (a * self.hist_bytes) as u64, self.hist_bytes, self.stream.cu_stream())
+        }?;
+        self.set_pos(p0 + a + 1)?;
+        let v = [next as i32];
+        unsafe { result::memcpy_htod_async(self.b.tok, &v, self.stream.cu_stream()) }?;
+        Ok(acc)
     }
 
     /// Teacher-forced evaluation: NLL of every next token and the argmax at every position.
