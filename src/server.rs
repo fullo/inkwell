@@ -1,0 +1,812 @@
+//! HTTP server with OpenAI-compatible (/v1/...) and Ollama-compatible (/api/...) endpoints, plus a web GUI.
+//!
+//! One worker thread owns the GPU engine and serves the requests in order; each HTTP request runs on its own
+//! thread and streams the worker's events to the client. The KV cache and the recurrent state are reused across
+//! requests that share a token prefix (the usual case for chat clients and agent harnesses, which resend the
+//! whole conversation every turn).
+
+use crate::gguf::Gguf;
+use crate::gpu::{self, Engine};
+use crate::tokenizer::Tokenizer;
+use anyhow::{Result, anyhow};
+use serde_json::{Map, Value, json};
+use std::io::Read;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
+
+const MODEL_NAME: &str = "inkling-2-mini";
+const GUI_HTML: &str = include_str!("gui.html");
+
+// ------------------------------------------------------------------------------------------------
+// prompt rendering (the model's chat template, with tools)
+// ------------------------------------------------------------------------------------------------
+
+fn effort_value(v: Option<&Value>, default: f32) -> f32 {
+    match v {
+        Some(Value::String(s)) => match s.trim() {
+            "none" => 0.0,
+            "minimal" => 0.1,
+            "low" => 0.2,
+            "medium" => 0.7,
+            "high" => 0.9,
+            "xhigh" | "max" => 0.99,
+            other => other.parse().unwrap_or(default),
+        },
+        Some(Value::Number(n)) => n.as_f64().map(|x| x as f32).unwrap_or(default),
+        _ => default,
+    }
+    .clamp(0.0, 0.99)
+}
+
+fn content_parts(c: &Value) -> Vec<String> {
+    match c {
+        Value::String(s) => vec![s.clone()],
+        Value::Array(a) => a
+            .iter()
+            .filter_map(|p| match p {
+                Value::String(s) => Some(s.clone()),
+                Value::Object(o) => {
+                    let ty = o.get("type").and_then(Value::as_str).unwrap_or("text");
+                    if ty == "text" || ty == "input_text" {
+                        Some(o.get("text").and_then(Value::as_str).unwrap_or("").to_string())
+                    } else {
+                        None
+                    }
+                }
+                _ => None,
+            })
+            .collect(),
+        _ => vec![],
+    }
+}
+
+fn sorted(v: &Value) -> Value {
+    // serde_json's Map is ordered by key (BTreeMap): rebuilding the value sorts every object
+    match v {
+        Value::Object(o) => Value::Object(o.iter().map(|(k, x)| (k.clone(), sorted(x))).collect()),
+        Value::Array(a) => Value::Array(a.iter().map(sorted).collect()),
+        x => x.clone(),
+    }
+}
+
+/// Render messages (OpenAI or Ollama shape) and tools into the model's prompt.
+pub fn render(messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Result<String> {
+    let mut s = String::new();
+    if let Some(tools) = tools.filter(|t| !t.is_empty()) {
+        let specs: Vec<Value> = tools
+            .iter()
+            .map(|t| {
+                let f = t.get("function").unwrap_or(t);
+                json!({
+                    "description": f.get("description").and_then(Value::as_str).unwrap_or(""),
+                    "name": f.get("name").cloned().unwrap_or(Value::Null),
+                    "parameters": sorted(f.get("parameters").unwrap_or(&json!({}))),
+                    "type": t.get("type").and_then(Value::as_str).unwrap_or("function"),
+                })
+            })
+            .collect();
+        s += "<|message_system|>tool_declare<|content_xml|>";
+        s += &serde_json::to_string(&specs)?;
+        s += "<|end_message|>";
+    }
+    let effort_str = if effort == 0.0 { "0".to_string() } else { format!("{}", (effort * 100.0).round() / 100.0) };
+    let effort_msg = format!("<|message_system|><|content_text|>Thinking effort level: {effort_str}<|end_message|>");
+    let mut emitted = false;
+    for (mi, m) in messages.iter().enumerate() {
+        let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
+        let rt = match role {
+            "system" | "developer" => "<|message_system|>",
+            "user" => "<|message_user|>",
+            "assistant" => "<|message_model|>",
+            "tool" => "<|message_tool|>",
+            r => return Err(anyhow!("unknown message role: {r}")),
+        };
+        if !emitted && rt != "<|message_system|>" {
+            s += &effort_msg;
+            emitted = true;
+        }
+        let mut header = rt.to_string();
+        if role == "tool" {
+            if let Some(n) = m.get("name").or(m.get("tool_name")).and_then(Value::as_str).filter(|n| !n.is_empty()) {
+                header += n;
+            } else if let Some(id) = m.get("tool_call_id").and_then(Value::as_str) {
+                'find: for prev in &messages[..mi] {
+                    for tc in prev.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
+                        if tc.get("id").and_then(Value::as_str) == Some(id) {
+                            if let Some(n) = tc.pointer("/function/name").and_then(Value::as_str) {
+                                header += n;
+                                break 'find;
+                            }
+                        }
+                    }
+                }
+            }
+        } else if role == "assistant" {
+            if let Some(n) = m.get("name").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+                header += n;
+            }
+        }
+        let tool_calls = m.get("tool_calls").and_then(Value::as_array).filter(|a| !a.is_empty());
+        let reasoning = m
+            .get("reasoning_content")
+            .or(m.get("reasoning"))
+            .or(m.get("thinking"))
+            .and_then(Value::as_str)
+            .filter(|r| !r.is_empty());
+        if role == "assistant" {
+            if let Some(r) = reasoning {
+                s += &format!("{header}<|content_thinking|>{r}<|end_message|>");
+            }
+        }
+        let content = m.get("content").unwrap_or(&Value::Null);
+        let parts = content_parts(content);
+        let has_text = parts.iter().any(|p| !p.is_empty());
+        if has_text || !(role == "assistant" && (tool_calls.is_some() || reasoning.is_some())) {
+            if parts.is_empty() {
+                s += &format!("{header}<|content_text|><|end_message|>");
+            }
+            for p in parts {
+                s += &format!("{header}<|content_text|>{p}<|end_message|>");
+            }
+        }
+        if role == "assistant" {
+            for tc in tool_calls.into_iter().flatten() {
+                let f = tc.get("function").unwrap_or(tc);
+                let name = f.get("name").and_then(Value::as_str).unwrap_or("");
+                let args = match f.get("arguments") {
+                    Some(Value::String(a)) => serde_json::from_str(a).unwrap_or(json!({})),
+                    Some(v) if v.is_object() => v.clone(),
+                    _ => json!({}),
+                };
+                let call = json!({"name": name, "args": sorted(&args)});
+                s += &format!("<|message_model|>{name}<|content_invoke_tool_json|>{}<|end_message|>", serde_json::to_string(&call)?);
+            }
+            s += "<|content_model_end_sampling|>";
+        }
+    }
+    if !emitted {
+        s += &effort_msg;
+    }
+    Ok(s)
+}
+
+// ------------------------------------------------------------------------------------------------
+// worker: owns the engine
+// ------------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+pub enum Ev {
+    Thinking(String),
+    Text(String),
+    ToolCall { name: String, args: Value },
+    Done { reason: &'static str, prompt_tokens: usize, gen_tokens: usize, prefill_s: f64, decode_s: f64, cached: usize },
+    Error(String),
+}
+
+pub struct Job {
+    prompt: String,
+    max_tokens: usize,
+    temp: f32,
+    top_p: f32,
+    seed: u64,
+    stop: Vec<String>,
+    tx: Sender<Ev>,
+    cancel: Arc<AtomicBool>,
+}
+
+struct Session {
+    cached: Vec<u32>,
+    // snapshots of the recurrent state: (position, valid)
+    snap_at: [usize; 2],
+}
+
+/// Splits the model's output into thinking, answer text and tool calls as it streams.
+struct OutParser<'a> {
+    tok: &'a Tokenizer,
+    mode: u8, // 0 none/header, 1 thinking, 2 text, 3 tool json
+    header: Vec<u8>,
+    pending: Vec<u8>,
+    tool_json: Vec<u8>,
+    answer: String,
+}
+
+impl<'a> OutParser<'a> {
+    fn push(&mut self, id: u32, tx: &Sender<Ev>) {
+        if self.tok.is_special(id) {
+            self.flush(tx);
+            let s = String::from_utf8_lossy(&self.tok.token_bytes(id)).into_owned();
+            match s.as_str() {
+                "<|message_model|>" => {
+                    self.mode = 0;
+                    self.header.clear();
+                }
+                "<|content_thinking|>" => self.mode = 1,
+                "<|content_text|>" => self.mode = 2,
+                "<|content_invoke_tool_json|>" => {
+                    self.mode = 3;
+                    self.tool_json.clear();
+                }
+                "<|end_message|>" => {
+                    if self.mode == 3 {
+                        let header = String::from_utf8_lossy(&self.header).into_owned();
+                        let v: Value = serde_json::from_slice(&self.tool_json).unwrap_or(Value::Null);
+                        let name = v.get("name").and_then(Value::as_str).map(str::to_string).unwrap_or(header);
+                        let args = v.get("args").or(v.get("arguments")).cloned().unwrap_or(json!({}));
+                        let _ = tx.send(Ev::ToolCall { name, args });
+                    }
+                    self.mode = 0;
+                }
+                _ => {}
+            }
+            return;
+        }
+        let b = self.tok.token_bytes(id);
+        match self.mode {
+            0 => self.header.extend(b),
+            3 => self.tool_json.extend(b),
+            _ => {
+                self.pending.extend(b);
+                self.flush_valid(tx);
+            }
+        }
+    }
+
+    fn flush_valid(&mut self, tx: &Sender<Ev>) {
+        let valid = match std::str::from_utf8(&self.pending) {
+            Ok(_) => self.pending.len(),
+            Err(e) => e.valid_up_to(),
+        };
+        if valid > 0 {
+            let chunk = String::from_utf8_lossy(&self.pending[..valid]).into_owned();
+            self.pending.drain(..valid);
+            if self.mode == 1 {
+                let _ = tx.send(Ev::Thinking(chunk));
+            } else {
+                self.answer += &chunk;
+                let _ = tx.send(Ev::Text(chunk));
+            }
+        }
+    }
+
+    fn flush(&mut self, tx: &Sender<Ev>) {
+        if !self.pending.is_empty() {
+            let chunk = String::from_utf8_lossy(&self.pending).into_owned();
+            self.pending.clear();
+            if self.mode == 1 {
+                let _ = tx.send(Ev::Thinking(chunk));
+            } else if self.mode == 2 {
+                self.answer += &chunk;
+                let _ = tx.send(Ev::Text(chunk));
+            }
+        }
+    }
+}
+
+fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job) -> Result<()> {
+    let toks = tok.encode(&job.prompt);
+    if toks.len() + 1 >= eng.max_ctx {
+        return Err(anyhow!("prompt of {} tokens does not fit the context of {}", toks.len(), eng.max_ctx));
+    }
+    // reuse the longest cached prefix whose recurrent state we saved (and whose SWA ring is intact)
+    let lcp = sess.cached.iter().zip(&toks).take_while(|(a, b)| a == b).count();
+    let mut start = 0;
+    let mut restore = None;
+    for i in [1usize, 0] {
+        let p = sess.snap_at[i];
+        if p > 0 && p <= lcp && p < toks.len() && sess.cached.len() - p <= gpu::PT && p > start {
+            start = p;
+            restore = Some(i);
+        }
+    }
+    let t0 = Instant::now();
+    match restore {
+        Some(i) => eng.snapshot(i, true)?,
+        None => eng.reset()?,
+    }
+    eng.set_pos(start)?;
+    sess.cached.truncate(start);
+    sess.snap_at = [0, 0];
+    let gpu_sampling = job.top_p >= 1.0;
+    eng.set_sampling_now(job.temp, job.seed)?;
+    eng.prefill(&toks[start..])?;
+    sess.cached.extend_from_slice(&toks[start..]);
+    eng.snapshot(0, false)?;
+    sess.snap_at[0] = sess.cached.len();
+    let mut sampler = crate::chat::Sampler::new(job.temp, job.top_p, job.seed);
+    let mut logits = if gpu_sampling { Vec::new() } else { eng.logits()? };
+    let mut next = if gpu_sampling { eng.next_token()? } else { 0 };
+    let prefill_s = t0.elapsed().as_secs_f64();
+    let t1 = Instant::now();
+    let mut parser = OutParser { tok, mode: 0, header: Vec::new(), pending: Vec::new(), tool_json: Vec::new(), answer: String::new() };
+    let mut n = 0;
+    let mut reason = "length";
+    let room = eng.max_ctx - sess.cached.len() - 1;
+    let mut tool_called = false;
+    while n < job.max_tokens.min(room) {
+        if job.cancel.load(Ordering::Relaxed) {
+            reason = "cancelled";
+            break;
+        }
+        if !gpu_sampling {
+            next = sampler.sample(&logits);
+        }
+        n += 1;
+        // feed the token (EOS too, so that a following turn continues from a consistent state)
+        if gpu_sampling {
+            eng.step_next()?;
+        } else {
+            logits = eng.forward_logits(next)?;
+        }
+        sess.cached.push(next);
+        if next == tok.eos {
+            reason = "stop";
+            break;
+        }
+        let before = parser.answer.len();
+        let tx_probe = job.tx.clone();
+        // count tool calls through a tee of the channel
+        let (ttx, trx) = channel();
+        parser.push(next, &ttx);
+        drop(ttx);
+        for ev in trx {
+            if matches!(ev, Ev::ToolCall { .. }) {
+                tool_called = true;
+            }
+            let _ = tx_probe.send(ev);
+        }
+        if !job.stop.is_empty() && parser.answer.len() > before {
+            if job.stop.iter().any(|s| !s.is_empty() && parser.answer.ends_with(s.as_str())) {
+                reason = "stop";
+                break;
+            }
+        }
+        if gpu_sampling {
+            next = eng.next_token()?;
+        }
+    }
+    parser.flush(&job.tx);
+    eng.snapshot(1, false)?;
+    sess.snap_at[1] = sess.cached.len();
+    if tool_called && reason == "stop" {
+        reason = "tool_calls";
+    }
+    let _ = job.tx.send(Ev::Done {
+        reason,
+        prompt_tokens: toks.len(),
+        gen_tokens: n,
+        prefill_s,
+        decode_s: t1.elapsed().as_secs_f64(),
+        cached: start,
+    });
+    Ok(())
+}
+
+fn worker(g: &'static Gguf, ctx: usize, rx: Receiver<Job>, ready: Sender<Result<(), String>>) {
+    let setup = || -> Result<(Engine, Tokenizer)> {
+        let tok = Tokenizer::load(g)?;
+        let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
+        eng.set_sampling(1.0, 42)?;
+        eng.capture()?;
+        Ok((eng, tok))
+    };
+    let (eng, tok) = match setup() {
+        Ok(x) => {
+            let _ = ready.send(Ok(()));
+            x
+        }
+        Err(e) => {
+            let _ = ready.send(Err(format!("{e:#}")));
+            return;
+        }
+    };
+    let mut sess = Session { cached: Vec::new(), snap_at: [0, 0] };
+    for job in rx {
+        if let Err(e) = run_job(&eng, &tok, &mut sess, &job) {
+            sess.cached.clear();
+            sess.snap_at = [0, 0];
+            let _ = job.tx.send(Ev::Error(format!("{e:#}")));
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------------------------
+// HTTP side
+// ------------------------------------------------------------------------------------------------
+
+struct ChanReader {
+    rx: Receiver<Vec<u8>>,
+    buf: Vec<u8>,
+    pos: usize,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Read for ChanReader {
+    fn read(&mut self, out: &mut [u8]) -> std::io::Result<usize> {
+        while self.pos >= self.buf.len() {
+            match self.rx.recv() {
+                Ok(b) => {
+                    self.buf = b;
+                    self.pos = 0;
+                }
+                Err(_) => return Ok(0),
+            }
+        }
+        let n = out.len().min(self.buf.len() - self.pos);
+        out[..n].copy_from_slice(&self.buf[self.pos..self.pos + n]);
+        self.pos += n;
+        Ok(n)
+    }
+}
+
+impl Drop for ChanReader {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
+    }
+}
+
+fn header(k: &str, v: &str) -> tiny_http::Header {
+    tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
+}
+
+fn cors(mut r: tiny_http::Response<impl Read>) -> tiny_http::Response<impl Read> {
+    r.add_header(header("Access-Control-Allow-Origin", "*"));
+    r.add_header(header("Access-Control-Allow-Headers", "*"));
+    r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+    r
+}
+
+fn json_response(code: u16, v: &Value) -> tiny_http::Response<std::io::Cursor<Vec<u8>>> {
+    let mut r = tiny_http::Response::from_data(serde_json::to_vec(v).unwrap()).with_status_code(code);
+    r.add_header(header("Content-Type", "application/json"));
+    r
+}
+
+fn now_secs() -> u64 {
+    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
+fn rfc3339_now() -> String {
+    // UTC timestamp without external crates
+    let s = now_secs() as i64;
+    let (days, rem) = (s.div_euclid(86400), s.rem_euclid(86400));
+    let (h, m, sec) = (rem / 3600, rem % 3600 / 60, rem % 60);
+    // civil from days (Howard Hinnant)
+    let z = days + 719468;
+    let era = z.div_euclid(146097);
+    let doe = z - era * 146097;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
+    let y = yoe + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let mo = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if mo <= 2 { y + 1 } else { y };
+    format!("{y:04}-{mo:02}-{d:02}T{h:02}:{m:02}:{sec:02}Z")
+}
+
+struct Ctx {
+    jobs: Mutex<Sender<Job>>,
+    default_effort: f32,
+    max_ctx: usize,
+}
+
+struct Params {
+    prompt: String,
+    max_tokens: usize,
+    temp: f32,
+    top_p: f32,
+    seed: u64,
+    stop: Vec<String>,
+}
+
+fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
+    let (tx, rx) = channel();
+    let cancel = Arc::new(AtomicBool::new(false));
+    let job = Job { prompt: p.prompt, max_tokens: p.max_tokens, temp: p.temp, top_p: p.top_p, seed: p.seed, stop: p.stop, tx, cancel: cancel.clone() };
+    let _ = ctx.jobs.lock().unwrap().send(job);
+    (rx, cancel)
+}
+
+fn stop_list(v: Option<&Value>) -> Vec<String> {
+    match v {
+        Some(Value::String(s)) => vec![s.clone()],
+        Some(Value::Array(a)) => a.iter().filter_map(|x| x.as_str().map(str::to_string)).collect(),
+        _ => vec![],
+    }
+}
+
+fn random_seed() -> u64 {
+    let t = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as u64).unwrap_or(1);
+    t ^ 0x9E3779B97F4A7C15
+}
+
+/// OpenAI /v1/chat/completions
+fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+    let messages = body.get("messages").and_then(Value::as_array).ok_or_else(|| anyhow!("missing messages"))?;
+    let effort = effort_value(body.get("reasoning_effort").or(body.pointer("/reasoning/effort")), ctx.default_effort);
+    let prompt = render(messages, body.get("tools").and_then(Value::as_array), effort)?;
+    let p = Params {
+        prompt,
+        max_tokens: body.get("max_completion_tokens").or(body.get("max_tokens")).and_then(Value::as_u64).map(|v| v as usize).unwrap_or(ctx.max_ctx),
+        temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        top_p: body.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        seed: body.get("seed").and_then(Value::as_u64).unwrap_or_else(random_seed),
+        stop: stop_list(body.get("stop")),
+    };
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let include_usage = body.pointer("/stream_options/include_usage").and_then(Value::as_bool).unwrap_or(false);
+    let id = format!("chatcmpl-{:x}", random_seed());
+    let created = now_secs();
+    let (rx, cancel) = submit(ctx, p);
+    if !stream {
+        let (mut text, mut thinking, mut calls) = (String::new(), String::new(), Vec::new());
+        let mut done = None;
+        for ev in rx {
+            match ev {
+                Ev::Text(t) => text += &t,
+                Ev::Thinking(t) => thinking += &t,
+                Ev::ToolCall { name, args } => calls.push(json!({
+                    "id": format!("call_{:x}", random_seed() & 0xffffffffff), "type": "function",
+                    "function": {"name": name, "arguments": serde_json::to_string(&args)?}})),
+                Ev::Done { .. } => done = Some(ev),
+                Ev::Error(e) => return Err(anyhow!(e)),
+            }
+        }
+        let Some(Ev::Done { reason, prompt_tokens, gen_tokens, prefill_s, decode_s, cached }) = done else { return Err(anyhow!("no result")) };
+        let mut msg = json!({"role": "assistant", "content": text.trim()});
+        if !thinking.is_empty() {
+            msg["reasoning_content"] = json!(thinking.trim());
+        }
+        if !calls.is_empty() {
+            msg["tool_calls"] = json!(calls);
+        }
+        let v = json!({
+            "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
+            "choices": [{"index": 0, "message": msg, "finish_reason": reason}],
+            "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
+                      "prompt_tokens_details": {"cached_tokens": cached}},
+            "timings": {"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s, "predicted_per_second": gen_tokens as f64 / decode_s},
+        });
+        let r = json_response(200, &v);
+        let (code, hs, len) = (r.status_code(), r.headers().to_vec(), None::<usize>);
+        let data = serde_json::to_vec(&v)?;
+        let _ = len;
+        return Ok(tiny_http::Response::new(code, hs, Box::new(std::io::Cursor::new(data)) as Box<dyn Read + Send>, None, None));
+    }
+    // SSE stream
+    let (btx, brx) = channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let chunk = |delta: Value, finish: Value| {
+            let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
+                           "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
+            format!("data: {}\n\n", v).into_bytes()
+        };
+        let _ = btx.send(chunk(json!({"role": "assistant", "content": ""}), Value::Null));
+        let mut ncalls = 0;
+        for ev in rx {
+            let out = match ev {
+                Ev::Text(t) => chunk(json!({"content": t}), Value::Null),
+                Ev::Thinking(t) => chunk(json!({"reasoning_content": t}), Value::Null),
+                Ev::ToolCall { name, args } => {
+                    let c = chunk(
+                        json!({"tool_calls": [{"index": ncalls, "id": format!("call_{:x}", random_seed() & 0xffffffffff), "type": "function",
+                                               "function": {"name": name, "arguments": serde_json::to_string(&args).unwrap_or_default()}}]}),
+                        Value::Null,
+                    );
+                    ncalls += 1;
+                    c
+                }
+                Ev::Done { reason, prompt_tokens, gen_tokens, prefill_s, decode_s, cached } => {
+                    let mut b = chunk(json!({}), json!(reason));
+                    let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
+                                       "prompt_tokens_details": {"cached_tokens": cached}});
+                    let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
+                                         "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
+                    let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
+                                   "choices": if include_usage { json!([]) } else { json!([]) }, "usage": usage, "timings": timings});
+                    if include_usage {
+                        b.extend(format!("data: {v}\n\n").into_bytes());
+                    } else {
+                        // timings only, as llama.cpp does
+                        let t = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME, "choices": [], "timings": timings});
+                        b.extend(format!("data: {t}\n\n").into_bytes());
+                    }
+                    b.extend(b"data: [DONE]\n\n");
+                    b
+                }
+                Ev::Error(e) => format!("data: {}\n\ndata: [DONE]\n\n", json!({"error": {"message": e}})).into_bytes(),
+            };
+            if btx.send(out).is_err() {
+                break;
+            }
+        }
+    });
+    let reader = ChanReader { rx: brx, buf: Vec::new(), pos: 0, cancel };
+    let hs = vec![header("Content-Type", "text/event-stream"), header("Cache-Control", "no-cache")];
+    Ok(tiny_http::Response::new(200.into(), hs, Box::new(reader) as Box<dyn Read + Send>, None, None))
+}
+
+/// Ollama /api/chat and /api/generate
+fn ollama(ctx: &Ctx, body: &Value, generate: bool) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+    let opts = body.get("options").cloned().unwrap_or(json!({}));
+    let think = body.get("think");
+    let effort = match think {
+        Some(Value::Bool(false)) => 0.0,
+        Some(v @ Value::String(_)) => effort_value(Some(v), ctx.default_effort),
+        _ => ctx.default_effort,
+    };
+    let show_thinking = !matches!(think, Some(Value::Bool(false)));
+    let prompt = if generate {
+        if body.get("raw").and_then(Value::as_bool).unwrap_or(false) {
+            body.get("prompt").and_then(Value::as_str).unwrap_or("").to_string()
+        } else {
+            let mut msgs = Vec::new();
+            if let Some(sys) = body.get("system").and_then(Value::as_str) {
+                msgs.push(json!({"role": "system", "content": sys}));
+            }
+            msgs.push(json!({"role": "user", "content": body.get("prompt").and_then(Value::as_str).unwrap_or("")}));
+            render(&msgs, None, effort)?
+        }
+    } else {
+        let messages = body.get("messages").and_then(Value::as_array).ok_or_else(|| anyhow!("missing messages"))?;
+        render(messages, body.get("tools").and_then(Value::as_array), effort)?
+    };
+    let num_predict = opts.get("num_predict").and_then(Value::as_i64).unwrap_or(-1);
+    let p = Params {
+        prompt,
+        max_tokens: if num_predict > 0 { num_predict as usize } else { ctx.max_ctx },
+        temp: opts.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        top_p: opts.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        seed: opts.get("seed").and_then(Value::as_u64).unwrap_or_else(random_seed),
+        stop: stop_list(opts.get("stop")),
+    };
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(true);
+    let (rx, cancel) = submit(ctx, p);
+    let line = move |content: &str, thinking: &str, calls: &[Value], done: Option<&Ev>| -> Value {
+        let mut v = json!({"model": MODEL_NAME, "created_at": rfc3339_now(), "done": done.is_some()});
+        if generate {
+            v["response"] = json!(content);
+            if !thinking.is_empty() {
+                v["thinking"] = json!(thinking);
+            }
+        } else {
+            let mut m = json!({"role": "assistant", "content": content});
+            if !thinking.is_empty() {
+                m["thinking"] = json!(thinking);
+            }
+            if !calls.is_empty() {
+                m["tool_calls"] = json!(calls);
+            }
+            v["message"] = m;
+        }
+        if let Some(Ev::Done { reason, prompt_tokens, gen_tokens, prefill_s, decode_s, .. }) = done {
+            let ns = |s: f64| (s * 1e9) as u64;
+            v["done_reason"] = json!(if *reason == "tool_calls" { "stop" } else { *reason });
+            v["total_duration"] = json!(ns(prefill_s + decode_s));
+            v["load_duration"] = json!(0);
+            v["prompt_eval_count"] = json!(prompt_tokens);
+            v["prompt_eval_duration"] = json!(ns(*prefill_s));
+            v["eval_count"] = json!(gen_tokens);
+            v["eval_duration"] = json!(ns(*decode_s));
+        }
+        v
+    };
+    if !stream {
+        let (mut text, mut thinking, mut calls) = (String::new(), String::new(), Vec::new());
+        let mut done = None;
+        for ev in rx {
+            match ev {
+                Ev::Text(t) => text += &t,
+                Ev::Thinking(t) => thinking += &t,
+                Ev::ToolCall { name, args } => calls.push(json!({"function": {"name": name, "arguments": args}})),
+                Ev::Done { .. } => done = Some(ev),
+                Ev::Error(e) => return Err(anyhow!(e)),
+            }
+        }
+        if !show_thinking {
+            thinking.clear();
+        }
+        let v = line(text.trim(), thinking.trim(), &calls, done.as_ref());
+        let data = serde_json::to_vec(&v)?;
+        return Ok(tiny_http::Response::new(200.into(), vec![header("Content-Type", "application/json")], Box::new(std::io::Cursor::new(data)) as Box<dyn Read + Send>, None, None));
+    }
+    let (btx, brx) = channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        for ev in rx {
+            let v = match &ev {
+                Ev::Text(t) => line(t, "", &[], None),
+                Ev::Thinking(t) => {
+                    if !show_thinking {
+                        continue;
+                    }
+                    line("", t, &[], None)
+                }
+                Ev::ToolCall { name, args } => line("", "", &[json!({"function": {"name": name, "arguments": args}})], None),
+                Ev::Done { .. } => line("", "", &[], Some(&ev)),
+                Ev::Error(e) => json!({"error": e}),
+            };
+            if btx.send(format!("{v}\n").into_bytes()).is_err() {
+                break;
+            }
+        }
+    });
+    let reader = ChanReader { rx: brx, buf: Vec::new(), pos: 0, cancel };
+    Ok(tiny_http::Response::new(200.into(), vec![header("Content-Type", "application/x-ndjson")], Box::new(reader) as Box<dyn Read + Send>, None, None))
+}
+
+fn model_info(g: &Gguf) -> Value {
+    let size = g.mmap.len();
+    json!({
+        "name": format!("{MODEL_NAME}:latest"), "model": format!("{MODEL_NAME}:latest"),
+        "modified_at": rfc3339_now(), "size": size, "digest": "inkling",
+        "details": {"format": "gguf", "family": "inkling2", "families": ["inkling2"], "parameter_size": "26.4B",
+                    "quantization_level": "UD-IQ3_XXS"}
+    })
+}
+
+fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
+    let method = req.method().clone();
+    let url = req.url().split('?').next().unwrap_or("").to_string();
+    let mut raw = Vec::new();
+    let _ = req.as_reader().read_to_end(&mut raw);
+    let body = String::from_utf8_lossy(&raw).into_owned();
+    let parse = || serde_json::from_str::<Value>(if body.trim().is_empty() { "{}" } else { &body });
+    use tiny_http::Method::*;
+    let res: Result<tiny_http::Response<Box<dyn Read + Send>>> = (|| {
+        let boxed = |r: tiny_http::Response<std::io::Cursor<Vec<u8>>>| {
+            let (code, hs) = (r.status_code(), r.headers().to_vec());
+            let mut data = Vec::new();
+            let _ = r.into_reader().read_to_end(&mut data);
+            tiny_http::Response::new(code, hs, Box::new(std::io::Cursor::new(data)) as Box<dyn Read + Send>, None, None)
+        };
+        Ok(match (&method, url.as_str()) {
+            (Options, _) => boxed(tiny_http::Response::from_data(Vec::new())),
+            (Get, "/") | (Get, "/index.html") => {
+                let mut r = tiny_http::Response::from_data(GUI_HTML.as_bytes().to_vec());
+                r.add_header(header("Content-Type", "text/html; charset=utf-8"));
+                boxed(r)
+            }
+            (Get, "/health") => boxed(json_response(200, &json!({"status": "ok"}))),
+            (Get, "/v1/models") => boxed(json_response(200, &json!({"object": "list", "data": [
+                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkling", "context_length": ctx.max_ctx}]}))),
+            (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
+            (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
+            (Get, "/api/tags") => boxed(json_response(200, &json!({"models": [model_info(g)]}))),
+            (Get, "/api/ps") => boxed(json_response(200, &json!({"models": [model_info(g)]}))),
+            (Post, "/api/show") => {
+                let mut v = model_info(g);
+                v["capabilities"] = json!(["completion", "tools", "thinking"]);
+                v["model_info"] = json!({"general.architecture": "inkling2", "inkling2.context_length": ctx.max_ctx});
+                boxed(json_response(200, &v))
+            }
+            (Post, "/api/chat") => ollama(ctx, &parse()?, false)?,
+            (Post, "/api/generate") => ollama(ctx, &parse()?, true)?,
+            _ => boxed(json_response(404, &json!({"error": format!("not found: {url}")}))),
+        })
+    })();
+    let r = match res {
+        Ok(r) => r,
+        Err(e) => {
+            let data = serde_json::to_vec(&json!({"error": {"message": format!("{e:#}")}})).unwrap();
+            tiny_http::Response::new(400.into(), vec![header("Content-Type", "application/json")], Box::new(std::io::Cursor::new(data)) as Box<dyn Read + Send>, None, None)
+        }
+    };
+    let _ = req.respond(cors(r));
+}
+
+pub fn serve(g: &'static Gguf, host: &str, port: u16, ctx_len: usize, effort: f32) -> Result<()> {
+    let (jtx, jrx) = channel::<Job>();
+    let (rtx, rrx) = channel();
+    std::thread::spawn(move || worker(g, ctx_len, jrx, rtx));
+    rrx.recv()?.map_err(|e| anyhow!(e))?;
+    let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
+    let ctx = Arc::new(Ctx { jobs: Mutex::new(jtx), default_effort: effort, max_ctx: ctx_len });
+    eprintln!("inkling in ascolto su http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api)");
+    for req in server.incoming_requests() {
+        let ctx = ctx.clone();
+        std::thread::spawn(move || handle(&ctx, g, req));
+    }
+    Ok(())
+}

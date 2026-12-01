@@ -4,6 +4,7 @@ mod gpu;
 mod tokenizer;
 mod model;
 mod quant;
+mod server;
 mod tables;
 
 use anyhow::Result;
@@ -17,6 +18,7 @@ const USAGE: &str = "uso:
   inkling chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkling gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkling tokenize TESTO [--model F]
+  inkling serve [--host H] [--port 8085] [--ctx 16384] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -84,8 +86,28 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     }
 }
 
+fn server_effort(s: &str) -> f32 {
+    match s {
+        "none" => 0.0,
+        "minimal" => 0.1,
+        "low" => 0.2,
+        "medium" => 0.7,
+        "high" => 0.9,
+        "max" | "xhigh" => 0.99,
+        x => x.parse().unwrap_or(0.7),
+    }
+}
+
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).map(String::as_str) == Some("serve") {
+        let (f, _) = parse_flags(&args[2..]);
+        let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get("model", DEFAULT_MODEL)))?));
+        gpu::setup_cuda_path();
+        let effort = server_effort(&get("effort", "medium"));
+        return server::serve(g, &get("host", "127.0.0.1"), get("port", "8085").parse()?, get("ctx", "16384").parse()?, effort);
+    }
     if let Some(cmd @ ("chat" | "gen" | "tokenize")) = args.get(1).map(String::as_str) {
         return user_command(cmd, &args[2..]);
     }

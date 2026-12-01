@@ -179,6 +179,7 @@ struct Bufs {
     part_ml: u64,
     part_acc: u64,
     rng: u64,
+    temp_d: u64,
     logits: u64,
     tok: u64,
     pos: u64,
@@ -206,6 +207,9 @@ pub struct Engine {
     graph: Option<CudaGraph>,
     /// sampling temperature baked into the graph (<= 0: greedy)
     pub temp: f32,
+    hist_all: u64,
+    hist_bytes: usize,
+    snaps: [u64; 2],
     prof: std::cell::RefCell<Option<HashMap<String, (usize, f64)>>>,
 }
 
@@ -339,14 +343,19 @@ impl Engine {
         let kvd = cfg.n_head_kv * cfg.head_dim;
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
         let mut slots = Vec::new();
+        let hist_per_slot = 3 * (2 * kvd + 2 * d);
+        let hist_bytes = 4 * hist_per_slot * n_slots;
+        let hist_all = alloc(hist_bytes)?;
+        let snaps = [alloc(hist_bytes)?, alloc(hist_bytes)?];
         for s in 0..n_slots {
+            let hb = hist_all + (4 * hist_per_slot * s) as u64;
             let phys = if s < cfg.n_phys { s } else { cfg.core_start + (s - cfg.n_phys) % n_core };
             let cache_len = if layers[phys].swa { cfg.n_swa + PT } else { max_ctx };
             slots.push(GSlot {
-                hist_k: f(3 * kvd)?,
-                hist_v: f(3 * kvd)?,
-                hist_attn: f(3 * d)?,
-                hist_ffn: f(3 * d)?,
+                hist_k: hb,
+                hist_v: hb + (4 * 3 * kvd) as u64,
+                hist_attn: hb + (4 * 6 * kvd) as u64,
+                hist_ffn: hb + (4 * (6 * kvd + 3 * d)) as u64,
                 kcache: alloc(2 * cache_len * kvd)?,
                 vcache: alloc(2 * cache_len * kvd)?,
                 cache_len,
@@ -396,6 +405,7 @@ impl Engine {
             part_ml: f(cfg.n_head * 64 * 2)?,
             part_acc: f(cfg.n_head * 64 * 128)?,
             rng: alloc(8)?,
+            temp_d: f(1)?,
             logits: f(output.rows)?,
             tok: alloc(4)?,
             pos: alloc(4)?,
@@ -519,6 +529,9 @@ impl Engine {
             max_ctx,
             graph: None,
             temp: 0.0,
+            hist_all,
+            hist_bytes,
+            snaps,
             prof: std::cell::RefCell::new(None),
         })
     }
@@ -1390,16 +1403,42 @@ impl Engine {
             (1, 1),
             1024,
             0,
-            &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::F(self.temp), A::P(b.rng), A::P(b.tok), A::P(b.pos), A::P(b.gen_buf)],
+            &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(b.temp_d), A::P(b.rng), A::P(b.tok), A::P(b.pos), A::P(b.gen_buf)],
         )
     }
 
     /// Set the sampling temperature and seed; call before capture().
     pub fn set_sampling(&mut self, temp: f32, seed: u64) -> Result<()> {
-        self.temp = temp;
+        self.set_sampling_now(temp, seed)
+    }
+
+    /// Temperature and RNG seed live in device memory: they can change between requests without a new graph.
+    pub fn set_sampling_now(&self, temp: f32, seed: u64) -> Result<()> {
         let v = [seed];
         unsafe { result::memcpy_htod_async(self.b.rng, &v, self.stream.cu_stream()) }?;
+        let t = [temp];
+        unsafe { result::memcpy_htod_async(self.b.temp_d, &t, self.stream.cu_stream()) }?;
         Ok(())
+    }
+
+    /// Set the position (the KV entries past it are overwritten by the next tokens).
+    pub fn set_pos(&self, pos: usize) -> Result<()> {
+        let v = [pos as i32];
+        unsafe { result::memcpy_htod_async(self.b.pos, &v, self.stream.cu_stream()) }?;
+        Ok(())
+    }
+
+    /// Copy the recurrent (convolution) state of every slot into snapshot i, or back from it.
+    pub fn snapshot(&self, i: usize, restore: bool) -> Result<()> {
+        let (src, dst) = if restore { (self.snaps[i], self.hist_all) } else { (self.hist_all, self.snaps[i]) };
+        unsafe { result::memcpy_dtod_async(dst, src, self.hist_bytes, self.stream.cu_stream()) }?;
+        Ok(())
+    }
+
+    /// Clear the recurrent state and the position (a new conversation).
+    pub fn reset(&self) -> Result<()> {
+        unsafe { result::memset_d8_async(self.hist_all, 0, self.hist_bytes, self.stream.cu_stream()) }?;
+        self.set_pos(0)
     }
 
     /// The token the last step chose.

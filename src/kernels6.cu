@@ -102,13 +102,14 @@ __device__ __forceinline__ u64 splitmix64(u64 x) {
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
 }
-extern "C" __global__ void logits_sample(float* logits, int n, float cap, float temp, u64* rng, int* d_tok, int* d_pos,
+extern "C" __global__ void logits_sample(float* logits, int n, float cap, const float* temp_p, u64* rng, int* d_tok, int* d_pos,
                                          int* gen) {
     __shared__ float bv[32];
     __shared__ int bi[32];
     __shared__ float wsum[32];
     __shared__ float s_best, s_u;
     __shared__ int s_idx;
+    const float temp = temp_p[0];
     int lane = threadIdx.x & 31, w = threadIdx.x >> 5, nw = blockDim.x >> 5;
     float best = -1e30f;
     int bidx = 0;

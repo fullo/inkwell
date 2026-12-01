@@ -22,6 +22,43 @@ inkling tokenize "The capital of France is"
 Opzioni: `--model FILE` (default: il blob Unsloth), `--ctx N` (default 8192), `--temp T` (default 1.0, 0 = greedy),
 `--top-p P`, `--seed S`, `--effort E` (livello di ragionamento 0–0.99, default 0.9), `--system TESTO`.
 
+## Server API (OpenAI e Ollama) e web GUI
+
+```powershell
+inkling serve --port 8085 --ctx 16384 --effort medium
+```
+
+Gira accanto a Ollama (che resta sulla 11434). Endpoint:
+
+- `GET /` web GUI di chat (ragionamento in un riquadro a scomparsa, statistiche di velocità)
+- OpenAI: `POST /v1/chat/completions` (streaming SSE, tool calling, `reasoning_effort`, `reasoning_content`), `GET /v1/models`
+- Ollama: `POST /api/chat`, `POST /api/generate` (NDJSON, `think`, `options.temperature/top_p/seed/num_predict`), `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version`
+
+Tra una richiesta e l'altra il server riusa la KV cache e lo stato ricorrente quando il nuovo prompt
+inizia come il precedente (i client di chat e gli agenti rimandano tutta la conversazione a ogni turno).
+
+### pi
+
+In `~/.pi/agent/models.json` (già aggiunto su TELETRAN-1):
+
+```json
+"inkling": {
+  "api": "openai-completions",
+  "apiKey": "inkling",
+  "baseUrl": "http://127.0.0.1:8085/v1",
+  "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
+  "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (inkling locale)", "input": ["text"],
+               "reasoning": true, "contextWindow": 16384, "maxTokens": 8192 }]
+}
+```
+
+poi `pi --model inkling/inkling-2-mini --thinking low`.
+
+### Altri client
+
+Qualunque client compatibile con OpenAI (Open WebUI, Continue, LibreChat, SDK `openai`) con base URL
+`http://127.0.0.1:8085/v1`, oppure compatibile con Ollama con host `http://127.0.0.1:8085`.
+
 ## Risultati (RTX 5060 Ti, stesso file GGUF)
 
 | | llama.cpp Unsloth b12858 (CUDA) | inkling |
