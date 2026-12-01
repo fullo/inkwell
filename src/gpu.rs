@@ -1,4 +1,4 @@
-﻿//! CUDA decode engine for Inkling-2-Mini on one GPU.
+//! CUDA decode engine for Inkling-2-Mini on one GPU.
 //!
 //! All weights live in VRAM in their GGUF block layout and are dequantized inside the GEMV kernels.
 //! The forward pass of one token reads the token and the position from device memory, so it is recorded
@@ -14,6 +14,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 const KERNELS: &str = include_str!("kernels.cu");
+const KERNELS2: &str = include_str!("kernels2.cu");
 const POOL: usize = 16;
 
 /// Make the NVRTC shipped with PyTorch (Unsloth Studio) loadable when no CUDA toolkit is installed.
@@ -40,7 +41,7 @@ fn tables_cuda() -> String {
             .iter()
             .map(|x| if hex { format!("0x{:x}ull", x.to_string().parse::<u64>().unwrap()) } else { x.to_string() })
             .collect();
-        format!("__device__ const {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
+        format!("__device__ {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
     }
     let mut s = String::new();
     s += &arr("KSIGNS_IQ2XS", "unsigned char", &KSIGNS_IQ2XS, false);
@@ -102,6 +103,9 @@ struct GLayer {
     gate_up_scale: u64,
     down: GT,
     down_scale: u64,
+    /// gemv_multi job tables of the attention projections: inputs all from normed[0], or from normed[0..3]
+    jobs_same: (u64, usize, usize),
+    jobs_sep: (u64, usize, usize),
 }
 
 struct GLoop {
@@ -177,6 +181,7 @@ pub struct Engine {
     n_vocab_pad: usize,
     pub max_ctx: usize,
     graph: Option<CudaGraph>,
+    prof: std::cell::RefCell<Option<HashMap<String, (usize, f64)>>>,
 }
 
 impl Engine {
@@ -187,7 +192,7 @@ impl Engine {
         let stream = ctx.new_stream()?;
 
         let t0 = std::time::Instant::now();
-        let src = format!("{}\n{}", tables_cuda(), KERNELS);
+        let src = format!("{}\n{}\n{}", tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS2);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
             src,
             cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() },
@@ -199,7 +204,8 @@ impl Engine {
             "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq2_xxs",
             "gemv_iq2_xs", "gemv_iq2_s", "gemv_iq3_xxs", "gemv_iq4_nl", "gemv_nvfp4", "embed_q4k", "rmsnorm", "mix",
             "ctl_cat", "ctl_combine", "conv", "qkvr_post", "attn_decode", "moe_route", "moe_situ", "moe_combine",
-            "copy_f32", "logits_argmax",
+            "copy_f32", "logits_argmax", "mix2", "ctl_down", "ctl_up", "gemv_multi", "qkv_conv_post",
+            "down_situ_nvfp4", "down_situ_iq4_nl", "conv_moe",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -231,7 +237,7 @@ impl Engine {
             let opt = |w: &mut dyn FnMut(&str) -> Result<GT>, n: &str| -> Result<Option<GT>> {
                 if g.tensors.contains_key(n) { Ok(Some(w(n)?)) } else { Ok(None) }
             };
-            let swa = opt(&mut w, &p("attn_norm.weight"))?.is_some();
+            let swa = g.tensors.contains_key(&p("attn_norm.weight"));
             let attn_norm = opt(&mut w, &p("attn_norm.weight"))?.map_or(0, |t| t.ptr);
             layers.push(GLayer {
                 swa,
@@ -264,6 +270,8 @@ impl Engine {
                 gate_up_scale: opt(&mut w, &p("ffn_gate_up_exps.scale"))?.map_or(0, |t| t.ptr),
                 down: w(&p("ffn_down_exps.weight"))?,
                 down_scale: opt(&mut w, &p("ffn_down_exps.scale"))?.map_or(0, |t| t.ptr),
+                jobs_same: (0, 0, 0),
+                jobs_sep: (0, 0, 0),
             });
         }
         // legacy message queries: core layer i takes rows res[2i], kv[2i], kv[2i+1], res[2i+1]
@@ -351,6 +359,55 @@ impl Engine {
             pos: alloc(4)?,
             gen_buf: alloc(4 * max_ctx)?,
         };
+        // gemv_multi job tables for the attention projections of every layer
+        let fd = (d * 4) as u64;
+        for l in layers.iter_mut() {
+            for sep in [false, true] {
+                let xin = |j: u64| if sep { b.normed + j * fd } else { b.normed };
+                let mut list: Vec<(GT, u64, u64)> = vec![
+                    (l.wq, xin(0), b.q),
+                    (l.wk, xin(1), b.kr),
+                    (l.wv, xin(2), b.vr),
+                    (l.wrel, xin(0), b.r),
+                    (l.sink_proj, xin(0), b.sinks),
+                    (l.wgate, xin(0), b.gate),
+                ];
+                if let (Some(kp), Some(vp)) = (l.k_conv_proj, l.v_conv_proj) {
+                    list.push((kp, xin(1), b.kd));
+                    list.push((vp, xin(2), b.vd));
+                }
+                let mut tab: Vec<u64> = Vec::new();
+                let mut cta = 0usize;
+                let mut maxc = 0usize;
+                for (wt, x, y) in list {
+                    let code: u64 = match wt.ty {
+                        GgmlType::F32 => 0,
+                        GgmlType::BF16 => 2,
+                        GgmlType::Q8_0 => 3,
+                        GgmlType::Q4_K => 4,
+                        GgmlType::Q5_K => 5,
+                        GgmlType::Q6_K => 6,
+                        t => bail!("gemv_multi: unsupported type {t:?}"),
+                    };
+                    tab.extend([
+                        wt.ptr,
+                        x,
+                        y,
+                        code | ((wt.row_bytes as u64) << 8),
+                        wt.rows as u64 | ((wt.cols as u64) << 32),
+                        cta as u64,
+                        0,
+                        0,
+                    ]);
+                    cta += wt.rows.div_ceil(32);
+                    maxc = maxc.max(wt.cols);
+                }
+                let n = tab.len() / 8;
+                let dev = stream.clone_htod(&tab)?.leak();
+                if sep { l.jobs_sep = (dev, n, cta) } else { l.jobs_same = (dev, n, cta) }
+                let _ = maxc;
+            }
+        }
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
         eprintln!("VRAM: {:.2} GiB free of {:.2} GiB", free as f64 / 1073741824.0, total as f64 / 1073741824.0);
@@ -371,6 +428,7 @@ impl Engine {
             b,
             max_ctx,
             graph: None,
+            prof: std::cell::RefCell::new(None),
         })
     }
 
@@ -386,7 +444,86 @@ impl Engine {
             };
         }
         let cfg = LaunchConfig { grid_dim: (grid.0, grid.1, 1), block_dim: (block, 1, 1), shared_mem_bytes: smem };
-        unsafe { lb.launch(cfg) }?;
+        let profiling = self.prof.borrow().is_some();
+        if profiling {
+            self.stream.synchronize()?;
+            let t = std::time::Instant::now();
+            unsafe { lb.launch(cfg) }?;
+            self.stream.synchronize()?;
+            let dt = t.elapsed().as_secs_f64();
+            // key by kernel and weight type/shape class so that the GEMVs separate
+            let key = if name.starts_with("gemv") { format!("{name} g{}x{}", grid.0, grid.1) } else { name.to_string() };
+            let mut p = self.prof.borrow_mut();
+            let e = p.as_mut().unwrap().entry(key).or_insert((0, 0.0));
+            e.0 += 1;
+            e.1 += dt;
+        } else {
+            unsafe { lb.launch(cfg) }?;
+        }
+        Ok(())
+    }
+
+    /// Time the GEMVs of a few representative weights in isolation (200 launches each) and print GB/s.
+    pub fn kbench(&self) -> Result<()> {
+        let ids: Vec<i32> = (0..self.cfg.n_expert_used as i32).map(|i| i * 13 % 128).collect();
+        unsafe { result::memcpy_htod_async(self.b.ids, &ids, self.stream.cu_stream()) }?;
+        let k = self.cfg.n_expert_used;
+        let mut cases: Vec<(String, GT, bool)> = Vec::new();
+        for (il, l) in self.layers.iter().enumerate() {
+            let tag = |n: &str, w: &GT| format!("blk{il}.{n} {:?} {}x{}", w.ty, w.rows, w.cols);
+            if [0, 1, 4, 9, 20].contains(&il) {
+                cases.push((tag("gate_up", &l.gate_up), l.gate_up, true));
+                cases.push((tag("down", &l.down), l.down, true));
+            }
+            if il == 0 {
+                for (n, w) in [("q", &l.wq), ("k", &l.wk), ("gate", &l.wgate), ("o", &l.wo), ("rel", &l.wrel), ("sink", &l.sink_proj), ("router", &l.gate_inp)] {
+                    cases.push((tag(n, w), *w, false));
+                }
+            }
+        }
+        cases.push(("lm_head".into(), self.output, false));
+        for (name, w, moe) in cases {
+            let n_slots = if moe { k } else { 1 };
+            let (xs, ys) = if moe && w.cols == self.cfg.n_ff_exp { (w.cols, w.rows) } else if moe { (0, w.rows) } else { (0, 0) };
+            let x = if w.cols == self.cfg.n_ff_exp { self.b.h } else if w.cols == 2 * self.cfg.n_embd { self.b.cat } else if w.cols == self.cfg.n_head * self.cfg.head_dim { self.b.att } else { self.b.xn };
+            let y = if moe { if w.cols == self.cfg.n_ff_exp { self.b.dy } else { self.b.gu } } else { self.b.logits };
+            let ids = if moe { self.b.ids } else { 0 };
+            for _ in 0..10 {
+                self.gemv(&w, ids, x, xs, y, ys, n_slots)?;
+            }
+            self.stream.synchronize()?;
+            let t = std::time::Instant::now();
+            let n = 200;
+            for _ in 0..n {
+                self.gemv(&w, ids, x, xs, y, ys, n_slots)?;
+            }
+            self.stream.synchronize()?;
+            let dt = t.elapsed().as_secs_f64() / n as f64;
+            let bytes = (w.rows * w.row_bytes * n_slots) as f64;
+            println!("{name:48} {:8.1} us {:7.1} GB/s", dt * 1e6, bytes / dt / 1e9);
+        }
+        Ok(())
+    }
+
+    /// Run one token eagerly with a sync around every kernel and print where the time goes.
+    pub fn profile(&self, tok: u32) -> Result<()> {
+        self.set_tok(tok)?;
+        // warm-up
+        self.record()?;
+        self.stream.synchronize()?;
+        *self.prof.borrow_mut() = Some(HashMap::new());
+        self.set_tok(tok)?;
+        let t = std::time::Instant::now();
+        self.record()?;
+        let total = t.elapsed().as_secs_f64();
+        let p = self.prof.borrow_mut().take().unwrap();
+        let mut v: Vec<_> = p.into_iter().collect();
+        v.sort_by(|a, b| b.1.1.partial_cmp(&a.1.1).unwrap());
+        let sum: f64 = v.iter().map(|x| x.1.1).sum();
+        println!("eager token: {:.2} ms (kernels incl. launch+sync {:.2} ms)", total * 1e3, sum * 1e3);
+        for (k, (n, t)) in v.iter().take(30) {
+            println!("{:>8.3} ms {:5}x {:>8.1} us  {k}", t * 1e3, n, t / *n as f64 * 1e6);
+        }
         Ok(())
     }
 
@@ -648,6 +785,276 @@ impl Engine {
         Ok(())
     }
 
+    /// mix2: attention over the depth into `out`, and the RMS-normalized copy with weights `w` into `outn`.
+    fn mix2(&self, blocks: &[usize], cur: u64, queries: u64, nq: usize, out: u64, w: [u64; 3], outn: u64) -> Result<()> {
+        if blocks.len() > 6 {
+            bail!("too many blocks for mix");
+        }
+        let mut idx = [0i32; 6];
+        for (i, &b) in blocks.iter().enumerate() {
+            idx[i] = b as i32;
+        }
+        let mut args = vec![A::P(self.b.pool)];
+        args.extend(idx.iter().map(|&v| A::I(v)));
+        args.extend([
+            A::I(blocks.len() as i32),
+            A::P(cur),
+            A::P(queries),
+            A::I(nq as i32),
+            A::P(out),
+            A::I(self.cfg.n_embd as i32),
+            A::P(w[0]),
+            A::P(w[1]),
+            A::P(w[2]),
+            A::F(self.cfg.eps),
+            A::P(outn),
+        ]);
+        self.launch("mix2", (1, 1), 1024, 0, &args)
+    }
+
+    /// Loop controllers j0..j0+n (q, k, v = 0, 1, 2; ffn = 3) on inputs inp[i] with messages msg + (j0+i)*d.
+    fn control2(&self, lp: &GLoop, j0: usize, inp: &[u64], outs: &[u64]) -> Result<()> {
+        let d = self.cfg.n_embd;
+        let fd = (d * 4) as u64;
+        let n = inp.len();
+        let pick = |v: &[u64], i: usize| v[i.min(n - 1)];
+        let msg = |i: usize| self.b.msg + (j0 + i.min(n - 1)) as u64 * fd;
+        let rank = lp.down[0].rows;
+        self.launch(
+            "ctl_down",
+            (rank.div_ceil(8) as u32, n as u32),
+            256,
+            0,
+            &[
+                A::P(pick(inp, 0)),
+                A::P(pick(inp, 1)),
+                A::P(pick(inp, 2)),
+                A::P(msg(0)),
+                A::P(msg(1)),
+                A::P(msg(2)),
+                A::P(lp.down[j0].ptr),
+                A::P(lp.down[(j0 + 1).min(3)].ptr),
+                A::P(lp.down[(j0 + 2).min(3)].ptr),
+                A::P(self.b.ctlg),
+                A::I(rank as i32),
+                A::I(d as i32),
+            ],
+        )?;
+        self.launch(
+            "ctl_up",
+            (d.div_ceil(8) as u32, n as u32),
+            256,
+            0,
+            &[
+                A::P(pick(inp, 0)),
+                A::P(pick(inp, 1)),
+                A::P(pick(inp, 2)),
+                A::P(msg(0)),
+                A::P(msg(1)),
+                A::P(msg(2)),
+                A::P(lp.gain[j0].ptr),
+                A::P(lp.gain[(j0 + 1).min(3)].ptr),
+                A::P(lp.gain[(j0 + 2).min(3)].ptr),
+                A::P(lp.forget[j0].ptr),
+                A::P(lp.forget[(j0 + 1).min(3)].ptr),
+                A::P(lp.forget[(j0 + 2).min(3)].ptr),
+                A::P(self.b.ctlg),
+                A::P(pick(outs, 0)),
+                A::P(pick(outs, 1)),
+                A::P(pick(outs, 2)),
+                A::I(rank as i32),
+                A::I(d as i32),
+            ],
+        )
+    }
+
+    fn run_layer(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+        if std::env::var_os("INKLING_V1").is_some() {
+            self.layer(il, ip, slot, blocks, pool_next, msgs)
+        } else {
+            self.layer2(il, ip, slot, blocks, pool_next, msgs)
+        }
+    }
+
+    /// One layer visit with the fused kernels.
+    #[allow(clippy::too_many_arguments)]
+    fn layer2(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+        let c = &self.cfg;
+        let b = &self.b;
+        let l = &self.layers[il];
+        let s = &self.slots[slot];
+        let d = c.n_embd;
+        let fd = (d * 4) as u64;
+        let normed = [b.normed, b.normed + fd, b.normed + 2 * fd];
+        let norm_w = if l.swa { [l.attn_norm, l.attn_norm, l.attn_norm] } else { [l.q_inp_norm, l.k_inp_norm, l.v_inp_norm] };
+
+        // attention inputs, normalized into `normed`
+        let sep;
+        match (l.attn_res_query, msgs) {
+            (Some(q), None) => {
+                let nq = if l.swa { 1 } else { 3 };
+                self.mix2(blocks, b.cur, q, nq, b.inbuf, norm_w, b.normed)?;
+                sep = !l.swa;
+            }
+            (Some(q), Some(lp)) => {
+                let nq = if l.swa { 1 } else { 3 };
+                self.mix2(blocks, b.cur, q, nq, b.inbuf, [0; 3], 0)?;
+                let inp: Vec<u64> = if l.swa { vec![b.inbuf; 3] } else { vec![b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd] };
+                let outs = [b.ctlout, b.ctlout + fd, b.ctlout + 2 * fd];
+                self.control2(lp, 0, &inp, &outs)?;
+                for j in 0..3 {
+                    self.rmsnorm(outs[j], norm_w[j], normed[j], d, 1)?;
+                }
+                sep = true;
+            }
+            (None, None) => {
+                if !l.swa {
+                    bail!("layer without attention residual query must be a SWA layer");
+                }
+                self.rmsnorm(b.cur, l.attn_norm, normed[0], d, 1)?;
+                sep = false;
+            }
+            (None, Some(_)) => bail!("looped layer without attention residual query"),
+        }
+        let (jobs, njobs, ctas) = if sep { l.jobs_sep } else { l.jobs_same };
+        self.launch("gemv_multi", (ctas as u32, 1), 256, (d * 4) as u32, &[A::P(jobs), A::I(njobs as i32)])?;
+        let rows = 2 * c.n_head + 2 * c.n_head_kv;
+        let full = l.k_conv_proj.is_some();
+        self.launch(
+            "qkv_conv_post",
+            ((rows * 32).div_ceil(256) as u32, 1),
+            256,
+            0,
+            &[
+                A::P(b.q),
+                A::P(b.kr),
+                A::P(b.vr),
+                A::P(b.r),
+                A::P(l.q_clip),
+                A::P(l.rel_clip),
+                A::P(l.k_conv),
+                A::P(l.v_conv),
+                A::P(if full { b.kd } else { 0 }),
+                A::P(if full { b.vd } else { 0 }),
+                A::P(s.hist_k),
+                A::P(s.hist_v),
+                A::I(c.n_head as i32),
+                A::I(c.n_head_kv as i32),
+                A::I(c.head_dim as i32),
+                A::I(c.n_rel as i32),
+                A::F(c.qk_clip),
+                A::F(c.rel_clip),
+                A::F(c.eps),
+                A::I(!l.swa as i32),
+                A::F(c.log_floor),
+                A::F(c.log_alpha),
+                A::P(b.pos),
+                A::P(s.kcache),
+                A::P(s.vcache),
+                A::I(s.cache_len as i32),
+            ],
+        )?;
+        let extent = if l.swa { c.n_swa } else { c.rel_extent };
+        self.launch(
+            "attn_decode",
+            (c.n_head as u32, 1),
+            256,
+            0,
+            &[
+                A::P(b.q),
+                A::P(b.r),
+                A::P(b.sinks),
+                A::P(b.gate),
+                A::P(s.kcache),
+                A::P(s.vcache),
+                A::P(l.rel_bias),
+                A::P(b.pos),
+                A::P(b.att),
+                A::I(c.n_head as i32),
+                A::I(c.n_head_kv as i32),
+                A::I(c.head_dim as i32),
+                A::I(c.n_rel as i32),
+                A::I(extent as i32),
+                A::I(if l.swa { c.n_swa as i32 } else { 0 }),
+                A::I(s.cache_len as i32),
+                A::F(1.0 / (c.head_dim as f32).sqrt()),
+            ],
+        )?;
+        self.mv(&l.wo, b.att, b.ao)?;
+        // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds
+        if ip % c.block == 0 {
+            let p = *pool_next;
+            *pool_next += 1;
+            self.copy(b.cur, self.pool(p), d)?;
+            blocks.push(p);
+            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, 0, b.ffn_inp, d)?;
+        } else {
+            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, b.cur, b.ffn_inp, d)?;
+        }
+        match msgs {
+            None => self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [l.ffn_norm, 0, 0], b.xn)?,
+            Some(lp) => {
+                self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0)?;
+                self.control2(lp, 3, &[b.x], &[b.ctlout])?;
+                self.rmsnorm(b.ctlout, l.ffn_norm, b.xn, d, 1)?;
+            }
+        }
+        // MoE
+        let k = c.n_expert_used;
+        self.mv(&l.gate_inp, b.xn, b.rlog)?;
+        self.launch(
+            "moe_route",
+            (1, 1),
+            32,
+            0,
+            &[A::P(b.rlog), A::P(l.exp_probs_b), A::P(b.ids), A::P(b.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
+        )?;
+        self.gemv(&l.gate_up, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
+        let dn = match l.down.ty {
+            GgmlType::NVFP4 => "down_situ_nvfp4",
+            GgmlType::IQ4_NL => "down_situ_iq4_nl",
+            t => bail!("no fused down kernel for {t:?}"),
+        };
+        self.launch(
+            dn,
+            (l.down.rows.div_ceil(32) as u32, k as u32),
+            256,
+            (c.n_ff_exp * 4) as u32,
+            &[
+                A::P(l.down.ptr),
+                A::L(l.down.mat_stride as i64),
+                A::I(l.down.row_bytes as i32),
+                A::P(b.ids),
+                A::P(b.gu),
+                A::P(l.gate_up_scale),
+                A::F(c.situ_beta),
+                A::F(c.situ_lb),
+                A::P(b.dy),
+                A::I(l.down.rows as i32),
+                A::I(c.n_ff_exp as i32),
+            ],
+        )?;
+        self.launch(
+            "conv_moe",
+            (d.div_ceil(256) as u32, 1),
+            256,
+            0,
+            &[
+                A::P(b.dy),
+                A::P(b.w),
+                A::P(l.down_scale),
+                A::P(b.ids),
+                A::I(k as i32),
+                A::P(l.ffn_post_conv),
+                A::P(s.hist_ffn),
+                A::P(b.ffn_inp),
+                A::P(b.cur),
+                A::I(d as i32),
+            ],
+        )?;
+        Ok(())
+    }
+
     /// Record the forward pass of the token in d_tok at d_pos, ending with the argmax (next token) and pos += 1.
     fn record(&self) -> Result<()> {
         let c = &self.cfg;
@@ -663,7 +1070,7 @@ impl Engine {
         let mut blocks: Vec<usize> = Vec::new();
         let mut pool_next = 0usize;
         for il in 0..c.core_start {
-            self.layer(il, il, il, &mut blocks, &mut pool_next, None)?;
+            self.run_layer(il, il, il, &mut blocks, &mut pool_next, None)?;
         }
         let prelude = pool_next;
         pool_next += 1;
@@ -684,22 +1091,21 @@ impl Engine {
                 let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
                 let lp = &self.loops[ip - c.core_start];
                 let msgs = if let Some((bk, bo)) = &bank {
-                    self.mix(bk, self.pool(*bo), lp.query, 4, b.msg)?;
+                    self.mix2(bk, self.pool(*bo), lp.query, 4, b.msg, [0; 3], 0)?;
                     Some(lp)
                 } else {
                     None
                 };
-                self.layer(ip, ip, slot, &mut blocks, &mut pool_next, msgs)?;
+                self.run_layer(ip, ip, slot, &mut blocks, &mut pool_next, msgs)?;
             }
         }
         for il in c.core_end..c.n_phys {
-            self.layer(il, il, il, &mut blocks, &mut pool_next, None)?;
+            self.run_layer(il, il, il, &mut blocks, &mut pool_next, None)?;
         }
         if pool_next > POOL {
             bail!("pool overflow");
         }
-        self.mix(&blocks, b.cur, self.output_res_query, 1, b.x)?;
-        self.rmsnorm(b.x, self.output_norm, b.xn, d, 1)?;
+        self.mix2(&blocks, b.cur, self.output_res_query, 1, b.x, [self.output_norm, 0, 0], b.xn)?;
         self.mv(&self.output, b.xn, b.logits)?;
         self.launch(
             "logits_argmax",

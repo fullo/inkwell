@@ -91,6 +91,17 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("profile") => {
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            if std::env::var("INKLING_KBENCH").is_ok() {
+                eng.kbench()?;
+            } else {
+                eng.profile(371)?;
+            }
+            Ok(())
+        }
         Some("bench") => {
             // bench <model> <tokens> <n_gen>
             gpu::setup_cuda_path();

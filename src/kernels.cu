@@ -65,7 +65,7 @@ __device__ __forceinline__ void scale_min_k4(int j, const u8* q, int* d, int* m)
 }
 
 template <int T>
-__device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v) {
+__device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v, const u64* G64 = 0, const u32* G32 = 0, const u8* SG = 0) {
     if (T == T_F32) {
         const float* p = (const float*)row + g * 8;
         #pragma unroll
@@ -122,38 +122,38 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         float d = h2f(ld16(b));
         u32 a0 = ld32(b + 2 + ib * 8), a1 = ld32(b + 6 + ib * 8);
         float db = d * (0.5f + (a1 >> 28)) * 0.25f;
-        u64 grid = IQ2XXS_GRID[(a0 >> (8 * l)) & 0xff];
-        u8 signs = KSIGNS_IQ2XS[(a1 >> (7 * l)) & 127];
+        const u32* G32v = (const u32*)G64; int gix = (a0 >> (8 * l)) & 0xff; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
+        u8 signs = SG[(a1 >> (7 * l)) & 127];
         #pragma unroll
-        for (int j = 0; j < 8; ++j) v[j] = db * (float)((grid >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
+        for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
     } else if (T == T_IQ2_XS) {
         const u8* b = row + (g >> 5) * 74;
         int ib = (g & 31) >> 2, l = g & 3;
         float d = h2f(ld16(b));
         u16 q = ld16(b + 2 + 2 * (4 * ib + l));
         float db = d * (0.5f + ((b[66 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
-        u64 grid = IQ2XS_GRID[q & 511];
-        u8 signs = KSIGNS_IQ2XS[q >> 9];
+        const u32* G32v = (const u32*)G64; int gix = q & 511; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
+        u8 signs = SG[q >> 9];
         #pragma unroll
-        for (int j = 0; j < 8; ++j) v[j] = db * (float)((grid >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
+        for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
     } else if (T == T_IQ2_S) {
         const u8* b = row + (g >> 5) * 82;
         int ib = (g & 31) >> 2, l = g & 3;
         float d = h2f(ld16(b));
         float db = d * (0.5f + ((b[74 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
         int gi = b[2 + 4 * ib + l] | ((b[66 + ib] << (8 - 2 * l)) & 0x300);
-        u64 grid = IQ2S_GRID[gi];
+        const u32* G32v = (const u32*)G64; int gix = gi; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
         u8 signs = b[34 + 4 * ib + l];
         #pragma unroll
-        for (int j = 0; j < 8; ++j) v[j] = db * (float)((grid >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
+        for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
     } else if (T == T_IQ3_XXS) {
         const u8* b = row + (g >> 5) * 98;
         int ib = (g & 31) >> 2, l = g & 3;
         float d = h2f(ld16(b));
         u32 a = ld32(b + 66 + 4 * ib);
         float db = d * (0.5f + (a >> 28)) * 0.5f;
-        u8 signs = KSIGNS_IQ2XS[(a >> (7 * l)) & 127];
-        u32 g1 = IQ3XXS_GRID[b[2 + 8 * ib + 2 * l]], g2 = IQ3XXS_GRID[b[2 + 8 * ib + 2 * l + 1]];
+        u8 signs = SG[(a >> (7 * l)) & 127];
+        u32 g1 = G32[b[2 + 8 * ib + 2 * l]], g2 = G32[b[2 + 8 * ib + 2 * l + 1]];
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             v[j] = db * (float)((g1 >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
@@ -187,10 +187,18 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
                           const float* __restrict__ x, int x_stride, float* __restrict__ y, int y_stride,
                           int rows, int cols) {
     extern __shared__ float xs[];
+    __shared__ u64 s64[(T == T_IQ2_S) ? 1024 : (T == T_IQ2_XS) ? 512 : (T == T_IQ2_XXS) ? 256 : 1];
+    __shared__ u32 s32[(T == T_IQ3_XXS) ? 256 : 1];
+    __shared__ u8 ssg[(T >= T_IQ2_XXS && T <= T_IQ3_XXS) ? 128 : 1];
     int slot = blockIdx.y;
     int mat = ids ? ids[slot] : 0;
     const float* xin = x + (long long)slot * x_stride;
     for (int i = threadIdx.x; i < cols; i += blockDim.x) xs[i] = xin[i];
+    if constexpr (T == T_IQ2_S) for (int i = threadIdx.x; i < 1024; i += blockDim.x) s64[i] = IQ2S_GRID[i];
+    if constexpr (T == T_IQ2_XS) for (int i = threadIdx.x; i < 512; i += blockDim.x) s64[i] = IQ2XS_GRID[i];
+    if constexpr (T == T_IQ2_XXS) for (int i = threadIdx.x; i < 256; i += blockDim.x) s64[i] = IQ2XXS_GRID[i];
+    if constexpr (T == T_IQ3_XXS) for (int i = threadIdx.x; i < 256; i += blockDim.x) s32[i] = IQ3XXS_GRID[i];
+    if constexpr (T >= T_IQ2_XXS && T <= T_IQ3_XXS) for (int i = threadIdx.x; i < 128; i += blockDim.x) ssg[i] = KSIGNS_IQ2XS[i];
     __syncthreads();
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int G = cols >> 3;
@@ -200,7 +208,7 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
         float acc = 0.0f;
         for (int g = lane; g < G; g += 32) {
             float v[8];
-            deq8<T>(rowp, g, v);
+            deq8<T>(rowp, g, v, s64, s32, ssg);
             const float4* xp = (const float4*)(xs + g * 8);
             float4 a = xp[0], c = xp[1];
             acc += v[0] * a.x + v[1] * a.y + v[2] * a.z + v[3] * a.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
