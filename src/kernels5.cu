@@ -474,3 +474,25 @@ extern "C" __global__ void moe_combine_b(const float* y, const float* w, const f
 }
 
 extern "C" __global__ void pos_add(int* d_pos, int n) { d_pos[0] += n; }
+
+// loop controller via GEMMs: cat[t] = [rms(in[t]), rms(msg[t])] ([T][2n]); one CTA per token
+extern "C" __global__ void ctl_cat_b(const float* in, const float* msg, float* cat, int n) {
+    __shared__ float red[32];
+    int t = blockIdx.x;
+    for (int k = 0; k < 2; ++k) {
+        const float* x = (k ? msg : in) + (long long)t * n;
+        float ss = 0.0f;
+        for (int i = threadIdx.x; i < n; i += blockDim.x) ss += x[i] * x[i];
+        ss = block_sum(ss, red);
+        float s = rsqrtf(ss / n + 1e-6f);
+        for (int i = threadIdx.x; i < n; i += blockDim.x) cat[(long long)t * 2 * n + k * n + i] = x[i] * s;
+        __syncthreads();
+    }
+}
+
+// out = in - tanh(fo)*in + tanh(ga)*msg, all [T][n]
+extern "C" __global__ void ctl_combine_b(const float* in, const float* msg, const float* ga, const float* fo,
+                                         float* out, long long total) {
+    long long i = blockIdx.x * (long long)blockDim.x + threadIdx.x;
+    if (i < total) out[i] = in[i] - tanhf(fo[i]) * in[i] + tanhf(ga[i]) * msg[i];
+}

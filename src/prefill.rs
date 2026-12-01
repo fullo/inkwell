@@ -5,7 +5,7 @@
 use super::*;
 
 /// Maximum tokens per prefill chunk (the SWA ring buffers hold n_swa + PT positions).
-pub const PT: usize = 256;
+pub const PT: usize = 512;
 
 pub struct PBufs {
     tok: u64,
@@ -40,6 +40,10 @@ pub struct PBufs {
     h: u64,
     dy: u64,
     moe: u64,
+    cat: u64,
+    cg: u64,
+    ga: u64,
+    fo: u64,
 }
 
 impl PBufs {
@@ -83,6 +87,10 @@ impl PBufs {
             h: f(k * c.n_ff_exp)?,
             dy: f(k * d)?,
             moe: f(d)?,
+            cat: f(2 * d)?,
+            cg: f(64)?,
+            ga: f(d)?,
+            fo: f(d)?,
         })
     }
 }
@@ -157,63 +165,30 @@ impl Engine {
             A::P(outn),
             A::I(t as i32),
         ]);
-        self.launch("mix2_b", (t as u32, 1), 1024, 0, &args)
+        self.launch("mix2_b", (t as u32, 1), 256, 0, &args)
     }
 
     fn control_b(&self, t: usize, lp: &GLoop, j0: usize, inp: &[u64], outs: &[u64]) -> Result<()> {
         let d = self.cfg.n_embd;
         let td = (t * d * 4) as u64;
-        let n = inp.len();
-        let pick = |v: &[u64], i: usize| v[i.min(n - 1)];
-        let msg = |i: usize| self.pb.msg + (j0 + i.min(n - 1)) as u64 * td;
-        let rank = lp.down[0].rows;
-        let jj = |i: usize| (j0 + i).min(3);
-        self.launch3(
-            "ctl_down_b",
-            (rank.div_ceil(4) as u32, n as u32, t as u32),
-            128,
-            &[
-                A::P(pick(inp, 0)),
-                A::P(pick(inp, 1)),
-                A::P(pick(inp, 2)),
-                A::P(msg(0)),
-                A::P(msg(1)),
-                A::P(msg(2)),
-                A::P(lp.down[jj(0)].ptr),
-                A::P(lp.down[jj(1)].ptr),
-                A::P(lp.down[jj(2)].ptr),
-                A::P(self.pb.ctlg),
-                A::I(rank as i32),
-                A::I(d as i32),
-                A::I(t as i32),
-            ],
-        )?;
-        self.launch3(
-            "ctl_up_b",
-            (d.div_ceil(8) as u32, n as u32, t as u32),
-            256,
-            &[
-                A::P(pick(inp, 0)),
-                A::P(pick(inp, 1)),
-                A::P(pick(inp, 2)),
-                A::P(msg(0)),
-                A::P(msg(1)),
-                A::P(msg(2)),
-                A::P(lp.gain[jj(0)].ptr),
-                A::P(lp.gain[jj(1)].ptr),
-                A::P(lp.gain[jj(2)].ptr),
-                A::P(lp.forget[jj(0)].ptr),
-                A::P(lp.forget[jj(1)].ptr),
-                A::P(lp.forget[jj(2)].ptr),
-                A::P(self.pb.ctlg),
-                A::P(pick(outs, 0)),
-                A::P(pick(outs, 1)),
-                A::P(pick(outs, 2)),
-                A::I(rank as i32),
-                A::I(d as i32),
-                A::I(t as i32),
-            ],
-        )
+        let p = &self.pb;
+        for (i, (&x, &o)) in inp.iter().zip(outs).enumerate() {
+            let j = j0 + i;
+            let msg = p.msg + j as u64 * td;
+            self.launch("ctl_cat_b", (t as u32, 1), 256, 0, &[A::P(x), A::P(msg), A::P(p.cat), A::I(d as i32)])?;
+            self.gemm(&lp.down[j], p.cat, 1, p.cg, t, false)?;
+            self.gemm(&lp.gain[j], p.cg, 1, p.ga, t, false)?;
+            self.gemm(&lp.forget[j], p.cg, 1, p.fo, t, false)?;
+            let total = t * d;
+            self.launch(
+                "ctl_combine_b",
+                (total.div_ceil(256) as u32, 1),
+                256,
+                0,
+                &[A::P(x), A::P(msg), A::P(p.ga), A::P(p.fo), A::P(o), A::L(total as i64)],
+            )?;
+        }
+        Ok(())
     }
 
     #[allow(clippy::too_many_arguments)]

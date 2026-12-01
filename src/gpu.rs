@@ -229,7 +229,7 @@ impl Engine {
             "moe_q8s_iq3_xxs", "moe_q8s_nvfp4", "moe_q8s_iq4_nl", "readbw", "quant_q8s", "gemv_qmulti", "router_topk", "embed_b", "mix2_b", "ctl_down_b", "ctl_up_b",
             "gemm_f32", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq2_xxs", "gemm_iq2_xs",
             "gemm_iq2_s", "gemm_iq3_xxs", "gemm_iq4_nl", "gemm_nvfp4", "conv_b", "qkvr_post_b", "attn_b", "moe_route_b",
-            "moe_sort", "situ_b", "moe_combine_b", "pos_add",
+            "moe_sort", "situ_b", "moe_combine_b", "pos_add", "ctl_cat_b", "ctl_combine_b",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
