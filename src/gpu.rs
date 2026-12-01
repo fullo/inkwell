@@ -37,7 +37,27 @@ const POOL: usize = 16;
 const FLASH_SMEM: usize = (48 * 129 + 32 * 129 + 32 * 128 + 48 * 33 + 48 * 16 + 3 * 48) * 4;
 const QRPC: usize = 32;
 
+/// Make NVRTC loadable from INKWELL_CUDA_LIB_DIR. The loader reads LD_LIBRARY_PATH only at process start,
+/// so on Linux the process re-executes itself once with the directory added.
+#[cfg(unix)]
+pub fn setup_cuda_path() {
+    use std::os::unix::process::CommandExt;
+    let Ok(dir) = std::env::var("INKWELL_CUDA_LIB_DIR") else { return };
+    let cur = std::env::var("LD_LIBRARY_PATH").unwrap_or_default();
+    if cur.split(':').any(|p| p == dir) || std::env::var_os("INKWELL_REEXEC").is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else { return };
+    let err = std::process::Command::new(exe)
+        .args(std::env::args_os().skip(1))
+        .env("LD_LIBRARY_PATH", if cur.is_empty() { dir.clone() } else { format!("{dir}:{cur}") })
+        .env("INKWELL_REEXEC", "1")
+        .exec();
+    eprintln!("could not re-execute with LD_LIBRARY_PATH={dir}: {err}");
+}
+
 /// Make the NVRTC shipped with PyTorch (Unsloth Studio) loadable when no CUDA toolkit is installed.
+#[cfg(windows)]
 pub fn setup_cuda_path() {
     let candidates = [
         std::env::var("INKWELL_CUDA_LIB_DIR").ok(),
