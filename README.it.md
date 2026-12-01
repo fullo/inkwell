@@ -27,6 +27,7 @@ dal riferimento a 8 bit. I numeri completi sono in [Benchmark](#benchmark).
 - [Modelli](#modelli)
 - [Comandi e opzioni](#comandi-e-opzioni)
 - [Server: API OpenAI e Ollama](#server-api-openai-e-ollama)
+- [Console didattica](#console-didattica)
 - [Modalità veloce e precisa](#modalità-veloce-e-precisa)
 - [Contesto lungo: compressione della KV e cache su disco](#contesto-lungo-compressione-della-kv-e-cache-su-disco)
 - [Per chi scrive harness](#per-chi-scrive-harness)
@@ -153,6 +154,7 @@ configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pchec
 | `POST /api/chat`, `POST /api/generate` | Ollama: streaming NDJSON, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | metadati Ollama |
 | `GET /v1/inkwell/profile` | profilo misurato e stato attuale, per gli harness |
+| `GET /console` | [console didattica](#console-didattica): routing degli esperti, memoria, scheda video |
 
 Le chiamate ai tool seguono il chat template del modello (`<|content_invoke_tool_json|>`) e diventano tool call OpenAI
 o Ollama; i risultati tornano come messaggi `tool`.
@@ -173,6 +175,40 @@ in `~/.pi/agent/models.json`:
 ```
 
 poi `pi --model inkwell/inkling-2-mini --thinking low`.
+
+## Console didattica
+
+Aprite `http://127.0.0.1:8085/console` (o il link **Console** in alto nella chat) per vedere come lavora l'engine
+mentre risponde. Serve a capire come funziona un modello a esperti (mixture of experts), non solo a tenerlo
+d'occhio.
+
+![La console didattica: il percorso di un token, la mappa del routing, memoria e scheda video](docs/console.png)
+
+- **Il percorso di un token.** Ogni token fa 48 passaggi: i layer 0-5, i layer 6-17 tre volte (il loop), poi i
+  18-23. Sono segnati i passaggi con attenzione globale e quelli con gli esperti in RAM; in modalità token per token
+  sotto ogni passaggio compaiono gli 8 esperti scelti.
+- **Mappa del routing.** Una riga per passaggio, una colonna per esperto (128): quante volte il router ha scelto
+  ciascun esperto, nell'ultima richiesta o dall'ultimo azzeramento, separando prefill e generazione. Ogni layer ha i
+  suoi esperti preferiti, ed è per questo che tenerne solo una parte in VRAM funziona.
+- **Token per token.** La generazione viene rallentata di proposito (una pausa da 0 a 2 s, a scelta) per poterla
+  seguire con gli occhi. Cliccando un token si vedono gli esperti di ogni passaggio e i cinque token successivi tra
+  cui il modello stava scegliendo, con le probabilità.
+- **Prefill e generazione**, con i token/s e una stima della banda di memoria usata, rispetto ai ~420 GB/s misurati
+  su questa scheda.
+- **Memoria**: la VRAM divisa tra pesi, cache KV e altri programmi; gli esperti in RAM e il traffico PCIe che
+  causano.
+- **Scheda video**: carico, potenza, temperatura, frequenze e PCIe, letti dal driver (NVML, caricato all'avvio).
+
+**Costo.** I kernel che registrano il routing entrano nei grafi CUDA solo mentre una console interroga il server
+(negli ultimi 5 s); i grafi vengono registrati di nuovo tra una richiesta e l'altra, quindi il routing compare dalla
+richiesta successiva all'apertura della pagina. Con la console chiusa non cambia nulla. Misurato con la console
+aperta: generazione da 56,1 a 55,7 token/s (-0,7 %, dentro il rumore), lettura del prompt invariata.
+
+| endpoint | note |
+|---|---|
+| `GET /console` | la pagina della console |
+| `GET /v1/inkwell/telemetry?since=N` | tutto ciò che la pagina disegna, in JSON; solo i token successivi a `N` |
+| `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
 
 ## Modalità veloce e precisa
 

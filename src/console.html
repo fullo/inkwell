@@ -204,6 +204,7 @@ function setMode(m, send = true) {
   $("m-tok").classList.toggle("on", m === "token");
   $("delay-l").hidden = m !== "token";
   $("tok-sec").hidden = m !== "token";
+  if (m === "token") { renderTokens(); drawMap(); }
   if (send) post({mode: m});
 }
 $("m-cum").onclick = () => setMode("cumulative");
