@@ -1,26 +1,52 @@
 # Inkwell
 
-**A from-scratch Rust + CUDA inference engine for [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) GGUF models on a single consumer GPU.**
+**Read a whole book or a whole codebase with a local model, on a 16 GB graphics card, and get answers as close as
+possible to the full model.**
 
 *[Leggi in italiano](README.it.md)*
+
+## Why Inkwell exists
+
+Local models are good enough to work on real material: a 300-page book for a course, the sources of an
+application, a long specification. The hard part is not the model, it is the memory. To answer well about a book
+the model has to keep all of it in mind at once, and on a consumer card there is never enough room for both the
+model and that much text. The usual way out is to shrink something: a more compressed model, a shorter window, or
+chunks of the document fed one at a time. Each of these makes the model guess more, and guessing is where
+hallucinations come from.
+
+Inkwell is an inference engine built for this one job, for one model ([Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini))
+on one class of card (NVIDIA RTX 50, 16 GB). Its rule is to spend memory where it costs the least quality:
+
+- **keep the weights in the format the model was released in** (NVFP4) when the conversation fits, so the answers
+  are those of the original model;
+- **compress the conversation's memory before the weights**: the latest 8,192 tokens stay at 8 bits, older ones go to
+  4 bits, and only the 8 of 48 layer visits that look at the whole text keep it;
+- **never read the same book twice**: the state after a long prompt is saved to disk and reloaded in about a second;
+- **switch weights automatically** only when a conversation no longer fits, and tell harnesses how to keep their
+  prompts reusable.
+
+### What that buys, on the same card and the same file as llama.cpp
+
+<!--LC:CHART-->
+
+<!--LC:TABLE-->
+
+The full comparison, including where llama.cpp is faster, is in
+[docs/benchmark.md](docs/benchmark.md#long-context-inkwell-and-llamacpp).
 
 > Inkwell is an independent project. It is not affiliated with or endorsed by Thinking Machines (who built Inkling)
 > or Unsloth (who publish the GGUF quantizations it runs). It was built for and measured on one machine:
 > AMD Ryzen 5 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
 
-![Inkwell and llama.cpp on the same files](docs/speed_vs_llamacpp.png)
+## At a glance
 
-On the same quantized file and the same card, Inkwell:
-
-- generates as fast as llama.cpp on the smaller files and **about 25% faster in precise mode** (39 against 32
-  tokens/s on the official NVFP4 file with 32K tokens in memory); on the smaller files llama.cpp still reads
-  prompts about 1.7 times faster;
-- keeps **256K tokens** of context in 16 GB;
-- has a precise mode within **0.001 nats per token** of the 8-bit reference;
+- keeps **up to about 300K tokens** of context in 16 GB, with recall checked by needle-in-a-haystack tests;
+- has a precise mode within **0.001 nats per token** of the 8-bit reference, and is about 25% faster than
+  llama.cpp on that file (39 against 32 tokens/s with 32K tokens in memory);
+- on the smaller files llama.cpp is faster at raw speed: it reads prompts about 1.7 times faster and generates
+  8-16% faster with a long context ([details](docs/benchmark.md#inkwell-and-llamacpp));
 - has an ultra-fast mode for **12 GB cards** (under 10 GB of VRAM with 32K tokens of context);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code.
-
-Full numbers in [docs/benchmark.md](docs/benchmark.md).
 
 ## Contents
 
