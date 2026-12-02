@@ -52,13 +52,13 @@ leggere quelli della sua macchina.
 
 | modalità | pesi | VRAM | prompt | generazione | stesso token top-1 | ΔNLL |
 |---|---|---|---|---|---|---|
-| precisa | NVFP4 ufficiale | 15,5 GiB | 256 token/s | 39,5 token/s | 97,7% | +0,0015 |
-| veloce | IQ3_XXS | 13,9 GiB | 465 token/s | 55,3 token/s | 96,6% | +0,0048 |
-| ultra-veloce | IQ2_XXS | 9,8 GiB | 470 token/s | 57,0 token/s | 93,4% | +0,0212 |
+| precisa | NVFP4 ufficiale | 15,3 GiB | 522 token/s | 39,5 token/s | 97,5% | +0,0011 |
+| veloce | IQ3_XXS | 13,3 GiB | 897 token/s | 55,6 token/s | 96,6% | +0,0047 |
+| ultra-veloce | IQ2_XXS | 9,8 GiB | 844 token/s | 58,3 token/s | 93,3% | +0,0207 |
 
 - La modalità **precisa** dà le risposte più accurate a circa 40 token/s, con 2 GB del modello letti dalla RAM.
 - La modalità **veloce** è più rapida del 40% e sta tutta nella scheda, al prezzo di 3-4 volte l'errore in più.
-- La modalità **ultra-veloce** è veloce quanto la veloce ma usa 4 GB di VRAM in meno, quindi gira sulle schede da
+- La modalità **ultra-veloce** è veloce quanto la veloce ma usa 3,5 GB di VRAM in meno, quindi gira sulle schede da
   12 GB; il suo errore in più è circa 4 volte quello della veloce. Usatela quando le altre non ci stanno.
 
 ## Inkwell e llama.cpp
@@ -69,54 +69,51 @@ Stessi file, stessa scheda, token/s. Tutti e due con KV q8 (la KV mista predefin
 
 | pesi | prompt (512 token): llama.cpp | Inkwell | generazione, contesto vuoto: llama.cpp | Inkwell | generazione, 32K in memoria: llama.cpp | Inkwell |
 |---|---|---|---|---|---|---|
-| IQ2_XXS | 1740 | 531 | 76,3 | 71,1 | 66,9 | 56,3 |
-| IQ3_XXS | 1927 | 506 | 67,2 | 66,9 | 59,7 | 54,5 |
-| Q4_K_XL (`-ncmoe 8`) | 641 | 247 | 15,6 | 21,7 | 20,9 | 19,4 |
-| NVFP4 ufficiale (`-ncmoe 6`) | 575 | 273 | 33,4 | 48,9 | 31,7 | 39,3 |
+| IQ2_XXS | 1740 | 1014 | 76,3 | 70,9 | 66,9 | 57,6 |
+| IQ3_XXS | 1927 | 1068 | 67,2 | 67,1 | 59,7 | 55,0 |
+| Q4_K_XL (`-ncmoe 8`) | 641 | 410 | 15,6 | 21,9 | 20,9 | 19,7 |
+| NVFP4 ufficiale (`-ncmoe 6`) | 575 | 633 | 33,4 | 48,9 | 31,7 | 39,2 |
 
-- **Modalità precisa: Inkwell è più veloce.** Sul file NVFP4 ufficiale Inkwell genera a 49 token/s con il contesto vuoto e a 39 con 32K token in memoria, llama.cpp a 33 e 32: Inkwell legge gli esperti NVFP4 in modo nativo e ne tiene in RAM solo circa 2 GB. Su Q4_K_XL i due sono vicini (22 contro 16 con il contesto vuoto, 19 contro 21 a 32K).
-- **Modalità veloce e ultra-veloce: più o meno pari, llama.cpp un po' avanti.** Con il contesto vuoto i due generano alla stessa velocità su IQ3_XXS (67 token/s) e entro il 7% su IQ2_XXS; con 32K token in memoria llama.cpp è più veloce del 10-20%.
-- **Lettura dei prompt: llama.cpp è da 2 a 4 volte più veloce** (1.900 contro 500 token/s su IQ3_XXS, 575 contro 273 su NVFP4). I suoi kernel per il prompt usano i tensor core direttamente sui pesi quantizzati; quelli di Inkwell li espandono ancora prima in float a 32 bit. È la cosa principale da migliorare; in pratica la cache su disco la nasconde per i prompt letti più di una volta (un libro, un codice, un system prompt lungo).
+- **Modalità precisa: Inkwell è più veloce.** Sul file NVFP4 ufficiale Inkwell genera a 49 token/s con il contesto vuoto e a 39 con 32K token in memoria, llama.cpp a 33 e 32, e legge anche i prompt un po' più in fretta (633 contro 575): Inkwell legge gli esperti NVFP4 in modo nativo e ne tiene in RAM solo circa 2 GB. Su Q4_K_XL i due generano più o meno alla stessa velocità (22 contro 16 con il contesto vuoto, 20 contro 21 a 32K).
+- **Modalità veloce e ultra-veloce: più o meno pari, llama.cpp un po' avanti.** Con il contesto vuoto i due generano alla stessa velocità su IQ3_XXS (67 token/s) e entro il 7% su IQ2_XXS; con 32K token in memoria llama.cpp è più veloce dell'8-16%.
+- **Lettura dei prompt sui file piccoli: llama.cpp è circa 1,7 volte più veloce** (1.927 contro 1.068 token/s su IQ3_XXS). Dalla 0.4 anche Inkwell moltiplica numeri a 8 bit sui tensor core, e questo ha raddoppiato la velocità dei suoi prompt; i kernel di llama.cpp sono più rifiniti (caricamento asincrono dei pesi nel chip, tile tarate per ogni tipo). La cache su disco nasconde la differenza per i prompt letti più di una volta (un libro, un codice, un system prompt lungo).
 
-Una versione precedente di questa pagina diceva che Inkwell leggeva i prompt 6 volte più in fretta di llama.cpp: quel confronto (78 token/s per llama.cpp) non era misurato con `llama-bench` sulla GPU ed era sbagliato.
+Le versioni prima della 0.4 leggevano i prompt a circa metà della velocità mostrata qui. Una versione precedente di questa pagina diceva che Inkwell leggeva i prompt 6 volte più in fretta di llama.cpp: quel confronto (78 token/s per llama.cpp) non era misurato con `llama-bench` sulla GPU ed era sbagliato.
 
 ## Velocità e memoria, tutte le configurazioni
 
 | pesi | modalità | KV | contesto | prompt (token/s) | generazione (token/s) | VRAM (GiB) | pesi in RAM (GiB) |
 |---|---|---|---|---|---|---|---|
-| NVFP4 ufficiale | precisa | f16 | 32K | 200 | 33,2 | 15,8 | 2,6 |
-| NVFP4 ufficiale | precisa | q8 | 32K | 256 | 39,3 | 15,6 | 1,9 |
-| NVFP4 ufficiale | precisa | mix | 32K | 256 | 39,5 | 15,5 | 1,9 |
-| NVFP4 ufficiale | precisa | q4 | 32K | 257 | 39,8 | 15,4 | 1,9 |
-| NVFP4 ufficiale | precisa | mix | 128K | 192 | 26,8 | 15,7 | 2,6 |
-| Q4_K_XL | precisa (riserva) | f16 | 32K | 180 | 17,8 | 15,2 | 4,6 |
-| Q4_K_XL | precisa (riserva) | q8 | 32K | 214 | 19,4 | 15,4 | 3,9 |
-| Q4_K_XL | precisa (riserva) | mix | 32K | 216 | 19,6 | 15,5 | 3,9 |
-| Q4_K_XL | precisa (riserva) | q4 | 32K | 242 | 20,4 | 15,5 | 3,5 |
-| Q4_K_XL | precisa (riserva) | mix | 128K | 170 | 15,9 | 15,5 | 4,6 |
-| Q4_K_XL | precisa (riserva) | q4 | 128K | 170 | 16,1 | 15,3 | 4,6 |
-| IQ3_XXS | veloce | f16 | 32K | 466 | 49,7 | 14,6 | 0,2 |
-| IQ3_XXS | veloce | q8 | 32K | 462 | 54,5 | 14,6 | 0,2 |
-| IQ3_XXS | veloce | mix | 32K | 465 | 55,3 | 13,9 | 0,2 |
-| IQ3_XXS | veloce | q4 | 32K | 471 | 56,2 | 13,4 | 0,2 |
-| IQ3_XXS | veloce | q8 | 128K | 381 | 36,5 | 15,1 | 0,2 |
-| IQ3_XXS | veloce | mix | 128K | 387 | 37,8 | 14,2 | 0,2 |
-| IQ3_XXS | veloce | q4 | 128K | 388 | 38,5 | 14,1 | 0,2 |
-| IQ3_XXS | veloce | mix | 256K | 314 | 26,7 | 15,3 | 0,2 |
-| IQ3_XXS | veloce | q4 | 256K | 310 | 26,9 | 15,2 | 0,2 |
-| IQ2_XXS | ultra-veloce | f16 | 32K | 478 | 54,0 | 10,4 | 0,2 |
-| IQ2_XXS | ultra-veloce | q8 | 32K | 467 | 56,3 | 9,9 | 0,2 |
-| IQ2_XXS | ultra-veloce | mix | 32K | 470 | 57,0 | 9,8 | 0,2 |
-| IQ2_XXS | ultra-veloce | q4 | 32K | 473 | 57,5 | 9,7 | 0,2 |
-| IQ2_XXS | ultra-veloce | mix | 128K | 385 | 37,9 | 10,7 | 0,2 |
-| IQ2_XXS | ultra-veloce | q4 | 128K | 387 | 39,5 | 10,5 | 0,2 |
-| IQ2_XXS | ultra-veloce | mix | 256K | 312 | 26,5 | 12,8 | 0,2 |
-| IQ2_XXS | ultra-veloce | q4 | 256K | 311 | 27,4 | 12,9 | 0,2 |
+| NVFP4 ufficiale | precisa | f16 | 32K | 442 | 33,6 | 15,2 | 2,6 |
+| NVFP4 ufficiale | precisa | q8 | 32K | 520 | 39,2 | 15,5 | 1,9 |
+| NVFP4 ufficiale | precisa | mix | 32K | 522 | 39,5 | 15,3 | 1,9 |
+| NVFP4 ufficiale | precisa | q4 | 32K | 525 | 39,8 | 15,2 | 1,9 |
+| NVFP4 ufficiale | precisa | mix | 128K | 364 | 26,8 | 15,5 | 2,6 |
+| Q4_K_XL | precisa (riserva) | f16 | 32K | 320 | 18,2 | 15,2 | 4,6 |
+| Q4_K_XL | precisa (riserva) | q8 | 32K | 360 | 19,7 | 15,4 | 3,9 |
+| Q4_K_XL | precisa (riserva) | mix | 32K | 360 | 19,7 | 15,2 | 3,9 |
+| Q4_K_XL | precisa (riserva) | q4 | 32K | 389 | 20,4 | 15,5 | 3,5 |
+| Q4_K_XL | precisa (riserva) | mix | 128K | 277 | 16,0 | 15,7 | 4,6 |
+| Q4_K_XL | precisa (riserva) | q4 | 128K | 278 | 16,1 | 15,3 | 4,6 |
+| IQ3_XXS | veloce | f16 | 32K | 927 | 52,9 | 13,9 | 0,2 |
+| IQ3_XXS | veloce | q8 | 32K | 890 | 55,0 | 13,4 | 0,2 |
+| IQ3_XXS | veloce | mix | 32K | 897 | 55,6 | 13,3 | 0,2 |
+| IQ3_XXS | veloce | q4 | 32K | 906 | 56,1 | 13,2 | 0,2 |
+| IQ3_XXS | veloce | q8 | 128K | 625 | 36,6 | 15,0 | 0,2 |
+| IQ3_XXS | veloce | mix | 128K | 607 | 36,7 | 14,2 | 0,2 |
+| IQ3_XXS | veloce | q4 | 128K | 639 | 38,6 | 14,0 | 0,2 |
+| IQ3_XXS | veloce | mix | 256K | 460 | 26,7 | 15,3 | 0,2 |
+| IQ3_XXS | veloce | q4 | 256K | 462 | 27,1 | 15,2 | 0,2 |
+| IQ2_XXS | ultra-veloce | f16 | 32K | 873 | 55,3 | 10,4 | 0,2 |
+| IQ2_XXS | ultra-veloce | q8 | 32K | 840 | 57,6 | 9,9 | 0,2 |
+| IQ2_XXS | ultra-veloce | mix | 32K | 844 | 58,3 | 9,8 | 0,2 |
+| IQ2_XXS | ultra-veloce | q4 | 32K | 854 | 58,9 | 9,7 | 0,2 |
+| IQ2_XXS | ultra-veloce | mix | 128K | 612 | 39,1 | 10,7 | 0,2 |
+| IQ2_XXS | ultra-veloce | q4 | 128K | 614 | 39,9 | 10,5 | 0,2 |
+| IQ2_XXS | ultra-veloce | mix | 256K | 446 | 27,3 | 11,8 | 0,2 |
+| IQ2_XXS | ultra-veloce | q4 | 256K | 448 | 27,8 | 11,7 | 0,2 |
 
-Le righe NVFP4 ufficiale sono mediane di 3 prove a PC fermo (GPU occupata meno del 5% e VRAM del desktop stabile a
-1,4-1,6 GB per 10 minuti prima di ogni serie). Intervalli: generazione 39,2-39,3, 39,5-39,5, 39,8-39,8 e 26,6-26,8
-token/s, prompt 256, 256-257, 257 e 192 token/s; KV f16 32,0-33,4 e 199-201, misurata in una sessione separata
-alternando UD-Q4_K_XL (17,5, intervallo 16,2-17,6).
+Una prova per configurazione, a PC fermo.
 
 ### Velocità e lunghezza del contesto
 
@@ -144,28 +141,28 @@ la velocità.
 
 | pesi | modalità | KV | stesso token top-1 | ΔNLL medio (nat/token) |
 |---|---|---|---|---|
-| NVFP4 ufficiale | precisa | f16 | 97,6% | +0,0011 |
-| NVFP4 ufficiale | precisa | q8 | 97,6% | +0,0006 |
-| NVFP4 ufficiale | precisa | mix | 97,7% | +0,0015 |
-| NVFP4 ufficiale | precisa | q4 | 97,2% | +0,0022 |
-| Q4_K_XL | precisa (riserva) | f16 | 98,7% | +0,0006 |
-| Q4_K_XL | precisa (riserva) | q8 | 98,6% | +0,0001 |
-| Q4_K_XL | precisa (riserva) | mix | 98,6% | +0,0009 |
-| Q4_K_XL | precisa (riserva) | q4 | 98,1% | +0,0015 |
-| IQ3_XXS | veloce | f16 | 96,6% | +0,0046 |
-| IQ3_XXS | veloce | q8 | 96,6% | +0,0047 |
-| IQ3_XXS | veloce | mix | 96,6% | +0,0048 |
-| IQ3_XXS | veloce | q4 | 96,5% | +0,0063 |
-| IQ2_XXS | ultra-veloce | f16 | 93,4% | +0,0208 |
-| IQ2_XXS | ultra-veloce | q8 | 93,3% | +0,0208 |
-| IQ2_XXS | ultra-veloce | mix | 93,4% | +0,0212 |
-| IQ2_XXS | ultra-veloce | q4 | 93,2% | +0,0221 |
+| NVFP4 ufficiale | precisa | f16 | 97,6% | +0,0008 |
+| NVFP4 ufficiale | precisa | q8 | 97,6% | +0,0018 |
+| NVFP4 ufficiale | precisa | mix | 97,5% | +0,0011 |
+| NVFP4 ufficiale | precisa | q4 | 97,2% | +0,0015 |
+| Q4_K_XL | precisa (riserva) | f16 | 98,4% | +0,0009 |
+| Q4_K_XL | precisa (riserva) | q8 | 98,4% | +0,0005 |
+| Q4_K_XL | precisa (riserva) | mix | 98,4% | +0,0009 |
+| Q4_K_XL | precisa (riserva) | q4 | 98,1% | +0,0013 |
+| IQ3_XXS | veloce | f16 | 96,5% | +0,0046 |
+| IQ3_XXS | veloce | q8 | 96,6% | +0,0044 |
+| IQ3_XXS | veloce | mix | 96,6% | +0,0047 |
+| IQ3_XXS | veloce | q4 | 96,5% | +0,0050 |
+| IQ2_XXS | ultra-veloce | f16 | 93,3% | +0,0211 |
+| IQ2_XXS | ultra-veloce | q8 | 93,4% | +0,0208 |
+| IQ2_XXS | ultra-veloce | mix | 93,3% | +0,0207 |
+| IQ2_XXS | ultra-veloce | q4 | 93,3% | +0,0224 |
 
 ![Qualità di ogni configurazione](quality.png)
 
 - **Q4_K_XL** è in pratica il modello a 8 bit: i suoi esperti sono i pesi NVFP4 originali, più i layer 20-23 in Q8_0.
-- **NVFP4 ufficiale**, che tiene in NVFP4 anche i layer 20-23, costa circa 0,0006 nat per token in più: un quarto di
-  quanto costa IQ3_XXS.
+- **NVFP4 ufficiale**, che tiene in NVFP4 anche i layer 20-23, resta vicino: 97,2-97,6% di token top-1 uguali contro
+  98,1-98,4% di Q4_K_XL, e una perdita in più di 0,0008-0,0018 nat per token, un terzo o meno di quanto costa IQ3_XXS.
 - **IQ3_XXS** costa circa 0,005 nat per token, e la KV a 4 bit aggiunge 0,0015.
 - **IQ2_XXS** costa circa 0,021 nat per token: 4,5 volte IQ3_XXS. Una previsione su 15 è diversa da quella del
   modello a 8 bit (una su 30 per IQ3_XXS, una su 40 per NVFP4). Va bene per chiacchierare e per le bozze; per

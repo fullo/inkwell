@@ -46,6 +46,10 @@ pub struct PBufs {
     sxq: u64,
     sxd: u64,
     sxs: u64,
+    /// int8 activations of a whole chunk for the tensor-core GEMM (quant_q8s): values, scales, sums
+    qx: u64,
+    qxd: u64,
+    qxs: u64,
     cat: u64,
     cg: u64,
     ga: u64,
@@ -97,6 +101,11 @@ impl PBufs {
             vdrafts: alloc(4 * 16)?,
             vout: alloc(4 * 4 * 16)?,
             sxq: alloc(16 * 8 * 4608)?,
+            // the largest GEMM input of a chunk: the expert down projections (k rows per token of n_ff_exp)
+            // or the attention output (n_head * head_dim) or the controller input (2 * n_embd)
+            qx: alloc(PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
+            qxd: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
+            qxs: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
             sxd: alloc(4 * 16 * 8 * 144)?,
             sxs: alloc(4 * 16 * 8 * 144)?,
             cat: f(2 * d)?,
@@ -180,6 +189,56 @@ impl Engine {
                 ],
             );
         }
+        // int8 tensor cores: activations quantized per 32 values, weights expanded to int8 per 16
+        let tc = match w.ty {
+            GgmlType::Q8_0 => "gemmq_q8_0",
+            GgmlType::Q6_K => "gemmq_q6_k",
+            GgmlType::IQ2_XXS => "gemmq_iq2_xxs",
+            GgmlType::IQ2_XS => "gemmq_iq2_xs",
+            GgmlType::IQ2_S => "gemmq_iq2_s",
+            GgmlType::IQ3_XXS => "gemmq_iq3_xxs",
+            GgmlType::IQ4_NL => "gemmq_iq4_nl",
+            GgmlType::IQ4_XS => "gemmq_iq4_xs",
+            GgmlType::NVFP4 => "gemmq_nvfp4",
+            GgmlType::Q2_0 => "gemmq_q2_0",
+            _ => "",
+        };
+        if !tc.is_empty() && w.cols % 64 == 0 && !env_flag("INKWELL_GEMM_F32") {
+            let p = &self.pb;
+            let nx = n.div_ceil(x_div);
+            self.launch("quant_q8s", (1, nx as u32), 256, 0, &[A::P(x), A::P(p.qx), A::P(p.qxd), A::P(p.qxs), A::I(w.cols as i32)])?;
+            let (gz, alist, off) = if grouped { (self.cfg.n_expert as u32, p.alist, p.off) } else { (1, 0, 0) };
+            let ny = if grouped { n / self.cfg.n_expert_used } else { n };
+            // activation rows per CTA: every CTA expands its weight tile once, so wide tiles for the dense
+            // matrices (all the chunk's tokens) and narrower ones for the experts (about 32 tokens each)
+            let qbn = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
+            let bn: usize = if grouped { qbn("INKWELL_QBN_E", 32) } else { qbn("INKWELL_QBN_D", 128) };
+            let bn = [32usize, 64, 128].into_iter().find(|&b| b >= bn.min(ny.next_power_of_two())).unwrap_or(128);
+            let tc = format!("{tc}_{bn}");
+            // grouped: y walks the tiles of the active experts (at most n/bn + one partial tile per expert)
+            let gy = if grouped { (n.div_ceil(bn) + self.cfg.n_expert.min(n)) as u32 } else { ny.div_ceil(bn) as u32 };
+            let _ = gz;
+            return self.launch3(
+                &tc,
+                (w.rows.div_ceil(128) as u32, gy, 1),
+                256,
+                &[
+                    A::P(w.ptr),
+                    A::L(w.mat_stride as i64),
+                    A::I(w.row_bytes as i32),
+                    A::I(w.rows as i32),
+                    A::I(w.cols as i32),
+                    A::P(p.qx),
+                    A::P(p.qxd),
+                    A::I(x_div as i32),
+                    A::P(y),
+                    A::I(n as i32),
+                    A::P(alist),
+                    A::P(off),
+                    A::I(self.cfg.n_expert as i32),
+                ],
+            );
+        }
         let (name, bn) = match w.ty {
             GgmlType::F32 => ("gemm_f32", 64),
             GgmlType::BF16 => ("gemm_bf16", 64),
@@ -198,11 +257,20 @@ impl Engine {
             GgmlType::IQ4_XS => ("gemm_iq4_xs", 64),
             GgmlType::F16 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
         };
-        let (gz, alist, off) = if grouped {
+        let (mut gz, alist, off) = if grouped {
             (self.cfg.n_expert as u32, self.pb.alist, self.pb.off)
         } else {
             (1, 0, 0)
         };
+        // small dense matrices (router, loop controller): split the columns so that every SM has work
+        if !grouped && !env_flag("INKWELL_NO_SPLITK") {
+            let ctas = w.rows.div_ceil(128) * n.div_ceil(bn);
+            let s = (144 / ctas.max(1)).clamp(1, (w.cols / 32).max(1));
+            if s > 1 {
+                gz = s as u32;
+                unsafe { cudarc::driver::result::memset_d8_async(y, 0, 4 * w.rows * n, self.stream.cu_stream()) }?;
+            }
+        }
         let ny = if grouped {
             n / self.cfg.n_expert_used
         } else {

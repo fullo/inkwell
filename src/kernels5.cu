@@ -198,7 +198,15 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
         #pragma unroll
         for (int j = 0; j < CN; ++j) acc[i][j] = 0.0f;
     __syncthreads();
-    for (int k0 = 0; k0 < cols; k0 += GBK) {
+    // dense with gridDim.z > 1: split-K, partial sums added into Y (zeroed by the caller)
+    const bool splitk = !alist && gridDim.z > 1;
+    int kbeg = 0, kend = cols;
+    if (splitk) {
+        int per = ((cols / GBK + gridDim.z - 1) / gridDim.z) * GBK;
+        kbeg = blockIdx.z * per;
+        kend = min(cols, kbeg + per);
+    }
+    for (int k0 = kbeg; k0 < kend; k0 += GBK) {
         // weights: 128 rows x 32 cols = 512 groups of 8, 2 per thread
         for (int gi = threadIdx.x; gi < GBM * (GBK / 8); gi += blockDim.x) {
             int rr = gi >> 2, gg = gi & 3;
@@ -239,7 +247,10 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
         #pragma unroll
         for (int i = 0; i < 8; ++i) {
             int r = r0 + tr * 8 + i;
-            if (r < rows) Y[(long long)a * rows + r] = acc[i][j];
+            if (r < rows) {
+                if (splitk) atomicAdd(&Y[(long long)a * rows + r], acc[i][j]);
+                else Y[(long long)a * rows + r] = acc[i][j];
+            }
         }
     }
 }

@@ -619,6 +619,23 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("pprof") => {
+            // pprof <model> <tokens before>: per-kernel times of one 512-token prefill chunk after that context
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let before: usize = args.get(3).map(|s| s.parse()).transpose()?.unwrap_or(0);
+            let text = eval::corpus(&tok, &PathBuf::from(default_corpus()), before + 1024)?;
+            let toks = tok.encode(&text);
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, before + 2048)?;
+            eng.capture()?;
+            if before > 0 {
+                eng.prefill(&toks[..before])?;
+            }
+            eng.profile_chunk(&toks[before..before + 512])?; // warm-up
+            eng.profile_chunk(&toks[before..before + 512])?;
+            Ok(())
+        }
         Some("profile") => {
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));

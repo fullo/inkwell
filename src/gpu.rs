@@ -27,6 +27,7 @@ const KERNELS9: &str = include_str!("kernels9.cu");
 const KERNELS10: &str = include_str!("kernels10.cu");
 const KERNELS11: &str = include_str!("kernels11.cu");
 const KERNELS12: &str = include_str!("kernels12.cu");
+const KERNELS13: &str = include_str!("kernels13.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -439,7 +440,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -452,7 +453,8 @@ impl Engine {
             KERNELS9,
             KERNELS10,
             KERNELS11,
-            KERNELS12
+            KERNELS12,
+            KERNELS13
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -546,6 +548,36 @@ impl Engine {
             "gemm_iq3_xxs",
             "gemm_iq4_nl",
             "gemm_nvfp4",
+            "gemmq_q8_0_32",
+            "gemmq_q8_0_64",
+            "gemmq_q8_0_128",
+            "gemmq_q6_k_32",
+            "gemmq_q6_k_64",
+            "gemmq_q6_k_128",
+            "gemmq_iq2_xxs_32",
+            "gemmq_iq2_xxs_64",
+            "gemmq_iq2_xxs_128",
+            "gemmq_iq2_xs_32",
+            "gemmq_iq2_xs_64",
+            "gemmq_iq2_xs_128",
+            "gemmq_iq2_s_32",
+            "gemmq_iq2_s_64",
+            "gemmq_iq2_s_128",
+            "gemmq_iq3_xxs_32",
+            "gemmq_iq3_xxs_64",
+            "gemmq_iq3_xxs_128",
+            "gemmq_iq4_nl_32",
+            "gemmq_iq4_nl_64",
+            "gemmq_iq4_nl_128",
+            "gemmq_iq4_xs_32",
+            "gemmq_iq4_xs_64",
+            "gemmq_iq4_xs_128",
+            "gemmq_nvfp4_32",
+            "gemmq_nvfp4_64",
+            "gemmq_nvfp4_128",
+            "gemmq_q2_0_32",
+            "gemmq_q2_0_64",
+            "gemmq_q2_0_128",
             "gemm_q2_0",
             "gemm_iq1_s",
             "gemm_iq4_xs",
