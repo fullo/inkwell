@@ -113,9 +113,12 @@ fn lock() -> std::sync::MutexGuard<'static, Console> {
     console().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a console is watching: the worker records the routing kernels only then.
-pub fn is_open() -> bool {
-    lock().last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR)
+/// Whether a console is watching (the worker records the routing kernels only then), and whether it is in the
+/// token-by-token view (only that one shows the next-token candidates).
+pub fn wanted() -> (bool, bool) {
+    let c = lock();
+    let open = c.last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR);
+    (open, open && c.token_mode)
 }
 
 fn set_phase(c: &mut Console, p: &'static str) {

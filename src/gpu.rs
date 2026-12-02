@@ -398,6 +398,8 @@ pub struct Engine {
     prof: std::cell::RefCell<Option<HashMap<String, (usize, f64)>>>,
     /// telemetry for the teaching console (telemetry.rs); its kernels are recorded only while this is on
     trace_on: bool,
+    /// also the top-5 next tokens (token-by-token view only: one CTA over the whole vocabulary costs a few %)
+    alts_on: bool,
     tr: TraceBufs,
     /// per physical layer: bytes of one expert (gate+up and down), and the part of them kept in pinned host memory
     pub expert_bytes: Vec<usize>,
@@ -1202,6 +1204,7 @@ impl Engine {
             snaps,
             prof: std::cell::RefCell::new(None),
             trace_on: false,
+            alts_on: false,
             tr,
             expert_bytes,
             host_expert_bytes,
@@ -2517,7 +2520,7 @@ impl Engine {
         } else {
             self.mv(&self.output, b.xn, b.logits)?;
         }
-        if self.trace_on {
+        if self.trace_on && self.alts_on {
             self.launch(
                 "top_alts",
                 (1, 1),
@@ -2562,12 +2565,14 @@ impl Engine {
 
     /// Turn the console telemetry on or off. The kernels are part of the CUDA graphs, so the graphs are
     /// recorded again; while it is off, nothing of it runs.
-    pub fn set_trace(&mut self, on: bool) -> Result<()> {
-        if on == self.trace_on {
+    pub fn set_trace(&mut self, on: bool, alts: bool) -> Result<()> {
+        let alts = on && alts;
+        if on == self.trace_on && alts == self.alts_on {
             return Ok(());
         }
         self.stream.synchronize()?;
         self.trace_on = on;
+        self.alts_on = alts;
         self.pgraphs.borrow_mut().clear();
         if self.graph.is_some() {
             self.graph = None;
@@ -2615,14 +2620,17 @@ impl Engine {
         unsafe {
             result::memcpy_dtoh_async(&mut ids, self.tr.ids, cs)?;
             result::memcpy_dtoh_async(&mut w, self.tr.w, cs)?;
-            result::memcpy_dtoh_async(&mut alts, self.tr.alts, cs)?;
+            if self.alts_on {
+                result::memcpy_dtoh_async(&mut alts, self.tr.alts, cs)?;
+            }
         }
         self.stream.synchronize()?;
+        let n_alt = if self.alts_on { 5 } else { 0 };
         Ok(TokenTrace {
             ids,
             w,
-            alt_ids: alts[..5].iter().map(|x| x.to_bits()).collect(),
-            alt_p: alts[5..].to_vec(),
+            alt_ids: alts[..n_alt].iter().map(|x| x.to_bits()).collect(),
+            alt_p: alts[5..5 + n_alt].to_vec(),
         })
     }
 
