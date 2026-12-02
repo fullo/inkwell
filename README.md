@@ -380,8 +380,12 @@ while it answers. It is meant for learning how a mixture-of-experts model runs, 
 
 **Cost.** The routing kernels are recorded into the CUDA graphs only while a console polls the server (in the last
 5 s); the graphs are recorded again between requests, so the routing shows from the request after you open the
-page. With the console closed nothing changes. Measured with the console open: generation 56.1 → 55.7 token/s
-(-0.7 %, within noise), prompt reading unchanged.
+page. The five alternatives of each token are computed only in token-by-token mode. After 30 s without mouse or
+keyboard input the page goes to standby and stops polling (a Resume button brings it back), so a console left open
+costs nothing. With the console closed nothing changes, and the token-by-token pause does not apply either.
+Measured on v0.4.1 (fast mode, median of 3 runs, generation in token/s): closed 55.8, cumulative 55.5 (-0.5 %),
+token by token with no pause 55.9 on a 1,128-token prompt and 41.3 → 40.9 (-1.1 %) on an 18k-token prompt. All
+within run-to-run noise (two closed runs differ by up to 6 %). Prompt reading unchanged.
 
 ## Reference
 
