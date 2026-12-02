@@ -907,7 +907,8 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         }
         let l = cur.as_mut().unwrap();
         // the console's routing kernels go into the graphs only while a console is open
-        if let Err(e) = l.eng.set_trace(crate::telemetry::is_open()) {
+        let (open, alts) = crate::telemetry::wanted();
+        if let Err(e) = l.eng.set_trace(open, alts) {
             eprintln!("console telemetry: {e:#}");
         }
         if let Err(e) = run_job(&l.eng, &tok, &mut l.sess, &job, toks) {

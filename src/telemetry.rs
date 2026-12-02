@@ -113,9 +113,12 @@ fn lock() -> std::sync::MutexGuard<'static, Console> {
     console().lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Whether a console is watching: the worker records the routing kernels only then.
-pub fn is_open() -> bool {
-    lock().last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR)
+/// Whether a console is watching (the worker records the routing kernels only then), and whether it is in the
+/// token-by-token view (only that one shows the next-token candidates).
+pub fn wanted() -> (bool, bool) {
+    let c = lock();
+    let open = c.last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR);
+    (open, open && c.token_mode)
 }
 
 fn set_phase(c: &mut Console, p: &'static str) {
@@ -268,10 +271,12 @@ fn token_text(tok: &crate::tokenizer::Tokenizer, id: u32) -> String {
 }
 
 /// In token-by-token mode, wait between tokens so that a person can follow them (returns early on cancel).
+/// Only while the console is open: a closed or paused page never slows generation.
 pub fn pace(cancel: &AtomicBool) {
     let (on, ms) = {
         let c = lock();
-        (c.token_mode, c.delay_ms)
+        let open = c.last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR);
+        (open && c.token_mode, c.delay_ms)
     };
     if !on || ms == 0 {
         return;

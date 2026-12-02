@@ -66,9 +66,17 @@
   th { color:var(--muted); font-weight:500; }
   .note { font-size:12px; color:var(--muted); }
   .warn { color:var(--ram); }
+  #standby { position:sticky; top:0; z-index:3; display:flex; gap:10px; align-items:center; flex-wrap:wrap;
+             padding:6px 16px; font-size:13px; color:var(--muted); background:var(--card); border-bottom:1px solid var(--line); }
+  #standby[hidden] { display:none; }
+  body.paused main { opacity:.55; }
 </style>
 </head>
 <body>
+<div id="standby" role="status" hidden>
+  <span>In pausa: nessuna interazione da 30 secondi. La telemetria è spenta e il motore va a piena velocità.</span>
+  <button id="resume">Riprendi</button>
+</div>
 <header>
   <h1>Console di Inkwell</h1>
   <span id="phase" class="phase">…</span>
@@ -397,7 +405,25 @@ $("tokens").onclick = ev => {
 };
 let follow = true;
 
+// standby: after 30 s without interaction the page stops asking for data; the server then drops the
+// telemetry kernels (and the token-by-token pause) within 5 s, so a forgotten console costs nothing
+const IDLE_MS = 30000;
+let lastInput = Date.now(), paused = false, pollTimer = null;
+for (const ev of ["pointermove", "pointerdown", "keydown", "wheel", "touchstart"])
+  addEventListener(ev, () => { lastInput = Date.now(); }, {passive: true});
+function pause() {
+  paused = true; clearTimeout(pollTimer);
+  $("standby").hidden = false; document.body.classList.add("paused");
+  $("phase").textContent = "in pausa"; $("phase").className = "phase";
+}
+$("resume").onclick = () => {
+  paused = false; lastInput = Date.now();
+  $("standby").hidden = true; document.body.classList.remove("paused");
+  poll();
+};
+
 async function poll() {
+  if (Date.now() - lastInput > IDLE_MS) { pause(); return; }
   try {
     const r = await fetch("/v1/inkwell/telemetry?since=" + lastSeq);
     T = await r.json();
@@ -413,12 +439,12 @@ async function poll() {
     }
     $("phase").textContent = PHASES[T.state.phase] || T.state.phase;
     $("phase").className = "phase " + T.state.phase;
-    $("model").textContent = `${T.model.name} · modalità ${T.model.mode === "precise" ? "precisa" : "veloce"} · contesto ${fmtN(T.model.max_ctx)}`;
+    $("model").textContent = `${T.model.name} · modalità ${({precise: "precisa", fast: "veloce", ultrafast: "ultra-veloce"})[T.model.mode] || T.model.mode} · contesto ${fmtN(T.model.max_ctx)}`;
     buildPath(); drawMap(); renderTiming(); renderMem(); renderGpu(); renderReqs();
   } catch (e) {
     $("phase").textContent = "server non raggiungibile";
   }
-  setTimeout(poll, mode === "token" ? 250 : 700);
+  if (!paused) pollTimer = setTimeout(poll, mode === "token" ? 250 : 700);
 }
 poll();
 </script>
