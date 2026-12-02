@@ -13,8 +13,8 @@
 Con lo stesso file quantizzato e la stessa scheda, Inkwell:
 
 - genera veloce quanto llama.cpp sui file più piccoli e **circa il 25% più in fretta in modalità precisa** (39 contro
-  32 token/s sul file NVFP4 ufficiale con 32K token in memoria); llama.cpp legge ancora i prompt da 2 a 4 volte più
-  in fretta;
+  32 token/s sul file NVFP4 ufficiale con 32K token in memoria); sui file più piccoli llama.cpp legge ancora i
+  prompt circa 1,7 volte più in fretta;
 - tiene **256K token** di contesto in 16 GB;
 - ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit;
 - ha una modalità ultra-veloce per le **schede da 12 GB** (meno di 10 GB di VRAM con 32K token di contesto);
@@ -264,8 +264,8 @@ riquantizzati da MXFP8 a NVFP4:
 
 - 1,9 GiB in meno;
 - circa il doppio della velocità su una scheda da 16 GB (39,5 contro 19,6 token/s a 32K con la KV mista);
-- una piccola perdita di qualità: stesso token top-1 di UD-Q8_K_XL nel 97,6% dei casi invece del 98,7%, ΔNLL
-  +0,0011 invece di +0,0006.
+- una piccola perdita di qualità: stesso token top-1 di UD-Q8_K_XL nel 97,6% dei casi invece del 98,4% (con KV
+  f16), e più o meno la stessa perdita in più (ΔNLL +0,0008 contro +0,0009).
 
 Servono UD-Q4_K_XL come modello per metadati e tokenizer, i pesi ufficiali (il convertitore legge solo
 `model-00001-of-00001.safetensors`) e un Python con numpy, torch e `gguf`. Quello di Unsloth Studio
@@ -327,7 +327,7 @@ flowchart LR
 - La modalità **ultra-veloce** usa UD-IQ2_XXS (8,5 GB; esperti a circa 2 bit). All'avvio Inkwell controlla la VRAM
   libera: se i pesi veloci, più i buffer e 32K token di KV, non ci stanno, al loro posto vanno i pesi ultra-veloci,
   con il contesto più grande che ci sta (al massimo 256K; `--ctx-ultra-fast` lo fissa). Su una scheda da 16 GB è
-  veloce quanto la modalità veloce (57 token/s a 32K) con 4 GB di VRAM in meno, ma sbaglia di più (una previsione su
+  veloce quanto la modalità veloce (58 token/s a 32K) con 3,5 GB di VRAM in meno, ma sbaglia di più (una previsione su
   15 è diversa da quella del modello a 8 bit, contro una su 30 della veloce), quindi si usa solo se richiesta o
   quando nient'altro ci sta.
 
@@ -427,7 +427,7 @@ Opzioni di `chat` e `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `
 
 Comandi di sviluppo (argomenti posizionali, vedi `src/main.rs`): `ppl` (perplexity teacher-forced su un corpus, con
 accordo top-1 rispetto a un riferimento salvato), `niah` (needle-in-a-haystack), `matrix` (velocità e memoria di una
-configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pcheck` (GPU contro la reference CPU), `ref`
+configurazione), `bench`, `profile`, `pprof` (tempi per kernel di un blocco di prompt da 512 token), `vbench`, `specbench`, `gpu-check` e `pcheck` (GPU contro la reference CPU), `ref`
 (reference CPU), `inspect`, `dequant`.
 
 ### Endpoint HTTP
@@ -459,6 +459,7 @@ configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pchec
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disattivano il graph della generazione, i graph dei blocchi piccoli, il programmatic dependent launch |
 | `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | GEMV per blocchi piccoli disattivata, staging delle righe degli esperti disattivato, righe per CTA |
 | `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | percorsi di codice precedenti, tenuti per i confronti |
+| `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | lettura del prompt: la GEMM in float della 0.3 invece dei tensor core int8, niente split-K per le matrici piccole, righe di attivazioni per tile (esperti, dense) |
 | `INKWELL_KBENCH`, `INKWELL_PPROF` | micro-benchmark dei kernel in `profile` / `vbench` |
 
 ## Per chi scrive harness
@@ -531,10 +532,11 @@ lettura che costa. La velocità viene quindi da tre cose:
   resta mai ferma ad aspettarlo.
 
 Leggere un prompt è diverso: lì tutti i token vengono elaborati insieme, quindi ogni peso letto dalla memoria serve a
-centinaia di token e il limite diventa il calcolo. Qui oggi llama.cpp è da 2 a 4 volte più veloce di Inkwell: i suoi
-kernel per il prompt moltiplicano i pesi compressi direttamente sui tensor core della scheda, mentre Inkwell li espande
-ancora prima in numeri a 32 bit. Inkwell compensa con la cache su disco: un libro o un system prompt lungo si legge
-una volta e poi si ricarica in una frazione di secondo.
+centinaia di token e il limite diventa il calcolo. Tutti e due i motori trasformano i pesi compressi in numeri a 8 bit
+dentro il chip e li moltiplicano sui tensor core della scheda (Inkwell dalla 0.4, che ha raddoppiato la velocità dei
+suoi prompt). Sui file più piccoli llama.cpp è ancora circa 1,7 volte più veloce, con kernel rifiniti negli anni; sul
+file preciso Inkwell è un po' più veloce. La cache su disco nasconde la differenza per il testo letto più di una volta:
+un libro o un system prompt lungo si legge una volta e poi si ricarica in una frazione di secondo.
 
 In generazione, dove il limite è la memoria, Inkwell pareggia llama.cpp sui file piccoli (67 token/s su IQ3_XXS per
 tutti e due, con un contesto corto) ed è più veloce sul file preciso, che legge in modo nativo e che sta meglio nella
@@ -555,10 +557,10 @@ Le scelte di Inkwell, in ordine di importanza:
 
 1. **Usare il formato in cui il modello è stato pubblicato.** Gli esperti di Inkling-2-Mini sono pubblicati in
    NVFP4, un formato a 4 bit con una scala ogni 16 valori. Inkwell esegue NVFP4 in modo nativo, quindi la modalità
-   precisa usa quegli esperti bit per bit, senza un secondo arrotondamento. Risultato: 98,7% di token top-1 uguali e
-   ΔNLL +0,0006 con UD-Q4_K_XL, contro 96,6% e +0,0046 del file a 3 bit. Il
+   precisa usa quegli esperti bit per bit, senza un secondo arrotondamento. Risultato: 98,4% di token top-1 uguali e
+   ΔNLL +0,0009 con UD-Q4_K_XL, contro 96,6% e +0,0046 del file a 3 bit. Il
    [file convertito dai pesi ufficiali](#il-gguf-preciso-dai-pesi-ufficiali) salva in NVFP4 anche gli ultimi quattro
-   layer per stare meglio nella scheda: 97,6% e +0,0011, al doppio della velocità.
+   layer per stare meglio nella scheda: 97,6% e +0,0008, al doppio della velocità.
 2. **Comprimere la memoria prima dei pesi.** La memoria di una conversazione si può tenere a 8 bit, o mista 8/4 bit,
    quasi senza costo (ΔNLL +0,0004 e +0,0005 a 48K token), mentre passare i pesi da 4 a 3 bit costa circa dieci volte
    tanto (+0,0046). Per questo la modalità automatica tiene i pesi precisi e comprime prima la KV; passa a pesi più
@@ -634,15 +636,15 @@ qualità rispetto al modello a 8 bit e un confronto con llama.cpp sugli stessi f
 
 | modalità | pesi | VRAM | prompt | generazione | stesso token top-1 | ΔNLL |
 |---|---|---|---|---|---|---|
-| precisa | NVFP4 ufficiale | 15,5 GiB | 256 token/s | 39,5 token/s | 97,7% | +0,0015 |
-| veloce | IQ3_XXS | 13,9 GiB | 465 token/s | 55,3 token/s | 96,6% | +0,0048 |
-| ultra-veloce | IQ2_XXS | 9,8 GiB | 470 token/s | 57,0 token/s | 93,4% | +0,0212 |
+| precisa | NVFP4 ufficiale | 15,3 GiB | 522 token/s | 39,5 token/s | 97,5% | +0,0011 |
+| veloce | IQ3_XXS | 13,3 GiB | 897 token/s | 55,6 token/s | 96,6% | +0,0047 |
+| ultra-veloce | IQ2_XXS | 9,8 GiB | 844 token/s | 58,3 token/s | 93,3% | +0,0207 |
 
 "Stesso token top-1" è quanto spesso il modello sceglierebbe lo stesso token successivo del riferimento a 8 bit
 (UD-Q8_K_XL); ΔNLL è la sua "sorpresa" in più in nat per token (più basso è meglio). Rispetto a llama.cpp sugli stessi
-file, Inkwell genera alla stessa velocità su IQ3_XXS con un contesto corto (67 token/s), il 10-20% più lentamente su
+file, Inkwell genera alla stessa velocità su IQ3_XXS con un contesto corto (67 token/s), l'8-16% più lentamente su
 IQ3_XXS e IQ2_XXS con 32K token in memoria e circa il 25% più in fretta sul file preciso NVFP4; llama.cpp legge i
-prompt da 2 a 4 volte più in fretta.
+prompt circa 1,7 volte più in fretta su IQ3_XXS e IQ2_XXS, Inkwell un po' più in fretta su NVFP4.
 
 ## Verifiche
 
@@ -661,7 +663,7 @@ prompt da 2 a 4 volte più in fretta.
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
-- Leggere prompt lunghi è da 2 a 4 volte più lento che con llama.cpp (vedi [il confronto](docs/benchmark.it.md#inkwell-e-llamacpp));
+- Sui file più piccoli leggere prompt lunghi è circa 1,7 volte più lento che con llama.cpp (vedi [il confronto](docs/benchmark.it.md#inkwell-e-llamacpp));
   la cache su disco evita di leggere due volte lo stesso prompt.
 - Provato su Windows 11 e su Linux in WSL 2 (Ubuntu 24.04); non ancora su un Linux installato direttamente.
 
