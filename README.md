@@ -630,7 +630,8 @@ context:
 ΔNLL is its extra "surprise" in nats per token (lower is better). Against llama.cpp on the same files, Inkwell
 generates at the same speed on IQ3_XXS with a short context (67 tokens/s), 8-16% slower on IQ3_XXS and IQ2_XXS with
 32K tokens in memory, and about 25% faster on the precise NVFP4 file; llama.cpp reads prompts about 1.7 times faster
-on IQ3_XXS and IQ2_XXS, Inkwell slightly faster on NVFP4.
+on IQ3_XXS and IQ2_XXS, Inkwell slightly faster on NVFP4. Which llama.cpp techniques were tried, adopted or set
+aside is in [What we tried from llama.cpp](docs/benchmark.md#what-we-tried-from-llamacpp).
 
 ## Validation
 
