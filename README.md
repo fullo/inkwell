@@ -8,194 +8,225 @@
 > or Unsloth (who publish the GGUF quantizations it runs). It was built for and measured on one machine:
 > AMD Ryzen 5 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
 
+![Inkwell vs llama.cpp on the same IQ3_XXS file](docs/speed_vs_llamacpp.png)
+
+On the same quantized file and the same card, Inkwell:
+
+- generates as fast as llama.cpp and reads prompts about **6x faster**;
+- keeps **256K tokens** of context in 16 GB;
+- has a precise mode within **0.001 nats per token** of the 8-bit reference;
+- speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code.
+
+Full numbers in [Benchmarks](#benchmarks).
+
+## Contents
+
+- [Recommended setup](#recommended-setup) (start here if you are not a developer)
+- [Installation](#installation)
+- [Troubleshooting](#troubleshooting)
+- [Connecting apps](#connecting-apps): web chat, OpenAI and Ollama clients, Claude Code, pi, Unsloth Studio
+- [Models](#models)
+- [Modes: fast and precise](#modes-fast-and-precise)
+- [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
+- [Teaching console](#teaching-console)
+- [Reference](#reference): commands, options, HTTP endpoints, environment variables
+- [For harness authors](#for-harness-authors)
+- [How it works](#how-it-works)
+- [Benchmarks](#benchmarks)
+- [Validation](#validation)
+- [Limitations](#limitations)
+- [Acknowledgements](#acknowledgements) and [License](#license)
+
+## Recommended setup
+
+If you just want a private assistant on your own PC, this is the setup to copy. Every value below is already the
+default, so you do not need to type any option.
+
+**You need:** Windows 11 (the tested system), an NVIDIA RTX 50-series card with 16 GB (for example the RTX 5060 Ti
+16 GB) with an up-to-date driver, 12 GB of free disk (about 65 GB while you build the precise model), and a
+browser.
+
+| setting | recommended | why |
+|---|---|---|
+| program | the latest [release](https://github.com/fullo/inkwell/releases) | nothing to compile |
+| fast model | `Inkling-2-Mini-UD-IQ3_XXS.gguf` (11.7 GB) | fits entirely in the card, up to 256K tokens of context |
+| precise model | `Inkling-2-Mini-official-NVFP4.gguf` (15.6 GB, [built once](#the-precise-gguf-from-the-official-weights)) | fewer mistakes; optional, skip it to start sooner |
+| mode | automatic | precise for normal conversations, fast when a conversation gets very long |
+| memory compression (`--kv`) | `mix` | almost no quality cost, and it leaves room for longer conversations |
+| reasoning effort | `medium` (use `low` for coding agents) | a good balance between speed and care |
+| address | `http://127.0.0.1:8085` | only your PC can reach it; Ollama, if you have it, keeps its own port |
+
+**Steps:**
+
+1. Follow [Installation](#installation), steps 1-3 (program, NVRTC, models). Step 4 (the precise model) can wait.
+2. Close games, video players and browser tabs with videos: they take graphics memory that Inkwell needs.
+3. Open PowerShell in the Inkwell folder and run `.\inkwell.exe serve`. Wait for `inkwell listening on ...`
+   (about a minute).
+4. Open `http://127.0.0.1:8085` in your browser and start chatting.
+
+To stop it, press `Ctrl+C` in the PowerShell window.
+
+## Installation
+
+The steps below are for Windows; Linux differs only in step 2. On the machine Inkwell was built on: Windows 11,
+RTX 5060 Ti 16 GB (driver 621.24), 48 GB of RAM.
+
+**Requirements**
+
+- An NVIDIA GPU with compute capability 12.0 (RTX 50-series, Blackwell) and a driver with CUDA 13 support
+  (R580 or newer).
+- A 64-bit x86 CPU with AVX2.
+- NVRTC 13, NVIDIA's runtime compiler (step 2). The CUDA Toolkit is **not** needed.
+- Disk: 11.7 GB for the fast mode. The precise mode adds 15.6 GB, plus about 37 GB while you build it (the official
+  weights, 19.5 GB, and UD-Q4_K_XL as a template, 17.6 GB), which you can delete afterwards.
+
+**1. Get the program.** Download the archive for your system from
+[Releases](https://github.com/fullo/inkwell/releases) and unpack it: `inkwell-<version>-x86_64-pc-windows-msvc.zip`
+for Windows, `inkwell-<version>-x86_64-unknown-linux-gnu.tar.gz` for Linux (glibc 2.35 or newer, also under
+WSL 2). Or build it with Rust 1.85 or newer (no CUDA Toolkit needed here either); the program is then
+`target\release\inkwell.exe`:
+
+```powershell
+git clone https://github.com/fullo/inkwell
+cd inkwell
+cargo build --release
+```
+
+`.cargo/config.toml` builds for the Ryzen 5 3600 (`target-cpu=znver2`); on another CPU change or remove that line.
+The published binaries run on any x86-64 CPU with AVX2.
+
+**2. NVRTC.** Inkwell compiles its kernels at startup with NVRTC 13. On Windows it looks for
+`nvrtc64_130_0.dll` on the `PATH`, in the folder named by `INKWELL_CUDA_LIB_DIR`, and in Unsloth Studio's PyTorch
+(`%USERPROFILE%\.unsloth\studio\unsloth_studio\Lib\site-packages\torch\lib`). If you have none of them, install
+NVIDIA's Python wheel and point Inkwell at it:
+
+```powershell
+pip install --target $HOME\nvrtc "nvidia-cuda-nvrtc>=13,<14"
+$env:INKWELL_CUDA_LIB_DIR = "$HOME\nvrtc\nvidia\cu13\bin\x86_64"   # the folder that holds nvrtc64_130_0.dll
+```
+
+On Linux Inkwell loads `libnvrtc.so.13` from the library path (a CUDA 13 install in `/usr/local/cuda` is found) or
+from `INKWELL_CUDA_LIB_DIR`:
+
+```bash
+python3 -m venv ~/nvrtc && ~/nvrtc/bin/pip install "nvidia-cuda-nvrtc>=13,<14"
+export INKWELL_CUDA_LIB_DIR=$(echo ~/nvrtc/lib/python3*/site-packages/nvidia/cu13/lib)
+```
+
+On WSL keep the models on the Linux file system: reading them from `/mnt/c` or `/mnt/f` takes minutes.
+
+**3. Download the models** from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
+into a `models` folder next to where you start Inkwell, for example with the Hugging Face CLI
+(`pip install -U huggingface_hub`):
+
+```powershell
+hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models
+```
+
+With this file alone Inkwell works in fast mode only. A file already in the Hugging Face cache is found without
+copying it (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)).
+
+**4. Build the precise model** (optional, recommended). Download UD-Q4_K_XL and the official weights, then convert
+them as described in [The precise GGUF from the official weights](#the-precise-gguf-from-the-official-weights).
+
+**5. Start the server** from the folder that holds `models`:
+
+```powershell
+.\inkwell.exe serve
+```
+
+It listens on `http://127.0.0.1:8085`, next to Ollama if you have it (Ollama keeps port 11434). It loads the
+precise weights first (about a minute) and prints `inkwell listening on ...` when ready. `--mode fast` or
+`--mode precise` fixes the mode; [Modes](#modes-fast-and-precise) explains the automatic choice.
+
+**6. Check that it works.** Open `http://127.0.0.1:8085` in a browser, or run this in a second PowerShell window:
+
+```powershell
+$body = @{ model = "inkling-2-mini"; max_tokens = 300; reasoning_effort = "low"; messages = @(@{ role = "user"; content = "Say hello in three words." }) } | ConvertTo-Json -Depth 4
+(Invoke-RestMethod -Uri http://127.0.0.1:8085/v1/chat/completions -Method Post -ContentType "application/json" -Body $body).choices[0].message
+```
+
+The answer comes back in `content`, the reasoning in `reasoning_content`. Then [connect your apps](#connecting-apps).
+
+## Troubleshooting
+
+- **Slow generation in precise mode.** The precise weights do not fit in 16 GB: at startup Inkwell prints
+  `weights in RAM (PCIe): N expert tensors, X GiB (free VRAM ...)`. The more VRAM other programs hold, the more
+  experts go to RAM and the slower it gets. Browsers, games and video players hold VRAM; close them, or use
+  `--mode fast`.
+- **It slows down after a while.** Inkwell sizes itself on the VRAM that is free when it starts and leaves almost
+  none. A program that asks for VRAM later forces Windows to move memory around, and speed can drop several times.
+  Close that program and restart the server.
+- **`the model does not fit even with every expert in RAM: lower --ctx`.** Lower `--ctx` / `--ctx-precise`, or
+  use a more compressed `--kv` (`q4`).
+- **NVRTC not found.** The startup stops with an NVRTC error before `kernels compiled in ...`. Set
+  `INKWELL_CUDA_LIB_DIR` to the folder that holds `nvrtc64_130_0.dll` ([step 2](#installation)).
+- **`inkwell.json` ignored.** The file is read from the current folder, and a path with single `\` is invalid
+  JSON: Inkwell then uses the defaults without a warning. Write paths with `/` or with doubled `\`.
+
+## Connecting apps
+
+Inkwell needs no API key: when an app asks for one, any value works.
+
+| app | how to connect |
+|---|---|
+| your browser | `http://127.0.0.1:8085`: chat with streaming, reasoning in a collapsible box, speed statistics |
+| OpenAI-compatible apps (Open WebUI, Continue, the `openai` SDK, ...) | base URL `http://127.0.0.1:8085/v1`, model `inkling-2-mini` |
+| Ollama-compatible apps | host `http://127.0.0.1:8085` |
+| Claude Code | Anthropic API, see below |
+| pi | see below |
+| Unsloth Studio | see below |
+
+**Claude Code** uses the Anthropic Messages API, which Inkwell also exposes (`POST /v1/messages` with streaming,
+thinking and tool use, plus `/v1/messages/count_tokens`). Tested with the real Claude Code: a task that ran Glob,
+then Read, then answered correctly. In PowerShell:
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8085"
+$env:ANTHROPIC_AUTH_TOKEN = "inkwell"   # any value
+$env:ANTHROPIC_API_KEY = ""
+claude
+```
+
+Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn takes about
+45-70 s to read Claude Code's system prompt and tool definitions (about 20K tokens); later turns reuse the cache.
+Text only: images and documents in the messages are ignored.
+
+**[pi](https://github.com/badlogic/pi-mono)**: add to `~/.pi/agent/models.json`
+
+```json
+"inkwell": {
+  "api": "openai-completions",
+  "apiKey": "inkwell",
+  "baseUrl": "http://127.0.0.1:8085/v1",
+  "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
+  "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (Inkwell)", "input": ["text"],
+               "reasoning": true, "contextWindow": 204800, "maxTokens": 16384 }]
+}
+```
+
+then run `pi --model inkwell/inkling-2-mini --thinking low`.
+
+**Unsloth Studio**: in its settings, under **Connections**, add a **Custom** provider (Studio's description: it
+"works with any OpenAI-compatible endpoint") with Base URL `http://127.0.0.1:8085/v1`, then **Add connection** and
+load the models.
+
+Tool calls follow the model's chat template (`<|content_invoke_tool_json|>`) and are returned as OpenAI, Ollama or
+Anthropic tool calls; tool results go back the same way. The full list of endpoints is in
+[Reference](#http-endpoints).
+
+## Models
+
+Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from
+[unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF), in both of Unsloth's layouts
+(`inkling2` and `inkling2_loop`).
+
 Inkling-2-Mini is a 26.4B-parameter mixture-of-experts model (3.4B active, 128 experts, top-8) with an unusual
 architecture: 24 layers of which layers 6-17 run three times per token (48 layer visits), no RoPE (a learned
 relative-position bias instead), short causal convolutions on K, V and the block outputs, attention sinks,
 "attention residuals" (each layer reads a learned mix of earlier blocks) and a low-rank controller that feeds the
 previous loop pass into the next one. Inkwell implements exactly this model, and nothing else, so every kernel is
 specialized for it.
-
-![Inkwell vs llama.cpp on the same IQ3_XXS file](docs/speed_vs_llamacpp.png)
-
-On the same quantized file and the same card, Inkwell generates as fast as llama.cpp and reads prompts about 6x
-faster, it keeps 256K tokens of context in 16 GB, and its precise mode stays within 0.001 nats per token of the
-8-bit reference. Full numbers in [Benchmarks](#benchmarks).
-
-## Contents
-
-- [Quick start](#quick-start)
-- [Setup from scratch (Windows)](#setup-from-scratch-windows)
-- [Models](#models)
-- [Commands and options](#commands-and-options)
-- [Server: OpenAI and Ollama APIs](#server-openai-and-ollama-apis)
-- [Teaching console](#teaching-console)
-- [Modes: fast and precise](#modes-fast-and-precise)
-- [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
-- [For harness authors](#for-harness-authors)
-- [Environment variables](#environment-variables)
-- [How it works](#how-it-works)
-- [Benchmarks](#benchmarks)
-- [Validation](#validation)
-- [Limitations](#limitations)
-- [Acknowledgements](#acknowledgements)
-- [License](#license)
-
-## Quick start
-
-Requirements:
-
-- An NVIDIA GPU with compute capability 12.0 (RTX 50-series, Blackwell) and a driver with CUDA 13 support.
-- A 64-bit x86 CPU with AVX2 (the published binaries; a local build uses `target-cpu=znver2`, see
-  `.cargo/config.toml`).
-- The NVRTC 13 runtime compiler. The CUDA Toolkit is **not** required: Inkwell compiles its kernels at startup with
-  NVRTC, which also ships with PyTorch and in the `nvidia-cuda-nvrtc` Python wheel.
-
-### Prebuilt binaries
-
-Download the archive for your system from [Releases](https://github.com/fullo/inkwell/releases) and unpack it.
-
-**Windows** (`inkwell-<version>-x86_64-pc-windows-msvc.zip`): Inkwell finds `nvrtc64_130_0.dll` on the `PATH`, in
-Unsloth Studio's PyTorch, or in the folder named by `INKWELL_CUDA_LIB_DIR`. Without any of them:
-
-```powershell
-pip install --target $HOME\nvrtc "nvidia-cuda-nvrtc>=13,<14"
-$env:INKWELL_CUDA_LIB_DIR = "$HOME\nvrtc\nvidia\cu13\bin\x86_64"   # the folder that holds nvrtc64_130_0.dll
-.\inkwell.exe serve --model C:\path\to\Inkling-2-Mini-UD-IQ3_XXS.gguf
-```
-
-**Linux** (`inkwell-<version>-x86_64-unknown-linux-gnu.tar.gz`, glibc 2.35 or newer, also works under WSL 2):
-Inkwell loads `libnvrtc.so.13` from the library path (a CUDA 13 install in `/usr/local/cuda` is found) or from
-`INKWELL_CUDA_LIB_DIR`:
-
-```bash
-python3 -m venv ~/nvrtc && ~/nvrtc/bin/pip install "nvidia-cuda-nvrtc>=13,<14"
-export INKWELL_CUDA_LIB_DIR=$(echo ~/nvrtc/lib/python3*/site-packages/nvidia/cu13/lib)
-./inkwell serve --model /path/to/Inkling-2-Mini-UD-IQ3_XXS.gguf
-```
-
-On WSL keep the model on the Linux file system: reading it from `/mnt/c` or `/mnt/f` takes minutes.
-
-### From source
-
-Rust 1.85 or newer; no CUDA toolkit needed to build either.
-
-```powershell
-cargo build --release
-# interactive chat in the terminal
-.\target\release\inkwell.exe chat --effort low
-# server with web GUI, OpenAI and Ollama APIs on http://127.0.0.1:8085
-.\target\release\inkwell.exe serve
-```
-
-## Setup from scratch (Windows)
-
-The full path on the machine Inkwell was built on: Windows 11, RTX 5060 Ti 16 GB (driver 621.24), 48 GB of RAM.
-NVRTC 13 needs a driver with CUDA 13 support (R580 or newer).
-
-**Disk space.** Fast mode only: 11.7 GB. With the precise mode built from the official weights: another 15.6 GB,
-plus about 37 GB while you build it (the official weights, 19.5 GB, and UD-Q4_K_XL as a template, 17.6 GB), which
-you can delete afterwards.
-
-1. **Get the binary**: unpack a [release](https://github.com/fullo/inkwell/releases), or build it with Rust 1.85 or
-   newer (the program is then `target\release\inkwell.exe`):
-
-   ```powershell
-   git clone https://github.com/fullo/inkwell
-   cd inkwell
-   cargo build --release
-   ```
-
-   `.cargo/config.toml` builds for the Ryzen 5 3600 (`target-cpu=znver2`); on another CPU change or remove that line.
-
-2. **NVRTC.** Inkwell compiles its kernels at startup with NVRTC 13 and looks for `nvrtc64_130_0.dll` on the
-   `PATH`, in `INKWELL_CUDA_LIB_DIR`, and in Unsloth Studio's PyTorch
-   (`%USERPROFILE%\.unsloth\studio\unsloth_studio\Lib\site-packages\torch\lib`). If you have none of them, install
-   the `nvidia-cuda-nvrtc` wheel as shown in [Prebuilt binaries](#prebuilt-binaries).
-
-3. **Download the GGUFs** from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
-   into the `models` folder next to where you start Inkwell, for example with the Hugging Face CLI
-   (`pip install -U huggingface_hub`):
-
-   ```powershell
-   hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models
-   hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-Q4_K_XL.gguf --local-dir models
-   ```
-
-   With the fast file alone Inkwell works in fast mode only. A file already in the Hugging Face cache is found
-   without copying it (see [Models](#models)).
-
-4. **Build the precise GGUF** (optional, recommended): download the official weights and convert them, as described
-   in [The precise GGUF from the official weights](#the-precise-gguf-from-the-official-weights). The converter only
-   reads `model-00001-of-00001.safetensors`:
-
-   ```powershell
-   hf download thinkingmachines/Inkling-2-Mini model-00001-of-00001.safetensors --local-dir models\Inkling-2-Mini-official
-   python tools\convert_official.py --official models\Inkling-2-Mini-official --template models\Inkling-2-Mini-UD-Q4_K_XL.gguf --out models\Inkling-2-Mini-official-NVFP4.gguf --verify
-   ```
-
-   Any Python with numpy, torch and `gguf` will do; Unsloth Studio's
-   (`%USERPROFILE%\.unsloth\studio\unsloth_studio\Scripts\python.exe`) has all three. Afterwards
-   `models\Inkling-2-Mini-official` and UD-Q4_K_XL can be deleted: UD-Q4_K_XL is only the fallback when the NVFP4
-   file is missing.
-
-5. **`inkwell.json`** (optional). Without it Inkwell finds the files in `models\` by name. To use other paths, put
-   an `inkwell.json` in the folder you start Inkwell from. It is JSON, so write the paths with `/` or with doubled
-   `\`:
-
-   ```json
-   {
-     "model": "D:/llm/Inkling-2-Mini-UD-IQ3_XXS.gguf",
-     "model_precise": "D:/llm/Inkling-2-Mini-official-NVFP4.gguf"
-   }
-   ```
-
-   `model` is the fast mode, `model_precise` the precise one. The `--model` / `--model-precise` options and the
-   `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` variables take precedence over the file.
-
-6. **Start the server** from that folder:
-
-   ```powershell
-   .\target\release\inkwell.exe serve
-   ```
-
-   It listens on `http://127.0.0.1:8085` and can run next to Ollama, which keeps port 11434. It loads the precise
-   weights first (about a minute) and prints `inkwell listening on ...` when ready. `--mode fast` or
-   `--mode precise` fixes the mode; [Modes](#modes-fast-and-precise) explains the automatic choice.
-
-7. **Connect a client**: the web GUI is at `http://127.0.0.1:8085`, the teaching console at `/console`. OpenAI
-   clients use the base URL `http://127.0.0.1:8085/v1` and Ollama clients the host `http://127.0.0.1:8085`; the
-   configuration for pi, Unsloth Studio and Claude Code is in [Server](#server-openai-and-ollama-apis).
-
-8. **Check that it works** (in a second PowerShell window):
-
-   ```powershell
-   $body = @{ model = "inkling-2-mini"; max_tokens = 300; reasoning_effort = "low"; messages = @(@{ role = "user"; content = "Say hello in three words." }) } | ConvertTo-Json -Depth 4
-   (Invoke-RestMethod -Uri http://127.0.0.1:8085/v1/chat/completions -Method Post -ContentType "application/json" -Body $body).choices[0].message
-   ```
-
-   The answer comes back in `content`, the reasoning in `reasoning_content`.
-
-**Common problems**
-
-- *Slow generation in precise mode.* The precise weights do not fit in 16 GB: at startup Inkwell prints
-  `weights in RAM (PCIe): N expert tensors, X GiB (free VRAM ...)`. The more VRAM other programs hold, the more
-  experts go to RAM and the slower it gets. Browsers, games and video players hold VRAM; close them, or use
-  `--mode fast`.
-- *The desktop takes VRAM after start.* Inkwell sizes itself on the VRAM that is free when it starts and leaves
-  almost none. A program that asks for VRAM later forces Windows to move memory around, and speed can drop several
-  times. Restart the server after closing it.
-- *`the model does not fit even with every expert in RAM: lower --ctx`*: lower `--ctx` / `--ctx-precise`, or use
-  a more compressed `--kv` (`q4`).
-- *NVRTC not found*: the startup stops with an NVRTC error before `kernels compiled in ...`. Set `INKWELL_CUDA_LIB_DIR` to the folder
-  that holds `nvrtc64_130_0.dll` (step 2).
-- *`inkwell.json` ignored*: the file is read from the current folder, and a path with single `\` is invalid JSON.
-  In that case Inkwell uses the defaults without a warning.
-
-## Models
-
-Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from
-[unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF), in both of Unsloth's layouts
-(`inkling2` and `inkling2_loop`):
 
 | file | size | role | fits in 16 GB |
 |---|---|---|---|
@@ -213,144 +244,50 @@ merged GGUFs with these types work. The vision projector (`mmproj`) and the DSpa
 The official checkpoint ([thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini))
 ships the experts of layers 0-19 in NVFP4 and those of layers 20-23 in MXFP8. Unsloth's UD-Q4_K_XL already contains
 the official NVFP4 experts bit for bit (and Q8_0/BF16/F32 copies of everything else), but keeps layers 20-23 in
-Q8_0, 4 GiB that do not fit next to the rest. `tools/convert_official.py` rebuilds the file with those four layers
-requantized from MXFP8 to NVFP4: 1.9 GiB smaller, about twice as fast at 32K on a 16 GB card (33.2 against
-17.5 tokens/s), for a small quality cost (same top-1 token as UD-Q8_K_XL 97.6% of the time instead of 98.7%,
-ΔNLL +0.0011 instead of +0.0006). It needs the official weights, UD-Q4_K_XL as a template for metadata and tokenizer,
-and Python with numpy and torch (`gguf` too for `--verify`):
+Q8_0: 4 GiB that do not fit next to the rest. `tools/convert_official.py` rebuilds the file with those four layers
+requantized from MXFP8 to NVFP4:
 
+- 1.9 GiB smaller;
+- about twice as fast on a 16 GB card (39.5 against 19.6 tokens/s at 32K with the mixed KV);
+- a small quality cost: same top-1 token as UD-Q8_K_XL 97.6% of the time instead of 98.7%, ΔNLL +0.0011 instead
+  of +0.0006.
+
+It needs UD-Q4_K_XL as a template for metadata and tokenizer, the official weights (the converter only reads
+`model-00001-of-00001.safetensors`), and a Python with numpy, torch and `gguf`. Unsloth Studio's
+(`%USERPROFILE%\.unsloth\studio\unsloth_studio\Scripts\python.exe`) has all three.
+
+```powershell
+hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-Q4_K_XL.gguf --local-dir models
+hf download thinkingmachines/Inkling-2-Mini model-00001-of-00001.safetensors --local-dir models\Inkling-2-Mini-official
+python tools\convert_official.py --official models\Inkling-2-Mini-official --template models\Inkling-2-Mini-UD-Q4_K_XL.gguf --out models\Inkling-2-Mini-official-NVFP4.gguf --verify
 ```
-python tools/convert_official.py --official models/Inkling-2-Mini-official --template models/Inkling-2-Mini-UD-Q4_K_XL.gguf --out models/Inkling-2-Mini-official-NVFP4.gguf --verify
-```
 
-It takes a few minutes on a GPU. Tensor mapping, formats and measurements: [docs/official-nvfp4.md](docs/official-nvfp4.md)
-(in Italian).
+It takes a few minutes on a GPU. Afterwards `models\Inkling-2-Mini-official` and UD-Q4_K_XL can be deleted:
+UD-Q4_K_XL is only the fallback when the NVFP4 file is missing. Tensor mapping, formats and measurements:
+[docs/official-nvfp4.md](docs/official-nvfp4.md) (in Italian).
 
-Where Inkwell looks for the weights, in order: the `--model` / `--model-precise` flags, the `INKWELL_MODEL` /
-`INKWELL_MODEL_PRECISE` variables, an `inkwell.json` file in the working directory
-(`{"model": "...", "model_precise": "...", "corpus": "..."}`), the `models/` directory, then the Hugging Face caches
-(`HF_HUB_CACHE`, `HF_HOME/hub`, `~/.cache/huggingface/hub`).
+### Where Inkwell looks for the weights
 
-## Commands and options
+In this order:
 
-| command | what it does |
-|---|---|
-| `inkwell serve` | HTTP server: web GUI, OpenAI and Ollama APIs, automatic modes, disk KV cache |
-| `inkwell chat` | interactive chat in the terminal |
-| `inkwell gen --prompt TEXT` | one answer, with timings |
-| `inkwell tokenize TEXT` | token ids |
+1. the `--model` / `--model-precise` options;
+2. the `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` variables;
+3. an `inkwell.json` file in the folder you start Inkwell from;
+4. the `models/` folder, by file name;
+5. the Hugging Face caches (`HF_HUB_CACHE`, `HF_HOME/hub`, `~/.cache/huggingface/hub`).
 
-Options of `serve`:
-
-| option | default | meaning |
-|---|---|---|
-| `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
-| `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
-| `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
-| `--mode` | `auto` | `auto`, `fast` or `precise` |
-| `--ctx` | `204800` | context of the fast mode, in tokens |
-| `--ctx-precise` | `65536` | context of the precise mode |
-| `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
-| `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
-| `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
-| `--kv-cache-gb` | `40` | disk space of the cache (least recently used files go first); `0` disables it |
-| `--kv-cache-min` | `8192` | prompts shorter than this are not saved |
-| `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see below) |
-
-Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
-0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (0.9), `--think` (show the reasoning), `--system TEXT`
-(chat), `--prompt TEXT` and `--n` (maximum new tokens, gen).
-
-Development commands (positional arguments, see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus,
-with top-1 agreement against a saved reference), `niah` (needle-in-a-haystack), `matrix` (speed and memory of one
-configuration), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` and `pcheck` (GPU against the CPU
-reference), `ref` (CPU reference), `inspect`, `dequant`.
-
-## Server: OpenAI and Ollama APIs
-
-`inkwell serve` runs next to Ollama (which keeps port 11434).
-
-| endpoint | notes |
-|---|---|
-| `GET /` | web GUI: streaming chat, reasoning in a collapsible box, speed statistics |
-| `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tools, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
-| `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
-| `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (for Claude Code): SSE streaming, `thinking`, `tool_use` / `tool_result`; text only |
-| `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
-| `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
-| `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
-| `GET /console` | [teaching console](#teaching-console): expert routing, memory, GPU |
-
-Tool calls follow the model's chat template (`<|content_invoke_tool_json|>`), parsed into OpenAI or Ollama tool
-calls; tool results go back as `tool` messages.
-
-Clients: any OpenAI-compatible client with base URL `http://127.0.0.1:8085/v1` (Open WebUI, Continue, the
-`openai` SDK, ...) or Ollama-compatible client with host `http://127.0.0.1:8085`. For
-[pi](https://github.com/badlogic/pi-mono), add to `~/.pi/agent/models.json`:
+`model` is the fast mode, `model_precise` the precise one. `inkwell.json` is JSON, so write the paths with `/` or
+with doubled `\`:
 
 ```json
-"inkwell": {
-  "api": "openai-completions",
-  "apiKey": "inkwell",
-  "baseUrl": "http://127.0.0.1:8085/v1",
-  "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
-  "models": [{ "id": "inkling-2-mini", "name": "Inkling 2 Mini (Inkwell)", "input": ["text"],
-               "reasoning": true, "contextWindow": 204800, "maxTokens": 16384 }]
+{
+  "model": "D:/llm/Inkling-2-Mini-UD-IQ3_XXS.gguf",
+  "model_precise": "D:/llm/Inkling-2-Mini-official-NVFP4.gguf",
+  "corpus": "D:/llm/corpus.txt"
 }
 ```
 
-then `pi --model inkwell/inkling-2-mini --thinking low`.
-
-**Unsloth Studio** can use Inkwell as a client: in its settings, under **Connections**, add a **Custom** provider
-(Studio's description: it "works with any OpenAI-compatible endpoint") with Base URL `http://127.0.0.1:8085/v1`, then
-**Add connection** and load the models. Inkwell does not check API keys: any value works if one is asked for.
-
-**Claude Code** connects through the Anthropic Messages API that Inkwell also exposes (`POST /v1/messages`, with
-streaming, thinking and tool use, plus `/v1/messages/count_tokens`). Tested with the real Claude Code: a task that ran
-Glob, then Read, then answered correctly. In PowerShell:
-
-```powershell
-$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8085"
-$env:ANTHROPIC_AUTH_TOKEN = "inkwell"   # any value
-$env:ANTHROPIC_API_KEY = ""
-claude
-```
-
-Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn takes about
-45-70 s to read Claude Code's system prompt and tool definitions (about 20K tokens); later turns reuse the cache.
-Text only: images and documents in the messages are ignored.
-
-## Teaching console
-
-Open `http://127.0.0.1:8085/console` (or the **Console** link at the top of the chat) to watch how the engine works
-while it answers. It is meant for learning how a mixture-of-experts model runs, not only for monitoring.
-
-![The teaching console: the path of a token, the expert routing map, memory and GPU](docs/console.png)
-
-- **The path of a token.** Each token goes through 48 visits: layers 0-5, layers 6-17 three times (the loop), then
-  18-23. Visits with global attention and visits whose experts live in RAM are marked; in token-by-token mode each
-  visit lists the 8 experts it chose.
-- **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
-  last request or since the last reset, separately for prefill and generation. Each layer has its favourite experts,
-  which is why keeping only some of them in VRAM works.
-- **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
-  it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
-  their probabilities.
-- **Prefill and generation**, with token/s and an estimate of the memory bandwidth used, against the ~420 GB/s
-  measured on this card.
-- **Memory**: VRAM split into weights, KV cache and other programs; experts in RAM and the PCIe traffic they cause.
-- **GPU**: load, power, temperature, clocks and PCIe, read from the driver (NVML, loaded at run time).
-
-**Cost.** The routing kernels are recorded into the CUDA graphs only while a console polls the server (in the last
-5 s); the graphs are recorded again between requests, so the routing shows from the request after you open the
-page. With the console closed nothing changes. Measured with the console open: generation 56.1 → 55.7 token/s
-(-0.7 %, within noise), prompt reading unchanged.
-
-| endpoint | notes |
-|---|---|
-| `GET /console` | the console page |
-| `GET /v1/inkwell/telemetry?since=N` | everything the page draws, as JSON; tokens newer than `N` only |
-| `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
+(`corpus` is only used by the development commands `ppl`, `niah` and `matrix`.)
 
 ## Modes: fast and precise
 
@@ -364,10 +301,12 @@ flowchart LR
     C[conversation already<br/>running on fast weights] -.stays.-> Q
 ```
 
-The KV cache is compressed before the weights lose precision: the precise mode always uses the compressed KV
-(`--kv`), and only a conversation that does not fit its context moves to the fast weights. A conversation that
-continues on the fast weights stays there. Switching weights frees the VRAM and loads the other file in 15-30 s.
-`inkling-2-mini-fast` and `inkling-2-mini-precise` force a mode.
+- The KV cache is compressed before the weights lose precision: the precise mode always uses the compressed KV
+  (`--kv`), and only a conversation that does not fit its context (65,536 tokens by default) moves to the fast
+  weights.
+- A conversation that continues on the fast weights stays there.
+- Switching weights frees the VRAM and loads the other file in 15-30 s.
+- The model names `inkling-2-mini-fast` and `inkling-2-mini-precise` force a mode.
 
 ## Long context: KV cache compression and the disk cache
 
@@ -401,6 +340,100 @@ flowchart LR
     K -- reload longest prefix --> E[prefill only the new turn]
 ```
 
+## Teaching console
+
+Open `http://127.0.0.1:8085/console` (or the **Console** link at the top of the chat) to watch how the engine works
+while it answers. It is meant for learning how a mixture-of-experts model runs, not only for monitoring.
+
+![The teaching console: the path of a token, the expert routing map, memory and GPU](docs/console.png)
+
+- **The path of a token.** Each token goes through 48 visits: layers 0-5, layers 6-17 three times (the loop), then
+  18-23. Visits with global attention and visits whose experts live in RAM are marked; in token-by-token mode each
+  visit lists the 8 experts it chose.
+- **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
+  last request or since the last reset, separately for prefill and generation. Each layer has its favourite experts,
+  which is why keeping only some of them in VRAM works.
+- **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
+  it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
+  their probabilities.
+- **Prefill and generation**, with token/s and an estimate of the memory bandwidth used, against the ~420 GB/s
+  measured on this card.
+- **Memory**: VRAM split into weights, KV cache and other programs; experts in RAM and the PCIe traffic they cause.
+- **GPU**: load, power, temperature, clocks and PCIe, read from the driver (NVML, loaded at run time).
+
+**Cost.** The routing kernels are recorded into the CUDA graphs only while a console polls the server (in the last
+5 s); the graphs are recorded again between requests, so the routing shows from the request after you open the
+page. With the console closed nothing changes. Measured with the console open: generation 56.1 → 55.7 token/s
+(-0.7 %, within noise), prompt reading unchanged.
+
+## Reference
+
+### Commands
+
+| command | what it does |
+|---|---|
+| `inkwell serve` | HTTP server: web GUI, OpenAI, Ollama and Anthropic APIs, automatic modes, disk KV cache |
+| `inkwell chat` | interactive chat in the terminal |
+| `inkwell gen --prompt TEXT` | one answer, with timings |
+| `inkwell tokenize TEXT` | token ids |
+
+Options of `serve`:
+
+| option | default | meaning |
+|---|---|---|
+| `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
+| `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
+| `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
+| `--mode` | `auto` | `auto`, `fast` or `precise` |
+| `--ctx` | `204800` | context of the fast mode, in tokens |
+| `--ctx-precise` | `65536` | context of the precise mode |
+| `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
+| `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
+| `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
+| `--kv-cache-gb` | `40` | disk space of the cache (least recently used files go first); `0` disables it |
+| `--kv-cache-min` | `8192` | prompts shorter than this are not saved |
+| `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see [For harness authors](#for-harness-authors)) |
+
+Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
+0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (0.9), `--think` (show the reasoning), `--system TEXT`
+(chat), `--prompt TEXT` and `--n` (maximum new tokens, gen).
+
+Development commands (positional arguments, see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus,
+with top-1 agreement against a saved reference), `niah` (needle-in-a-haystack), `matrix` (speed and memory of one
+configuration), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` and `pcheck` (GPU against the CPU
+reference), `ref` (CPU reference), `inspect`, `dequant`.
+
+### HTTP endpoints
+
+| endpoint | notes |
+|---|---|
+| `GET /` | web GUI |
+| `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tools, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
+| `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
+| `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (for Claude Code): SSE streaming, `thinking`, `tool_use` / `tool_result`; text only |
+| `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
+| `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
+| `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
+| `GET /console` | the [teaching console](#teaching-console) |
+| `GET /v1/inkwell/telemetry?since=N` | everything the console draws, as JSON; tokens newer than `N` only |
+| `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
+
+### Environment variables
+
+| variable | meaning |
+|---|---|
+| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_CORPUS` | default paths (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)) |
+| `INKWELL_KV` | KV storage when no `--kv` is given: `f16`, `q8`, `q4`, `mix[:N]` |
+| `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
+| `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
+| `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
+| `INKWELL_CTX` | context of the `bench` command |
+| `INKWELL_SKIP=k1,k2` | skip these kernels (timing ablations: results become garbage) |
+| `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disable the decode graph, the small-batch graphs, programmatic dependent launch |
+| `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | small-batch GEMV off, expert-row staging off, rows per CTA |
+| `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | older code paths, kept for comparisons |
+| `INKWELL_KBENCH`, `INKWELL_PPROF` | kernel micro-benchmarks in `profile` / `vbench` |
+
 ## For harness authors
 
 `GET /v1/inkwell/profile` returns the current mode, the contexts of both modes, the KV storage, the files of the disk
@@ -415,21 +448,9 @@ cache, the measured speeds and costs of every mode on this machine (from `--prof
 5. The model's sampling defaults are temperature 1.0 and top_p 1.0; `reasoning_effort: low` is a good default for
    tool use.
 
-## Environment variables
-
-| variable | meaning |
-|---|---|
-| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_CORPUS` | default paths (see [Models](#models)) |
-| `INKWELL_KV` | KV storage when no `--kv` is given: `f16`, `q8`, `q4`, `mix[:N]` |
-| `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
-| `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
-| `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
-| `INKWELL_CTX` | context of the `bench` command |
-| `INKWELL_SKIP=k1,k2` | skip these kernels (timing ablations: results become garbage) |
-| `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disable the decode graph, the small-batch graphs, programmatic dependent launch |
-| `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | small-batch GEMV off, expert-row staging off, rows per CTA |
-| `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | older code paths, kept for comparisons |
-| `INKWELL_KBENCH`, `INKWELL_PPROF` | kernel micro-benchmarks in `profile` / `vbench` |
+A sample profile, measured on the machine above, is in
+[docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copy it to `inkwell-profile.json` next to the
+binary (or pass `--profile`) after measuring your own machine.
 
 ## How it works
 
@@ -479,12 +500,12 @@ Per token, decoding reads ~2.8 GB of weights. The card reads memory at ~420 GB/s
 
 ## Benchmarks
 
-All numbers from one RTX 5060 Ti 16 GB (Ryzen 5 3600, 48 GB DDR4). Speed: `inkwell matrix` prefills
-the context from a code corpus (the llama.cpp sources), then generates 128 tokens greedily. Quality: `inkwell ppl`,
-teacher-forced over the first 32K tokens of the same corpus, compared token by token with UD-Q8_K_XL and f16 KV.
-The same data, in the format served by `/v1/inkwell/profile`, is in
-[docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copy it to `inkwell-profile.json` next to
-the binary (or pass `--profile`) after measuring your own machine.
+All numbers from one RTX 5060 Ti 16 GB (Ryzen 5 3600, 48 GB DDR4).
+
+- **Speed**: `inkwell matrix` prefills the context from a code corpus (the llama.cpp sources), then generates 128
+  tokens greedily.
+- **Quality**: `inkwell ppl`, teacher-forced over the first 32K tokens of the same corpus, compared token by token
+  with UD-Q8_K_XL and f16 KV.
 
 **Speed and memory with the context filled** (tokens/s; memory in GiB):
 
@@ -520,14 +541,15 @@ includes the embedding table, which always stays in RAM (0.46 GiB in the NVFP4 a
 ![Speed against context length](docs/context_scaling.png)
 
 Generation slows down with context because every token reads the KV of the 8 global-attention visits: at 256K
-that is almost as much data (2.3 GB) as the weights read per token (2.8 GB). Compressing the KV makes long contexts slightly faster, not slower.
+that is almost as much data (2.3 GB) as the weights read per token (2.8 GB). Compressing the KV makes long contexts
+slightly faster, not slower.
 
 ![Fast and precise mode at 32K](docs/modes_32k.png)
 
 The precise weights do not fit in 16 GB: with Q4_K_XL 3.5-4.6 GB of experts stay in RAM and are read over PCIe,
 which costs about two thirds of the generation speed; the official NVFP4 file leaves about 2 GB in RAM and generates
-almost twice as fast. Compressing the KV leaves more VRAM for experts, so in precise mode
-q8/mix KV is both faster and (see below) as accurate as f16.
+almost twice as fast. Compressing the KV leaves more VRAM for experts, so in precise mode q8/mix KV is both faster
+and (see below) as accurate as f16.
 
 **Quality against UD-Q8_K_XL** (32K tokens, lower ΔNLL is better):
 
@@ -548,11 +570,11 @@ q8/mix KV is both faster and (see below) as accurate as f16.
 
 ![Quality of each configuration](docs/quality.png)
 
-Q4_K_XL is practically the 8-bit model (its experts are the original NVFP4 weights, plus layers 20-23 in Q8_0). The
-official NVFP4 file, which also stores layers 20-23 in NVFP4, costs about 0.0006 nats per token more: a quarter of what
-IQ3_XXS costs. IQ3_XXS costs about
-0.005 nats per token, and 4-bit KV adds 0.0015 on top; 8-bit and mixed KV are within measurement noise of f16.
-Long-context recall (needle in a haystack, mixed KV): 3/3 at 32K, 64K and 128K tokens, 1/1 at 256K.
+- Q4_K_XL is practically the 8-bit model: its experts are the original NVFP4 weights, plus layers 20-23 in Q8_0.
+- The official NVFP4 file, which also stores layers 20-23 in NVFP4, costs about 0.0006 nats per token more: a
+  quarter of what IQ3_XXS costs.
+- IQ3_XXS costs about 0.005 nats per token, and 4-bit KV adds 0.0015 on top.
+- 8-bit and mixed KV are within measurement noise of f16.
 
 ## Validation
 
