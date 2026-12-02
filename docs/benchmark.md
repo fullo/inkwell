@@ -76,6 +76,28 @@ Same files, same card, tokens/s. Both with KV q8 (Inkwell's default mixed KV is 
 
 Versions before 0.4 read prompts at about half the speed shown here. An earlier version of this page said that Inkwell read prompts 6 times faster than llama.cpp: that comparison (78 tokens/s for llama.cpp) was not measured with `llama-bench` on the GPU and was wrong.
 
+## What we tried from llama.cpp
+
+To close the gap in reading prompts, these llama.cpp techniques were tried one at a time on the same machine, with
+the IQ3_XXS file unless noted (prompt speed in tokens/s; a 512-token chunk timed kernel by kernel with
+`inkwell pprof`).
+
+| technique | in Inkwell | result |
+|---|---|---|
+| matrix products on the int8 tensor cores, weights decompressed inside the kernel (llama.cpp's MMQ) | **adopted in v0.4** | 512-token prompt 506 → 1,068; quality unchanged within noise |
+| split the columns of the small matrices (router, loop controller) across all the SMs | **adopted in v0.4** | those products 78 → 25 ms per 512-token chunk |
+| MoE grouped by expert, each expert's weights read once per group of tokens (`mul_mat_id`) | already there since v0.1 | launching only the tiles of the active experts: no change |
+| fused FlashAttention on the tensor cores | already there since v0.1 | attention is about 3% of the prompt time; llama.cpp itself gains 52% with it at 4K tokens (1,114 → 1,698) |
+| CUDA graphs for the prompt | not needed | launching the ~1,800 kernels of a chunk costs a few ms out of ~470 |
+| wider tiles (64 or 128 activation rows per tile instead of 32) | tried, not adopted | no gain; the dense products up to 30% slower |
+| double-buffered shared memory, 64-column steps, 8 warps | partly adopted | double buffer alone: no change; 64-column steps and 8 warps: -18% time |
+| one k32 product per scale for the 32-value scale types, products issued together before scaling | tried, not adopted | within ±3% |
+| prompt chunks of 1,024 tokens instead of 512 | **to adopt as an option** | 897 → 991 at 32K on IQ3_XXS, 522 → 602 on NVFP4, same quality, 0.4 GB more VRAM (about 45K tokens less context); llama.cpp gains 14% the same way (`-ub 512` → `1024`: 1,698 → 1,940) |
+
+What is left: on IQ3_XXS and IQ2_XXS llama.cpp still reads prompts about 1.7 times faster. Its kernels load the
+compressed weights into the chip asynchronously and use tile shapes tuned for every quantization type; finding which
+of these matters here needs a kernel profiler (Nsight Compute), which was not available on the test machine.
+
 ## Speed and memory, every configuration
 
 | weights | mode | KV | context | prompt (tokens/s) | generation (tokens/s) | VRAM (GiB) | weights in RAM (GiB) |

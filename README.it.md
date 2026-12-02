@@ -644,7 +644,9 @@ qualità rispetto al modello a 8 bit e un confronto con llama.cpp sugli stessi f
 (UD-Q8_K_XL); ΔNLL è la sua "sorpresa" in più in nat per token (più basso è meglio). Rispetto a llama.cpp sugli stessi
 file, Inkwell genera alla stessa velocità su IQ3_XXS con un contesto corto (67 token/s), l'8-16% più lentamente su
 IQ3_XXS e IQ2_XXS con 32K token in memoria e circa il 25% più in fretta sul file preciso NVFP4; llama.cpp legge i
-prompt circa 1,7 volte più in fretta su IQ3_XXS e IQ2_XXS, Inkwell un po' più in fretta su NVFP4.
+prompt circa 1,7 volte più in fretta su IQ3_XXS e IQ2_XXS, Inkwell un po' più in fretta su NVFP4. Quali tecniche di
+llama.cpp sono state provate, adottate o lasciate da parte è in
+[Cosa abbiamo provato da llama.cpp](docs/benchmark.it.md#cosa-abbiamo-provato-da-llamacpp).
 
 ## Verifiche
 

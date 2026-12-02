@@ -80,6 +80,29 @@ Stessi file, stessa scheda, token/s. Tutti e due con KV q8 (la KV mista predefin
 
 Le versioni prima della 0.4 leggevano i prompt a circa metà della velocità mostrata qui. Una versione precedente di questa pagina diceva che Inkwell leggeva i prompt 6 volte più in fretta di llama.cpp: quel confronto (78 token/s per llama.cpp) non era misurato con `llama-bench` sulla GPU ed era sbagliato.
 
+## Cosa abbiamo provato da llama.cpp
+
+Per ridurre il distacco nella lettura dei prompt abbiamo provato una alla volta queste tecniche di llama.cpp, sulla
+stessa macchina e con il file IQ3_XXS dove non indicato (velocità del prompt in token/s; un blocco da 512 token
+misurato kernel per kernel con `inkwell pprof`).
+
+| tecnica | in Inkwell | risultato |
+|---|---|---|
+| prodotti di matrici sui tensor core int8, pesi decompressi dentro il kernel (gli MMQ di llama.cpp) | **adottata nella 0.4** | prompt da 512 token 506 → 1.068; qualità invariata entro il rumore |
+| colonne delle matrici piccole (router, controller del loop) divise su tutti gli SM | **adottata nella 0.4** | quei prodotti 78 → 25 ms per blocco da 512 token |
+| MoE raggruppato per esperto, i pesi di ogni esperto letti una volta per gruppo di token (`mul_mat_id`) | già presente dalla 0.1 | lanciare solo le tile degli esperti attivi: nessun cambiamento |
+| FlashAttention fusa sui tensor core | già presente dalla 0.1 | l'attenzione è circa il 3% del tempo del prompt; a llama.cpp dà +52% a 4K token (1.114 → 1.698) |
+| CUDA graphs per il prompt | non serve | lanciare i ~1.800 kernel di un blocco costa pochi ms su ~470 |
+| tile più larghe (64 o 128 righe di attivazioni invece di 32) | provata, non adottata | nessun guadagno; i prodotti densi fino al 30% più lenti |
+| memoria condivisa a doppio buffer, passi da 64 colonne, 8 warp | adottata in parte | il doppio buffer da solo: nessun cambiamento; passi da 64 colonne e 8 warp: -18% di tempo |
+| un prodotto k32 per scala per i tipi con una scala ogni 32 valori, prodotti lanciati insieme prima della scala | provata, non adottata | entro ±3% |
+| blocchi di prompt da 1.024 token invece di 512 | **da adottare come opzione** | 897 → 991 a 32K su IQ3_XXS, 522 → 602 su NVFP4, stessa qualità, 0,4 GB di VRAM in più (circa 45K token di contesto in meno); llama.cpp guadagna il 14% allo stesso modo (`-ub 512` → `1024`: 1.698 → 1.940) |
+
+Cosa resta: su IQ3_XXS e IQ2_XXS llama.cpp legge ancora i prompt circa 1,7 volte più in fretta. I suoi kernel
+caricano i pesi compressi nel chip in modo asincrono e usano forme delle tile tarate per ogni tipo di quantizzazione;
+per capire quale di queste cose conta qui serve un profiler dei kernel (Nsight Compute), che sulla macchina di prova
+non c'era.
+
 ## Velocità e memoria, tutte le configurazioni
 
 | pesi | modalità | KV | contesto | prompt (token/s) | generazione (token/s) | VRAM (GiB) | pesi in RAM (GiB) |
