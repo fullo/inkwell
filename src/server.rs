@@ -1011,6 +1011,288 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
     ))
 }
 
+// ------------------------------------------------------------------------------------------------
+// Anthropic Messages API (/v1/messages), for Claude Code and other Anthropic SDK clients
+// ------------------------------------------------------------------------------------------------
+
+/// Anthropic request -> OpenAI-shaped messages and tools for `render`. Tool results keep their tool_use ids, so
+/// `render` finds the tool's name from the matching tool_use of the previous assistant turn.
+fn anthropic_to_openai(body: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
+    let mut msgs = Vec::new();
+    match body.get("system") {
+        Some(Value::String(s)) if !s.is_empty() => msgs.push(json!({"role": "system", "content": s})),
+        Some(v @ Value::Array(_)) => {
+            let t = content_parts(v).join("\n\n");
+            if !t.is_empty() {
+                msgs.push(json!({"role": "system", "content": t}));
+            }
+        }
+        _ => {}
+    }
+    let blocks = |c: &Value| -> Vec<Value> {
+        match c {
+            Value::String(s) => vec![json!({"type": "text", "text": s})],
+            Value::Array(a) => a.clone(),
+            _ => vec![],
+        }
+    };
+    for m in body
+        .get("messages")
+        .and_then(Value::as_array)
+        .ok_or_else(|| anyhow!("missing messages"))?
+    {
+        let role = m.get("role").and_then(Value::as_str).unwrap_or("user");
+        let content = blocks(m.get("content").unwrap_or(&Value::Null));
+        if role == "assistant" {
+            let (mut text, mut thinking, mut calls) = (Vec::new(), String::new(), Vec::new());
+            for b in &content {
+                match b.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text" => text.push(b["text"].as_str().unwrap_or("").to_string()),
+                    "thinking" => thinking += b["thinking"].as_str().unwrap_or(""),
+                    "tool_use" => calls.push(json!({"id": b["id"], "type": "function",
+                        "function": {"name": b["name"], "arguments": b.get("input").cloned().unwrap_or(json!({}))}})),
+                    _ => {}
+                }
+            }
+            let mut a = json!({"role": "assistant", "content": text.join("")});
+            if !thinking.is_empty() {
+                a["reasoning_content"] = json!(thinking);
+            }
+            if !calls.is_empty() {
+                a["tool_calls"] = json!(calls);
+            }
+            msgs.push(a);
+        } else {
+            // user turn: tool results become tool messages, text in between becomes user messages, in order
+            let mut text: Vec<String> = Vec::new();
+            for b in &content {
+                match b.get("type").and_then(Value::as_str).unwrap_or("") {
+                    "text" => text.push(b["text"].as_str().unwrap_or("").to_string()),
+                    "tool_result" => {
+                        if !text.is_empty() {
+                            msgs.push(json!({"role": "user", "content": text.join("\n\n")}));
+                            text.clear();
+                        }
+                        let mut r = content_parts(b.get("content").unwrap_or(&Value::Null)).join("\n");
+                        if b.get("is_error").and_then(Value::as_bool) == Some(true) {
+                            r = format!("Error: {r}");
+                        }
+                        msgs.push(json!({"role": "tool", "tool_call_id": b["tool_use_id"], "content": r}));
+                    }
+                    _ => {} // images and documents are not supported
+                }
+            }
+            if !text.is_empty() {
+                msgs.push(json!({"role": "user", "content": text.join("\n\n")}));
+            }
+        }
+    }
+    let tools = body
+        .get("tools")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter(|t| t.get("input_schema").is_some()) // server tools (web search, ...) have no schema
+        .map(|t| json!({"type": "function", "function": {"name": t["name"],
+            "description": t.get("description").cloned().unwrap_or(json!("")), "parameters": t["input_schema"]}}))
+        .collect();
+    Ok((msgs, tools))
+}
+
+/// Thinking effort from `thinking` ({type: enabled, budget_tokens} / disabled) or `output_config.effort`.
+fn anthropic_effort(body: &Value, default: f32) -> (f32, bool) {
+    if let Some(e) = body.pointer("/output_config/effort") {
+        return (effort_value(Some(e), default), true);
+    }
+    match body.pointer("/thinking/type").and_then(Value::as_str) {
+        Some("disabled") => (0.0, false),
+        Some("enabled") | Some("adaptive") => {
+            let budget = body.pointer("/thinking/budget_tokens").and_then(Value::as_u64).unwrap_or(8000);
+            (if budget >= 16000 { 0.9 } else if budget >= 4000 { 0.7 } else { 0.2 }, true)
+        }
+        // no thinking requested: think at the default level, but do not send the thinking to the client
+        _ => (default, false),
+    }
+}
+
+fn anthropic_stop(reason: &str) -> &'static str {
+    match reason {
+        "tool_calls" => "tool_use",
+        "length" => "max_tokens",
+        _ => "end_turn",
+    }
+}
+
+fn tool_use_id() -> String {
+    static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    format!("toolu_{:016x}{:08x}", random_seed(), N.fetch_add(1, Ordering::Relaxed))
+}
+
+fn anthropic_prompt(ctx: &Ctx, body: &Value) -> Result<(String, bool)> {
+    let (msgs, tools) = anthropic_to_openai(body)?;
+    let (effort, show_thinking) = anthropic_effort(body, ctx.default_effort);
+    Ok((render(&msgs, Some(&tools), effort)?, show_thinking))
+}
+
+/// POST /v1/messages/count_tokens
+fn anthropic_count(ctx: &Ctx, g: &Gguf, body: &Value) -> Result<Value> {
+    static TOK: std::sync::OnceLock<Tokenizer> = std::sync::OnceLock::new();
+    let tok = match TOK.get() {
+        Some(t) => t,
+        None => {
+            let t = Tokenizer::load(g)?;
+            TOK.get_or_init(|| t)
+        }
+    };
+    let (prompt, _) = anthropic_prompt(ctx, body)?;
+    Ok(json!({"input_tokens": tok.encode(&prompt).len()}))
+}
+
+/// POST /v1/messages
+fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+    let (prompt, show_thinking) = anthropic_prompt(ctx, body)?;
+    let p = Params {
+        prompt,
+        model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
+        max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_ctx, |v| v as usize),
+        temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        top_p: body.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        seed: random_seed(),
+        stop: stop_list(body.get("stop_sequences")),
+    };
+    let model = body.get("model").and_then(Value::as_str).unwrap_or(MODEL_NAME).to_string();
+    let id = format!("msg_{:024x}", random_seed());
+    let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
+    let (rx, cancel) = submit(ctx, p);
+    if !stream {
+        let (mut text, mut thinking, mut content) = (String::new(), String::new(), Vec::new());
+        for ev in rx {
+            match ev {
+                Ev::Text(t) => text += &t,
+                Ev::Thinking(t) => thinking += &t,
+                Ev::ToolCall { name, args } => {
+                    content.push(json!({"type": "tool_use", "id": tool_use_id(), "name": name, "input": args}))
+                }
+                Ev::Error(e) => return Err(anyhow!(e)),
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, .. } => {
+                    let mut blocks = Vec::new();
+                    if show_thinking && !thinking.trim().is_empty() {
+                        blocks.push(json!({"type": "thinking", "thinking": thinking.trim(), "signature": "inkwell"}));
+                    }
+                    if !text.trim().is_empty() || content.is_empty() {
+                        blocks.push(json!({"type": "text", "text": text.trim()}));
+                    }
+                    blocks.extend(content);
+                    let v = json!({"id": id, "type": "message", "role": "assistant", "model": model, "content": blocks,
+                        "stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null,
+                        "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens}});
+                    let data = serde_json::to_vec(&v)?;
+                    return Ok(tiny_http::Response::new(
+                        200.into(),
+                        vec![header("Content-Type", "application/json")],
+                        Box::new(std::io::Cursor::new(data)) as Box<dyn Read + Send>,
+                        None,
+                        None,
+                    ));
+                }
+            }
+        }
+        return Err(anyhow!("no result"));
+    }
+    // SSE: message_start, then one content block per run of thinking / text / tool call, message_delta, message_stop
+    let (btx, brx) = channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let ev = |name: &str, v: Value| format!("event: {name}\ndata: {v}\n\n").into_bytes();
+        let start = json!({"type": "message_start", "message": {"id": id, "type": "message", "role": "assistant", "model": model,
+            "content": [], "stop_reason": Value::Null, "stop_sequence": Value::Null,
+            "usage": {"input_tokens": 0, "cache_read_input_tokens": 0, "cache_creation_input_tokens": 0, "output_tokens": 0}}});
+        let mut out = ev("message_start", start);
+        out.extend(ev("ping", json!({"type": "ping"})));
+        if btx.send(out).is_err() {
+            return;
+        }
+        // open block: 0 none, 1 thinking, 2 text
+        let (mut open, mut index) = (0u8, 0usize);
+        let close = |open: &mut u8, index: &mut usize, out: &mut Vec<u8>| {
+            if *open == 1 {
+                out.extend(ev("content_block_delta", json!({"type": "content_block_delta", "index": *index,
+                    "delta": {"type": "signature_delta", "signature": "inkwell"}})));
+            }
+            if *open != 0 {
+                out.extend(ev("content_block_stop", json!({"type": "content_block_stop", "index": *index})));
+                *index += 1;
+                *open = 0;
+            }
+        };
+        let mut any_text = false;
+        for e in rx {
+            let mut out = Vec::new();
+            match e {
+                Ev::Thinking(t) if show_thinking => {
+                    if open != 1 {
+                        close(&mut open, &mut index, &mut out);
+                        out.extend(ev("content_block_start", json!({"type": "content_block_start", "index": index,
+                            "content_block": {"type": "thinking", "thinking": "", "signature": ""}})));
+                        open = 1;
+                    }
+                    out.extend(ev("content_block_delta", json!({"type": "content_block_delta", "index": index,
+                        "delta": {"type": "thinking_delta", "thinking": t}})));
+                }
+                Ev::Thinking(_) => {}
+                Ev::Text(t) => {
+                    // the model often starts its answer with blank lines: do not open a block for them
+                    if open != 2 && t.trim().is_empty() {
+                        continue;
+                    }
+                    if open != 2 {
+                        close(&mut open, &mut index, &mut out);
+                        out.extend(ev("content_block_start", json!({"type": "content_block_start", "index": index,
+                            "content_block": {"type": "text", "text": ""}})));
+                        open = 2;
+                    }
+                    any_text = true;
+                    out.extend(ev("content_block_delta", json!({"type": "content_block_delta", "index": index,
+                        "delta": {"type": "text_delta", "text": t}})));
+                }
+                Ev::ToolCall { name, args } => {
+                    close(&mut open, &mut index, &mut out);
+                    out.extend(ev("content_block_start", json!({"type": "content_block_start", "index": index,
+                        "content_block": {"type": "tool_use", "id": tool_use_id(), "name": name, "input": {}}})));
+                    out.extend(ev("content_block_delta", json!({"type": "content_block_delta", "index": index,
+                        "delta": {"type": "input_json_delta", "partial_json": serde_json::to_string(&args).unwrap_or_default()}})));
+                    out.extend(ev("content_block_stop", json!({"type": "content_block_stop", "index": index})));
+                    index += 1;
+                    any_text = true;
+                }
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, .. } => {
+                    close(&mut open, &mut index, &mut out);
+                    if !any_text {
+                        // an empty answer is still one (empty) text block
+                        out.extend(ev("content_block_start", json!({"type": "content_block_start", "index": index,
+                            "content_block": {"type": "text", "text": ""}})));
+                        out.extend(ev("content_block_stop", json!({"type": "content_block_stop", "index": index})));
+                    }
+                    out.extend(ev("message_delta", json!({"type": "message_delta",
+                        "delta": {"stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null},
+                        "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens}})));
+                    out.extend(ev("message_stop", json!({"type": "message_stop"})));
+                }
+                Ev::Error(msg) => {
+                    out.extend(ev("error", json!({"type": "error", "error": {"type": "api_error", "message": msg}})));
+                }
+            }
+            if !out.is_empty() && btx.send(out).is_err() {
+                break;
+            }
+        }
+    });
+    let reader = ChanReader { rx: brx, buf: Vec::new(), pos: 0, cancel };
+    let hs = vec![header("Content-Type", "text/event-stream"), header("Cache-Control", "no-cache")];
+    Ok(tiny_http::Response::new(200.into(), hs, Box::new(reader) as Box<dyn Read + Send>, None, None))
+}
+
 /// Ollama /api/chat and /api/generate
 fn ollama(
     ctx: &Ctx,
@@ -1253,6 +1535,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}]}),
             )),
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
+            (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?)?,
+            (Post, "/v1/messages/count_tokens") => boxed(json_response(200, &anthropic_count(ctx, g, &parse()?)?)),
             (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
             (Get, "/api/tags") => {
                 let mut fast = model_info(g);
@@ -1283,7 +1567,7 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
         Ok(r) => r,
         Err(e) => {
             let data =
-                serde_json::to_vec(&json!({"error": {"message": format!("{e:#}")}})).unwrap();
+                serde_json::to_vec(&json!({"type": "error", "error": {"type": "invalid_request_error", "message": format!("{e:#}")}})).unwrap();
             tiny_http::Response::new(
                 400.into(),
                 vec![header("Content-Type", "application/json")],
@@ -1333,4 +1617,49 @@ pub fn serve(
         std::thread::spawn(move || handle(&ctx, g, req));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A Claude Code style request: system blocks, a tool, a tool_use turn and its tool_result.
+    #[test]
+    fn anthropic_request_renders_like_openai() {
+        let body = json!({
+            "model": "claude-sonnet-4-5", "max_tokens": 1024,
+            "system": [{"type": "text", "text": "You are a coding agent."}],
+            "tools": [{"name": "Read", "description": "Read a file",
+                       "input_schema": {"type": "object", "properties": {"path": {"type": "string"}}}},
+                      {"type": "web_search_20250305", "name": "web_search"}],
+            "thinking": {"type": "enabled", "budget_tokens": 2000},
+            "messages": [
+                {"role": "user", "content": "Read main.rs"},
+                {"role": "assistant", "content": [
+                    {"type": "thinking", "thinking": "I should read it.", "signature": "x"},
+                    {"type": "tool_use", "id": "toolu_1", "name": "Read", "input": {"path": "main.rs"}}]},
+                {"role": "user", "content": [
+                    {"type": "tool_result", "tool_use_id": "toolu_1", "content": [{"type": "text", "text": "fn main() {}"}]},
+                    {"type": "text", "text": "What does it do?"}]}
+            ]
+        });
+        let (msgs, tools) = anthropic_to_openai(&body).unwrap();
+        assert_eq!(tools.len(), 1, "server tools without a schema are dropped");
+        let (effort, show) = anthropic_effort(&body, 0.7);
+        assert!(show && (effort - 0.2).abs() < 1e-6);
+        let a = render(&msgs, Some(&tools), effort).unwrap();
+        let openai = json!([
+            {"role": "system", "content": "You are a coding agent."},
+            {"role": "user", "content": "Read main.rs"},
+            {"role": "assistant", "content": "", "reasoning_content": "I should read it.",
+             "tool_calls": [{"id": "call_1", "type": "function", "function": {"name": "Read", "arguments": "{\"path\":\"main.rs\"}"}}]},
+            {"role": "tool", "tool_call_id": "call_1", "content": "fn main() {}"},
+            {"role": "user", "content": "What does it do?"}
+        ]);
+        let otools = vec![json!({"type": "function", "function": {"name": "Read", "description": "Read a file",
+            "parameters": {"type": "object", "properties": {"path": {"type": "string"}}}}})];
+        let b = render(openai.as_array().unwrap(), Some(&otools), 0.2).unwrap();
+        assert_eq!(a, b);
+        assert!(a.contains("<|message_tool|>Read<|content_text|>fn main() {}"));
+    }
 }
