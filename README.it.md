@@ -388,8 +388,13 @@ d'occhio.
 
 **Costo.** I kernel che registrano il routing entrano nei grafi CUDA solo mentre una console interroga il server
 (negli ultimi 5 s); i grafi vengono registrati di nuovo tra una richiesta e l'altra, quindi il routing compare dalla
-richiesta successiva all'apertura della pagina. Con la console chiusa non cambia nulla. Misurato con la console
-aperta: generazione da 56,1 a 55,7 token/s (-0,7 %, dentro il rumore), lettura del prompt invariata.
+richiesta successiva all'apertura della pagina. Le cinque alternative di ogni token si calcolano solo nella modalità
+token per token. Dopo 30 s senza mouse né tastiera la pagina va in pausa e smette di interrogare il server (il
+pulsante Riprendi la riattiva), quindi una console dimenticata aperta non costa nulla. Con la console chiusa non
+cambia nulla, e non si applica nemmeno la pausa tra i token. Misurato sulla v0.4.1 (modalità veloce, mediana di 3
+prove, generazione in token/s): chiusa 55,8, cumulata 55,5 (-0,5 %), token per token senza pausa 55,9 con un prompt
+di 1.128 token; da 41,3 a 40,9 (-1,1 %) con un prompt di 18 mila token. Tutto dentro il rumore tra una prova e
+l'altra (due prove a console chiusa differiscono fino al 6 %). Lettura del prompt invariata.
 
 ## Riferimento
 
