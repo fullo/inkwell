@@ -413,7 +413,7 @@ async function poll() {
     }
     $("phase").textContent = PHASES[T.state.phase] || T.state.phase;
     $("phase").className = "phase " + T.state.phase;
-    $("model").textContent = `${T.model.name} · modalità ${T.model.mode === "precise" ? "precisa" : "veloce"} · contesto ${fmtN(T.model.max_ctx)}`;
+    $("model").textContent = `${T.model.name} · modalità ${({precise: "precisa", fast: "veloce", ultrafast: "ultra-veloce"})[T.model.mode] || T.model.mode} · contesto ${fmtN(T.model.max_ctx)}`;
     buildPath(); drawMap(); renderTiming(); renderMem(); renderGpu(); renderReqs();
   } catch (e) {
     $("phase").textContent = "server non raggiungibile";
