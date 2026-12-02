@@ -117,6 +117,7 @@ fn tables_cuda() -> String {
     s += &arr("IQ3XXS_GRID", "unsigned int", &IQ3XXS_GRID, false);
     s += &arr("KVALUES_IQ4NL", "signed char", &KVALUES_IQ4NL, false);
     s += &arr("KVALUES_FP4", "signed char", &KVALUES_FP4, false);
+    s += &arr("IQ1S_GRID", "unsigned long long", &IQ1S_GRID, true);
     s
 }
 
@@ -201,6 +202,12 @@ impl Drop for Engine {
     }
 }
 
+/// Free VRAM of device 0 in bytes (a short-lived context; used to pick the weights before loading them).
+pub fn free_vram() -> Result<usize> {
+    let ctx = CudaContext::new(0)?;
+    Ok(ctx.mem_get_info()?.0)
+}
+
 /// type codes of the device-side dequantizers (enum in kernels.cu)
 fn type_code(t: GgmlType) -> i32 {
     match t {
@@ -211,7 +218,16 @@ fn type_code(t: GgmlType) -> i32 {
         GgmlType::Q4_K => 4,
         GgmlType::Q5_K => 5,
         GgmlType::Q6_K => 6,
-        _ => -1,
+        GgmlType::IQ2_XXS => 7,
+        GgmlType::IQ2_XS => 8,
+        GgmlType::IQ2_S => 9,
+        GgmlType::IQ3_XXS => 10,
+        GgmlType::IQ4_NL => 11,
+        GgmlType::NVFP4 => 12,
+        GgmlType::Q2_0 => 13,
+        GgmlType::IQ1_S => 14,
+        GgmlType::IQ4_XS => 15,
+        GgmlType::Other(_) => -1,
     }
 }
 
@@ -463,6 +479,9 @@ impl Engine {
             "gemv_iq3_xxs",
             "gemv_iq4_nl",
             "gemv_nvfp4",
+            "gemv_q2_0",
+            "gemv_iq1_s",
+            "gemv_iq4_xs",
             "embed_q4k",
             "rmsnorm",
             "mix",
@@ -492,12 +511,18 @@ impl Engine {
             "moe_q8_iq3_xxs",
             "moe_q8_nvfp4",
             "moe_q8_iq4_nl",
+            "moe_q8_q2_0",
+            "moe_q8_iq1_s",
+            "moe_q8_iq4_xs",
             "moe_q8s_iq2_xxs",
             "moe_q8s_iq2_xs",
             "moe_q8s_iq2_s",
             "moe_q8s_iq3_xxs",
             "moe_q8s_nvfp4",
             "moe_q8s_iq4_nl",
+            "moe_q8s_q2_0",
+            "moe_q8s_iq1_s",
+            "moe_q8s_iq4_xs",
             "readbw",
             "quant_q8s",
             "gemv_qmulti",
@@ -521,6 +546,9 @@ impl Engine {
             "gemm_iq3_xxs",
             "gemm_iq4_nl",
             "gemm_nvfp4",
+            "gemm_q2_0",
+            "gemm_iq1_s",
+            "gemm_iq4_xs",
             "conv_b",
             "qkvr_post_b",
             "attn_b",
@@ -602,6 +630,21 @@ impl Engine {
             "gemvt_nvfp4_4",
             "gemvt_nvfp4_8",
             "gemvt_nvfp4_16",
+            "gemvt_q2_0_1",
+            "gemvt_q2_0_2",
+            "gemvt_q2_0_4",
+            "gemvt_q2_0_8",
+            "gemvt_q2_0_16",
+            "gemvt_iq1_s_1",
+            "gemvt_iq1_s_2",
+            "gemvt_iq1_s_4",
+            "gemvt_iq1_s_8",
+            "gemvt_iq1_s_16",
+            "gemvt_iq4_xs_1",
+            "gemvt_iq4_xs_2",
+            "gemvt_iq4_xs_4",
+            "gemvt_iq4_xs_8",
+            "gemvt_iq4_xs_16",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -995,14 +1038,9 @@ impl Engine {
                 let mut cta = 0usize;
                 let mut maxc = 0usize;
                 for (wt, x, y) in list {
-                    let code: u64 = match wt.ty {
-                        GgmlType::F32 => 0,
-                        GgmlType::BF16 => 2,
-                        GgmlType::Q8_0 => 3,
-                        GgmlType::Q4_K => 4,
-                        GgmlType::Q5_K => 5,
-                        GgmlType::Q6_K => 6,
-                        t => bail!("gemv_multi: unsupported type {t:?}"),
+                    let code: u64 = match type_code(wt.ty) {
+                        -1 => bail!("gemv_multi: unsupported type {:?}", wt.ty),
+                        c => c as u64,
                     };
                     tab.extend([
                         wt.ptr,
@@ -1039,7 +1077,7 @@ impl Engine {
                     GgmlType::Q4_K => 4,
                     GgmlType::Q5_K => 5,
                     GgmlType::Q6_K => 6,
-                    t => bail!("gemv_qmulti: unsupported type {t:?}"),
+                    _ => return Ok((0, 0, 0)),
                 };
                 tab.extend([
                     wt.ptr,
@@ -1487,6 +1525,9 @@ impl Engine {
             GgmlType::IQ3_XXS => "gemv_iq3_xxs",
             GgmlType::IQ4_NL => "gemv_iq4_nl",
             GgmlType::NVFP4 => "gemv_nvfp4",
+            GgmlType::Q2_0 => "gemv_q2_0",
+            GgmlType::IQ1_S => "gemv_iq1_s",
+            GgmlType::IQ4_XS => "gemv_iq4_xs",
             GgmlType::Other(t) => bail!("no gemv for type {t}"),
         };
         // enough CTAs to fill the 36 SMs: small matrices get fewer rows per CTA
@@ -2250,6 +2291,9 @@ impl Engine {
                 GgmlType::IQ3_XXS => "moe_q8_iq3_xxs",
                 GgmlType::NVFP4 => "moe_q8_nvfp4",
                 GgmlType::IQ4_NL => "moe_q8_iq4_nl",
+                GgmlType::Q2_0 => "moe_q8_q2_0",
+                GgmlType::IQ1_S => "moe_q8_iq1_s",
+                GgmlType::IQ4_XS => "moe_q8_iq4_xs",
                 _ => "",
             })
         };

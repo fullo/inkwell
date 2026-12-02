@@ -8,16 +8,18 @@
 > or Unsloth (who publish the GGUF quantizations it runs). It was built for and measured on one machine:
 > AMD Ryzen 5 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
 
-![Inkwell vs llama.cpp on the same IQ3_XXS file](docs/speed_vs_llamacpp.png)
+![Inkwell and llama.cpp on the same files](docs/speed_vs_llamacpp.png)
 
 On the same quantized file and the same card, Inkwell:
 
-- generates as fast as llama.cpp and reads prompts about **6x faster**;
+- generates as fast as llama.cpp on the smaller files and **about 25% faster in precise mode** (39 against 32
+  tokens/s on the official NVFP4 file with 32K tokens in memory); llama.cpp still reads prompts 2-4 times faster;
 - keeps **256K tokens** of context in 16 GB;
 - has a precise mode within **0.001 nats per token** of the 8-bit reference;
+- has an ultra-fast mode for **12 GB cards** (under 10 GB of VRAM with 32K tokens of context);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code.
 
-Full numbers in [Benchmarks](#benchmarks).
+Full numbers in [docs/benchmark.md](docs/benchmark.md).
 
 ## Contents
 
@@ -26,11 +28,12 @@ Full numbers in [Benchmarks](#benchmarks).
 - [Troubleshooting](#troubleshooting)
 - [Connecting apps](#connecting-apps): web chat, OpenAI and Ollama clients, Claude Code, pi, Unsloth Studio
 - [Models](#models)
-- [Modes: fast and precise](#modes-fast-and-precise)
+- [Modes: precise, fast and ultra-fast](#modes-precise-fast-and-ultra-fast)
 - [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
 - [Teaching console](#teaching-console)
 - [Reference](#reference): commands, options, HTTP endpoints, environment variables
 - [For harness authors](#for-harness-authors)
+- [Why it is accurate and fast](#why-it-is-accurate-and-fast): the ideas behind Inkwell, in plain words
 - [How it works](#how-it-works)
 - [Benchmarks](#benchmarks)
 - [Validation](#validation)
@@ -50,6 +53,7 @@ browser.
 |---|---|---|
 | program | the latest [release](https://github.com/fullo/inkwell/releases) | nothing to compile |
 | fast model | `Inkling-2-Mini-UD-IQ3_XXS.gguf` (11.7 GB) | fits entirely in the card, up to 256K tokens of context |
+| on a 12 GB card | `Inkling-2-Mini-UD-IQ2_XXS.gguf` (8.5 GB) instead | it takes the place of the fast model by itself |
 | precise model | `Inkling-2-Mini-official-NVFP4.gguf` (15.6 GB, [built once](#the-precise-gguf-from-the-official-weights)) | fewer mistakes; optional, skip it to start sooner |
 | mode | automatic | precise for normal conversations, fast when a conversation gets very long |
 | memory compression (`--kv`) | `mix` | almost no quality cost, and it leaves room for longer conversations |
@@ -123,7 +127,9 @@ into a `models` folder next to where you start Inkwell, for example with the Hug
 hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models
 ```
 
-With this file alone Inkwell works in fast mode only. A file already in the Hugging Face cache is found without
+With this file alone Inkwell works in fast mode only. On a 12 GB card download
+`Inkling-2-Mini-UD-IQ2_XXS.gguf` (8.5 GB) instead: when the fast weights do not fit in the free VRAM, Inkwell uses
+it in their place ([ultra-fast mode](#modes-precise-fast-and-ultra-fast)). A file already in the Hugging Face cache is found without
 copying it (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)).
 
 **4. Build the precise model** (optional, recommended). Download UD-Q4_K_XL and the official weights, then convert
@@ -137,7 +143,8 @@ them as described in [The precise GGUF from the official weights](#the-precise-g
 
 It listens on `http://127.0.0.1:8085`, next to Ollama if you have it (Ollama keeps port 11434). It loads the
 precise weights first (about a minute) and prints `inkwell listening on ...` when ready. `--mode fast` or
-`--mode precise` fixes the mode; [Modes](#modes-fast-and-precise) explains the automatic choice.
+`--mode precise` (or `--mode ultra_fast`) fixes the mode; [Modes](#modes-precise-fast-and-ultra-fast) explains
+the automatic choice.
 
 **6. Check that it works.** Open `http://127.0.0.1:8085` in a browser, or run this in a second PowerShell window:
 
@@ -233,10 +240,12 @@ specialized for it.
 | `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.7 GB | **fast** mode | yes, with ~2 GB left for the KV cache |
 | `Inkling-2-Mini-official-NVFP4.gguf` | 15.6 GB | **precise** mode: every expert in NVFP4, built from the official weights (see below) | no: 2-3 GB of experts stay in RAM |
 | `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | precise mode if the file above is missing: the same weights, but experts of layers 20-23 in Q8_0 | no: 3-5 GB of experts stay in RAM |
+| `Inkling-2-Mini-UD-IQ2_XXS.gguf` | 8.5 GB | **ultra-fast** mode, for 12 GB cards (experts at about 2 bits) | yes, with room for 256K tokens |
 | `Inkling-2-Mini-UD-Q8_K_XL.gguf` | 22.9 GB | quality reference | no |
 
-Supported tensor types: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, NVFP4.
-Smaller Unsloth quantizations (IQ1_S, IQ4_XS, MXFP4, ...) are not supported. Fine-tunes exported by Unsloth as
+Supported tensor types: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL,
+IQ4_XS, NVFP4 and Q2_0 (Unsloth's 2-bit type: 64 values in 18 bytes). MXFP4 and the 1-bit types other than IQ1_S
+are not supported. Fine-tunes exported by Unsloth as
 merged GGUFs with these types work. The vision projector (`mmproj`) and the DSpark draft model are not used.
 
 ### The precise GGUF from the official weights
@@ -270,13 +279,13 @@ UD-Q4_K_XL is only the fallback when the NVFP4 file is missing. Tensor mapping, 
 
 In this order:
 
-1. the `--model` / `--model-precise` options;
-2. the `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` variables;
+1. the `--model` / `--model-precise` / `--model-ultra-fast` options;
+2. the `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` / `INKWELL_MODEL_ULTRA_FAST` variables;
 3. an `inkwell.json` file in the folder you start Inkwell from;
 4. the `models/` folder, by file name;
 5. the Hugging Face caches (`HF_HUB_CACHE`, `HF_HOME/hub`, `~/.cache/huggingface/hub`).
 
-`model` is the fast mode, `model_precise` the precise one. `inkwell.json` is JSON, so write the paths with `/` or
+`model` is the fast mode, `model_precise` the precise one, `model_ultra_fast` the ultra-fast one. `inkwell.json` is JSON, so write the paths with `/` or
 with doubled `\`:
 
 ```json
@@ -289,7 +298,7 @@ with doubled `\`:
 
 (`corpus` is only used by the development commands `ppl`, `niah` and `matrix`.)
 
-## Modes: fast and precise
+## Modes: precise, fast and ultra-fast
 
 Only one set of weights fits in VRAM at a time. With the model name `inkling-2-mini` the server chooses:
 
@@ -297,7 +306,9 @@ Only one set of weights fits in VRAM at a time. With the model name `inkling-2-m
 flowchart LR
     R[request] --> F{prompt + max_tokens<br/>fits ctx-precise?}
     F -- yes --> P[precise: official NVFP4<br/>experts in NVFP4, part in RAM<br/>KV compressed first]
-    F -- no --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>up to ~300K tokens]
+    F -- no --> V{fast weights fit<br/>in free VRAM?}
+    V -- yes --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>up to ~300K tokens]
+    V -- no --> U[ultra-fast: UD-IQ2_XXS<br/>8.5 GB, for 12 GB cards]
     C[conversation already<br/>running on fast weights] -.stays.-> Q
 ```
 
@@ -306,7 +317,12 @@ flowchart LR
   weights.
 - A conversation that continues on the fast weights stays there.
 - Switching weights frees the VRAM and loads the other file in 15-30 s.
-- The model names `inkling-2-mini-fast` and `inkling-2-mini-precise` force a mode.
+- The model names `inkling-2-mini-fast`, `inkling-2-mini-precise` and `inkling-2-mini-ultra-fast` force a mode.
+- **Ultra-fast** runs UD-IQ2_XXS (8.5 GB; experts at about 2 bits). At startup Inkwell checks the free VRAM: if
+  the fast weights plus buffers and 32K tokens of KV do not fit, the ultra-fast weights take their place, with the
+  largest context that fits (at most 256K; `--ctx-ultra-fast` sets it). On a 16 GB card it is as fast as the fast
+  mode (57 tokens/s at 32K) with 4 GB less VRAM, but it makes more mistakes (one prediction in 15 differs from the
+  8-bit model, against one in 30 for the fast mode), so it is only used when asked for or when nothing else fits.
 
 ## Long context: KV cache compression and the disk cache
 
@@ -384,9 +400,11 @@ Options of `serve`:
 | `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
 | `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
 | `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
-| `--mode` | `auto` | `auto`, `fast` or `precise` |
+| `--model-ultra-fast` | auto-discovered IQ2_XXS | weights of the ultra-fast mode (used when the fast ones do not fit) |
+| `--mode` | `auto` | `auto`, `fast`, `precise` or `ultra_fast` |
 | `--ctx` | `204800` | context of the fast mode, in tokens |
 | `--ctx-precise` | `65536` | context of the precise mode |
+| `--ctx-ultra-fast` | what fits, at most 262144 | context of the ultra-fast mode |
 | `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
 | `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
@@ -409,7 +427,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 |---|---|
 | `GET /` | web GUI |
 | `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tools, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
-| `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
+| `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise`, `inkling-2-mini-ultra-fast` |
 | `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (for Claude Code): SSE streaming, `thinking`, `tool_use` / `tool_result`; text only |
 | `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
@@ -422,7 +440,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 
 | variable | meaning |
 |---|---|
-| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_CORPUS` | default paths (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)) |
+| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_MODEL_ULTRA_FAST`, `INKWELL_CORPUS` | default paths (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)) |
 | `INKWELL_KV` | KV storage when no `--kv` is given: `f16`, `q8`, `q4`, `mix[:N]` |
 | `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
@@ -436,7 +454,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 
 ## For harness authors
 
-`GET /v1/inkwell/profile` returns the current mode, the contexts of both modes, the KV storage, the files of the disk
+`GET /v1/inkwell/profile` returns the current mode, the context of every mode, the KV storage, the files of the disk
 cache, the measured speeds and costs of every mode on this machine (from `--profile`), and these rules:
 
 1. Put stable content first (system prompt, memory files, the book) and append new turns at the end: the prefix is
@@ -448,9 +466,89 @@ cache, the measured speeds and costs of every mode on this machine (from `--prof
 5. The model's sampling defaults are temperature 1.0 and top_p 1.0; `reasoning_effort: low` is a good default for
    tool use.
 
+**Managing long conversations.** The cache only helps while the beginning of the prompt stays byte for byte the
+same: if an old message is edited or summarized, everything after it is read again.
+
+- When the conversation must be compacted, keep the system prompt and the first messages untouched and summarize
+  only the middle block; the new turns stay at the end.
+- Keep the decisions taken in the chat (style, scope, names, things to avoid) in a block of fixed rules right after
+  the system prompt, which survives every compaction. A harness can offer the model a tool such as `save_rule`,
+  with the user's confirmation, to record them.
+- A new rule can go at the end of the conversation at first (cheap: nothing is read again) and move into the rules
+  block at the next compaction, when the middle is read again anyway. Append it to the block instead of rewriting
+  the block: whatever comes before the first change keeps its cache.
+- Convert web pages from HTML to Markdown before passing them to the model: the same content takes several times
+  fewer tokens, so it is read faster and leaves more room in the context.
+
 A sample profile, measured on the machine above, is in
 [docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copy it to `inkwell-profile.json` next to the
 binary (or pass `--profile`) after measuring your own machine.
+
+## Why it is accurate and fast
+
+This section explains the ideas behind Inkwell in plain words. The architecture is in [How it works](#how-it-works),
+the measurements in [Benchmarks](#benchmarks).
+
+### Speed: generating text is a memory problem, not a math problem
+
+To write one word (one token), the model has to read its weights: for Inkling-2-Mini about 2.8 GB per token, even
+though only 8 of its 128 experts are used each time. The graphics card can read its memory at about 420 GB/s, so it
+could never write more than about 150 tokens per second, however fast its arithmetic is. The arithmetic is cheap; the
+reading is what costs. So speed comes from three things:
+
+- **Read less.** The weights are stored in compact formats (2-4 bits per value) and expanded only inside the chip,
+  right where they are used. The memory of the conversation (the KV cache) is compressed too.
+- **Read once.** Several steps that a general engine runs one after another, each reading and writing memory, are
+  merged into a single step (a *fused kernel*): for example mixing the earlier layers, normalizing and projecting.
+- **Never wait.** The whole computation of a token is recorded once as a CUDA graph and replayed; the next token
+  is picked on the card and stays there. The processor of the PC is not in the loop, so the card never idles
+  waiting for it.
+
+Reading a prompt is different: there all its tokens are processed together, so each weight read from memory serves
+hundreds of tokens and the limit becomes the arithmetic. Here llama.cpp is currently 2-4 times faster than Inkwell:
+its prompt kernels multiply the compressed weights directly on the card's tensor cores, while Inkwell still expands
+them to 32-bit numbers first. Inkwell makes up for it with the disk cache: a book or a long system prompt is read once
+and reloaded in a fraction of a second afterwards.
+
+In generation, where memory is the limit, Inkwell matches llama.cpp on the small files (67 tokens/s on IQ3_XXS for
+both, with a short context) and is faster on the precise file, which it reads natively and fits better in the card
+(49 against 33 tokens/s, 39 against 32 with 32K tokens in memory). The numbers are in
+[docs/benchmark.md](docs/benchmark.md#inkwell-and-llamacpp).
+
+### Accuracy: where the errors come from, and how Inkwell avoids them
+
+A smaller file is faster but makes the model a little less sure of itself: every compression rounds the numbers. We
+measure the loss with two numbers, always against the 8-bit file (UD-Q8_K_XL, practically the original):
+
+- **same top-1 token**: how often the compressed model would pick the same next word as the reference;
+- **ΔNLL**: how much more "surprised" the compressed model is by the real text, on average, in nats per token.
+  +0.001 means about 0.1% more perplexity: invisible in a single answer, but it adds up over long texts.
+
+Inkwell's choices, in order of importance:
+
+1. **Use the format the model was released in.** The experts of Inkling-2-Mini are published in NVFP4, a 4-bit
+   format with a scale every 16 values. Inkwell runs NVFP4 natively, so the precise mode uses those experts bit for
+   bit, with no second rounding. Result: 98.7% same top-1 token and ΔNLL +0.0006 with UD-Q4_K_XL, against 96.6%
+   and +0.0046 for the 3-bit file. The [converted official file](#the-precise-gguf-from-the-official-weights) also
+   stores the last four layers in NVFP4 to fit the card better: 97.6% and +0.0011, at twice the speed.
+2. **Compress the memory before the weights.** The memory of a conversation can be stored at 8 bits, or mixed
+   8/4 bits, with almost no cost (ΔNLL +0.0004 and +0.0005 at 48K tokens), while moving the weights from 4 to 3
+   bits costs about ten times more (+0.0046). So the automatic mode keeps the precise weights and compresses the
+   KV first; it moves to smaller weights only when the conversation no longer fits.
+3. **Keep the recent past sharp.** In the mixed KV the latest 8,192 tokens, which the model looks at the most, stay
+   at 8 bits; only older ones go to 4 bits.
+4. **Compress only what grows.** Of the 48 layer visits per token, 40 only look at the last 1,024 tokens and take a
+   fixed 250 MB. Only 8 visits keep the whole conversation, so 256K tokens of context take about 2.3 GB instead of
+   tens.
+5. **Exact arithmetic where it matters.** Sums are accumulated in 32-bit floating point; the dense projections keep
+   32-bit inputs (8-bit inputs were tried: same speed, more drift). Every kernel is checked against a plain CPU
+   implementation of the model (KL divergence about 0.0015 per token).
+6. **Same state, not a new one.** The disk cache saves the exact state after a long prompt. Reloading a book gives
+   the model the same memory it had, in a fraction of a second, instead of recomputing it.
+
+In short: where Inkwell is faster it is not because it cuts corners on the math, but because it moves fewer bytes
+and never waits; and it is more accurate because it keeps the weights in the format the model was released in and spends
+its compression budget where it costs the least.
 
 ## How it works
 
@@ -500,81 +598,21 @@ Per token, decoding reads ~2.8 GB of weights. The card reads memory at ~420 GB/s
 
 ## Benchmarks
 
-All numbers from one RTX 5060 Ti 16 GB (Ryzen 5 3600, 48 GB DDR4).
+The full results, the method and the meaning of every column are in **[docs/benchmark.md](docs/benchmark.md)**: every
+mode, every KV format, contexts from 32K to 256K tokens, quality against the 8-bit model, and a comparison with
+llama.cpp on the same files. The essentials, on an RTX 5060 Ti 16 GB with the default mixed KV and 32K tokens of
+context:
 
-- **Speed**: `inkwell matrix` prefills the context from a code corpus (the llama.cpp sources), then generates 128
-  tokens greedily.
-- **Quality**: `inkwell ppl`, teacher-forced over the first 32K tokens of the same corpus, compared token by token
-  with UD-Q8_K_XL and f16 KV.
-
-**Speed and memory with the context filled** (tokens/s; memory in GiB):
-
-| weights | KV | context | prompt | generation | VRAM | experts in RAM |
+| mode | weights | VRAM | prompt | generation | same top-1 token | ΔNLL |
 |---|---|---|---|---|---|---|
-| IQ3_XXS | f16 | 32K | 466 | 49.7 | 14.6 | 0.2 |
-| IQ3_XXS | q8 | 32K | 462 | 54.5 | 14.6 | 0.2 |
-| IQ3_XXS | mix | 32K | 465 | 55.3 | 13.9 | 0.2 |
-| IQ3_XXS | q4 | 32K | 471 | 56.2 | 13.4 | 0.2 |
-| IQ3_XXS | q8 | 128K | 381 | 36.5 | 15.1 | 0.2 |
-| IQ3_XXS | mix | 128K | 387 | 37.8 | 14.2 | 0.2 |
-| IQ3_XXS | q4 | 128K | 388 | 38.5 | 14.1 | 0.2 |
-| IQ3_XXS | mix | 256K | 314 | 26.7 | 15.3 | 0.2 |
-| IQ3_XXS | q4 | 256K | 310 | 26.9 | 15.2 | 0.2 |
-| Q4_K_XL | f16 | 32K | 180 | 17.8 | 15.2 | 4.6 |
-| Q4_K_XL | q8 | 32K | 214 | 19.4 | 15.4 | 3.9 |
-| Q4_K_XL | mix | 32K | 216 | 19.6 | 15.5 | 3.9 |
-| Q4_K_XL | q4 | 32K | 242 | 20.4 | 15.5 | 3.5 |
-| Q4_K_XL | mix | 128K | 170 | 15.9 | 15.5 | 4.6 |
-| Q4_K_XL | q4 | 128K | 170 | 16.1 | 15.3 | 4.6 |
-| official NVFP4 | f16 | 32K | 200 | 33.2 | 15.8 | 2.6 |
-| official NVFP4 | q8 | 32K | 256 | 39.3 | 15.6 | 1.9 |
-| official NVFP4 | mix | 32K | 256 | 39.5 | 15.5 | 1.9 |
-| official NVFP4 | q4 | 32K | 257 | 39.8 | 15.4 | 1.9 |
-| official NVFP4 | mix | 128K | 192 | 26.8 | 15.7 | 2.6 |
+| precise | official NVFP4 | 15.5 GiB | 256 tokens/s | 39.5 tokens/s | 97.7% | +0.0015 |
+| fast | IQ3_XXS | 13.9 GiB | 465 tokens/s | 55.3 tokens/s | 96.6% | +0.0048 |
+| ultra-fast | IQ2_XXS | 9.8 GiB | 470 tokens/s | 57.0 tokens/s | 93.4% | +0.0212 |
 
-The official NVFP4 rows are medians of 3 runs with the PC idle (GPU under 5% busy and desktop VRAM steady at
-1.4-1.6 GB for 10 minutes before each series; a run was redone when that changed). Ranges: generation 39.2-39.3,
-39.5-39.5, 39.8-39.8 and 26.6-26.8 tokens/s, prompt 256, 256-257, 257 and 192 tokens/s; f16 KV 32.0-33.4 and
-199-201, measured in a separate session with UD-Q4_K_XL alternated (17.5, range 16.2-17.6). "Experts in RAM"
-includes the embedding table, which always stays in RAM (0.46 GiB in the NVFP4 and Q4_K_XL files).
-
-![Speed against context length](docs/context_scaling.png)
-
-Generation slows down with context because every token reads the KV of the 8 global-attention visits: at 256K
-that is almost as much data (2.3 GB) as the weights read per token (2.8 GB). Compressing the KV makes long contexts
-slightly faster, not slower.
-
-![Fast and precise mode at 32K](docs/modes_32k.png)
-
-The precise weights do not fit in 16 GB: with Q4_K_XL 3.5-4.6 GB of experts stay in RAM and are read over PCIe,
-which costs about two thirds of the generation speed; the official NVFP4 file leaves about 2 GB in RAM and generates
-almost twice as fast. Compressing the KV leaves more VRAM for experts, so in precise mode q8/mix KV is both faster
-and (see below) as accurate as f16.
-
-**Quality against UD-Q8_K_XL** (32K tokens, lower ΔNLL is better):
-
-| weights | KV | same top-1 token | mean ΔNLL |
-|---|---|---|---|
-| IQ3_XXS | f16 | 96.6% | +0.0046 |
-| IQ3_XXS | q8 | 96.6% | +0.0047 |
-| IQ3_XXS | mix | 96.6% | +0.0048 |
-| IQ3_XXS | q4 | 96.5% | +0.0063 |
-| Q4_K_XL | f16 | 98.7% | +0.0006 |
-| Q4_K_XL | q8 | 98.6% | +0.0001 |
-| Q4_K_XL | mix | 98.6% | +0.0009 |
-| Q4_K_XL | q4 | 98.1% | +0.0015 |
-| official NVFP4 | f16 | 97.6% | +0.0011 |
-| official NVFP4 | q8 | 97.6% | +0.0006 |
-| official NVFP4 | mix | 97.7% | +0.0015 |
-| official NVFP4 | q4 | 97.2% | +0.0022 |
-
-![Quality of each configuration](docs/quality.png)
-
-- Q4_K_XL is practically the 8-bit model: its experts are the original NVFP4 weights, plus layers 20-23 in Q8_0.
-- The official NVFP4 file, which also stores layers 20-23 in NVFP4, costs about 0.0006 nats per token more: a
-  quarter of what IQ3_XXS costs.
-- IQ3_XXS costs about 0.005 nats per token, and 4-bit KV adds 0.0015 on top.
-- 8-bit and mixed KV are within measurement noise of f16.
+"Same top-1 token" is how often the model would choose the same next token as the 8-bit reference (UD-Q8_K_XL);
+ΔNLL is its extra "surprise" in nats per token (lower is better). Against llama.cpp on the same files, Inkwell
+generates at the same speed on IQ3_XXS with a short context (67 tokens/s), 10-20% slower on IQ3_XXS and IQ2_XXS with
+32K tokens in memory, and about 25% faster on the precise NVFP4 file; llama.cpp reads prompts 2-4 times faster.
 
 ## Validation
 
@@ -592,6 +630,8 @@ and (see below) as accurate as f16.
 - Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
 - One request at a time (requests queue).
 - Text only: no images.
+- Reading long prompts is 2-4 times slower than llama.cpp (see [the comparison](docs/benchmark.md#inkwell-and-llamacpp));
+  the disk cache avoids reading the same prompt twice.
 - Tested on Windows 11 and on Linux under WSL 2 (Ubuntu 24.04); not yet on a native Linux install.
 
 ## Acknowledgements

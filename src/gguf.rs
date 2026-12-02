@@ -23,6 +23,9 @@ pub enum GgmlType {
     IQ3_XXS,
     IQ4_NL,
     NVFP4,
+    Q2_0,
+    IQ1_S,
+    IQ4_XS,
     Other(u32),
 }
 
@@ -44,6 +47,10 @@ impl GgmlType {
             // ggml type 40: NVFP4 in recent llama.cpp (block of 64 e2m1 values with
             // fp8 e4m3 sub-block scales). Layout to be confirmed against the reference.
             40 => Self::NVFP4,
+            // Unsloth's llama.cpp: 64 values in 18 bytes, f16 scale + 2-bit codes {-1, 0, 1, 2}
+            42 => Self::Q2_0,
+            19 => Self::IQ1_S,
+            23 => Self::IQ4_XS,
             o => Self::Other(o),
         }
     }
@@ -63,6 +70,9 @@ impl GgmlType {
             Self::IQ3_XXS => (256, 98),
             Self::IQ4_NL => (32, 18),
             Self::NVFP4 => (64, 36),
+            Self::Q2_0 => (64, 18),
+            Self::IQ1_S => (256, 50),
+            Self::IQ4_XS => (256, 136),
             Self::Other(_) => return None,
         })
     }

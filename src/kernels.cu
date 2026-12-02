@@ -57,7 +57,8 @@ __device__ float block_sum(float v, float* red) {
 // dequantize the g-th group of 8 consecutive elements of a row
 // ---------------------------------------------------------------------------------------------
 enum { T_F32 = 0, T_F16 = 1, T_BF16 = 2, T_Q8_0 = 3, T_Q4_K = 4, T_Q5_K = 5, T_Q6_K = 6,
-       T_IQ2_XXS = 7, T_IQ2_XS = 8, T_IQ2_S = 9, T_IQ3_XXS = 10, T_IQ4_NL = 11, T_NVFP4 = 12 };
+       T_IQ2_XXS = 7, T_IQ2_XS = 8, T_IQ2_S = 9, T_IQ3_XXS = 10, T_IQ4_NL = 11, T_NVFP4 = 12,
+       T_Q2_0 = 13, T_IQ1_S = 14, T_IQ4_XS = 15 };
 
 __device__ __forceinline__ void scale_min_k4(int j, const u8* q, int* d, int* m) {
     if (j < 4) { *d = q[j] & 63; *m = q[j + 4] & 63; }
@@ -122,8 +123,8 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         float d = h2f(ld16(b));
         u32 a0 = ld32(b + 2 + ib * 8), a1 = ld32(b + 6 + ib * 8);
         float db = d * (0.5f + (a1 >> 28)) * 0.25f;
-        const u32* G32v = (const u32*)G64; int gix = (a0 >> (8 * l)) & 0xff; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
-        u8 signs = SG[(a1 >> (7 * l)) & 127];
+        const u32* G32v = (const u32*)(G64 ? G64 : IQ2XXS_GRID); int gix = (a0 >> (8 * l)) & 0xff; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
+        u8 signs = (SG ? SG : KSIGNS_IQ2XS)[(a1 >> (7 * l)) & 127];
         #pragma unroll
         for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
     } else if (T == T_IQ2_XS) {
@@ -132,8 +133,8 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         float d = h2f(ld16(b));
         u16 q = ld16(b + 2 + 2 * (4 * ib + l));
         float db = d * (0.5f + ((b[66 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
-        const u32* G32v = (const u32*)G64; int gix = q & 511; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
-        u8 signs = SG[q >> 9];
+        const u32* G32v = (const u32*)(G64 ? G64 : IQ2XS_GRID); int gix = q & 511; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
+        u8 signs = (SG ? SG : KSIGNS_IQ2XS)[q >> 9];
         #pragma unroll
         for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
     } else if (T == T_IQ2_S) {
@@ -142,7 +143,7 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         float d = h2f(ld16(b));
         float db = d * (0.5f + ((b[74 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
         int gi = b[2 + 4 * ib + l] | ((b[66 + ib] << (8 - 2 * l)) & 0x300);
-        const u32* G32v = (const u32*)G64; int gix = gi; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
+        const u32* G32v = (const u32*)(G64 ? G64 : IQ2S_GRID); int gix = gi; u32 glo = G32v[2 * gix], ghi = G32v[2 * gix + 1];
         u8 signs = b[34 + 4 * ib + l];
         #pragma unroll
         for (int j = 0; j < 8; ++j) v[j] = db * (float)(((j < 4 ? glo : ghi) >> (8 * (j & 3))) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
@@ -152,8 +153,9 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         float d = h2f(ld16(b));
         u32 a = ld32(b + 66 + 4 * ib);
         float db = d * (0.5f + (a >> 28)) * 0.5f;
-        u8 signs = SG[(a >> (7 * l)) & 127];
-        u32 g1 = G32[b[2 + 8 * ib + 2 * l]], g2 = G32[b[2 + 8 * ib + 2 * l + 1]];
+        u8 signs = (SG ? SG : KSIGNS_IQ2XS)[(a >> (7 * l)) & 127];
+        const u32* G3 = G32 ? G32 : IQ3XXS_GRID;
+        u32 g1 = G3[b[2 + 8 * ib + 2 * l]], g2 = G3[b[2 + 8 * ib + 2 * l + 1]];
         #pragma unroll
         for (int j = 0; j < 4; ++j) {
             v[j] = db * (float)((g1 >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
@@ -174,6 +176,35 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
         const u8* q = b + 4 + s * 8;
         #pragma unroll
         for (int j = 0; j < 8; ++j) v[j] = KVALUES_FP4[(q[j] >> (4 * half)) & 0xf] * d;
+    } else if (T == T_Q2_0) {
+        // 64 values in 18 bytes: f16 scale, 4 codes per byte from the low bits, value (q - 1) * d
+        const u8* b = row + (g >> 3) * 18;
+        float d = h2f(ld16(b));
+        u32 q = ld16(b + 2 + (g & 7) * 2);
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) v[j] = d * (float)((int)((q >> (2 * j)) & 3) - 1);
+    } else if (T == T_IQ1_S) {
+        // 256 values in 50 bytes: f16 scale, 32 low index bytes, 8 x u16 (high index bits, 3-bit scale, delta sign)
+        const u8* b = row + (g >> 5) * 50;
+        int ib = (g & 31) >> 2, l = g & 3;
+        u32 qh = ld16(b + 34 + 2 * ib);
+        float dl = h2f(ld16(b)) * (float)(2 * ((qh >> 12) & 7) + 1);
+        float delta = (qh & 0x8000) ? -0.125f : 0.125f;
+        const u32* G = (const u32*)IQ1S_GRID;
+        int gi = b[2 + 4 * ib + l] | (((qh >> (3 * l)) & 7) << 8);
+        u32 lo = G[2 * gi], hi = G[2 * gi + 1];
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) v[j] = dl * ((float)(signed char)(((j < 4 ? lo : hi) >> (8 * (j & 3))) & 0xff) + delta);
+    } else if (T == T_IQ4_XS) {
+        // 256 values in 136 bytes: f16 scale, u16 high scale bits, 4 bytes of low scale nibbles, IQ4_NL codes
+        const u8* b = row + (g >> 5) * 136;
+        int ib = (g & 31) >> 2, e0 = (g & 3) * 8;
+        int ls = ((b[4 + (ib >> 1)] >> (4 * (ib & 1))) & 0xf) | (((ld16(b + 2) >> (2 * ib)) & 3) << 4);
+        float dl = h2f(ld16(b)) * (float)(ls - 32);
+        const u8* qs = b + 8 + 16 * ib + (e0 & 15);
+        int sh = e0 >= 16 ? 4 : 0;
+        #pragma unroll
+        for (int j = 0; j < 8; ++j) v[j] = dl * KVALUES_IQ4NL[(qs[j] >> sh) & 0xf];
     }
 }
 
@@ -237,6 +268,9 @@ GEMV_KERNEL(gemv_iq2_s, T_IQ2_S)
 GEMV_KERNEL(gemv_iq3_xxs, T_IQ3_XXS)
 GEMV_KERNEL(gemv_iq4_nl, T_IQ4_NL)
 GEMV_KERNEL(gemv_nvfp4, T_NVFP4)
+GEMV_KERNEL(gemv_q2_0, T_Q2_0)
+GEMV_KERNEL(gemv_iq1_s, T_IQ1_S)
+GEMV_KERNEL(gemv_iq4_xs, T_IQ4_XS)
 
 // token embedding (Q4_K row of the current token) + RMS norm with weight
 __device__ __forceinline__ void deq8_any(int type, const u8* row, int g, float* v) {
@@ -247,6 +281,9 @@ __device__ __forceinline__ void deq8_any(int type, const u8* row, int g, float* 
         case T_Q8_0: deq8<T_Q8_0>(row, g, v); break;
         case T_Q5_K: deq8<T_Q5_K>(row, g, v); break;
         case T_Q6_K: deq8<T_Q6_K>(row, g, v); break;
+        case T_IQ4_XS: deq8<T_IQ4_XS>(row, g, v); break;
+        case T_IQ4_NL: deq8<T_IQ4_NL>(row, g, v); break;
+        case T_Q2_0: deq8<T_Q2_0>(row, g, v); break;
         default: deq8<T_Q4_K>(row, g, v); break;
     }
 }

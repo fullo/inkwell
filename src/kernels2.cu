@@ -190,6 +190,16 @@ extern "C" __global__ void gemv_multi(const Job* jobs, int njobs) {
             case T_Q8_0: acc = row_dot<T_Q8_0>(rowp, xs, G, lane); break;
             case T_Q4_K: acc = row_dot<T_Q4_K>(rowp, xs, G, lane); break;
             case T_Q5_K: acc = row_dot<T_Q5_K>(rowp, xs, G, lane); break;
+            case T_F16: acc = row_dot<T_F16>(rowp, xs, G, lane); break;
+            case T_IQ2_XXS: acc = row_dot<T_IQ2_XXS>(rowp, xs, G, lane); break;
+            case T_IQ2_XS: acc = row_dot<T_IQ2_XS>(rowp, xs, G, lane); break;
+            case T_IQ2_S: acc = row_dot<T_IQ2_S>(rowp, xs, G, lane); break;
+            case T_IQ3_XXS: acc = row_dot<T_IQ3_XXS>(rowp, xs, G, lane); break;
+            case T_IQ4_NL: acc = row_dot<T_IQ4_NL>(rowp, xs, G, lane); break;
+            case T_IQ4_XS: acc = row_dot<T_IQ4_XS>(rowp, xs, G, lane); break;
+            case T_NVFP4: acc = row_dot<T_NVFP4>(rowp, xs, G, lane); break;
+            case T_Q2_0: acc = row_dot<T_Q2_0>(rowp, xs, G, lane); break;
+            case T_IQ1_S: acc = row_dot<T_IQ1_S>(rowp, xs, G, lane); break;
             default: acc = row_dot<T_Q6_K>(rowp, xs, G, lane); break;
         }
         acc = warp_sum(acc);
