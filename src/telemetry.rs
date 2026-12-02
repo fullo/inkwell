@@ -271,10 +271,12 @@ fn token_text(tok: &crate::tokenizer::Tokenizer, id: u32) -> String {
 }
 
 /// In token-by-token mode, wait between tokens so that a person can follow them (returns early on cancel).
+/// Only while the console is open: a closed or paused page never slows generation.
 pub fn pace(cancel: &AtomicBool) {
     let (on, ms) = {
         let c = lock();
-        (c.token_mode, c.delay_ms)
+        let open = c.last_poll.is_some_and(|t| t.elapsed() < OPEN_FOR);
+        (open && c.token_mode, c.delay_ms)
     };
     if !on || ms == 0 {
         return;
