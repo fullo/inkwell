@@ -491,6 +491,20 @@ si modifica o si riassume un messaggio vecchio, tutto ciò che viene dopo va ril
 - Convertite le pagine web da HTML a Markdown prima di passarle al modello: lo stesso contenuto occupa molti meno
   token, quindi si legge più in fretta e lascia più spazio nel contesto.
 
+**Checkpoint su richiesta.** Inkwell salva uno stato ripristinabile alla fine di un prompt lungo e ad alcuni confini
+tra messaggi, ma un harness sa meglio dove la conversazione verrà tagliata. Mettete `"cache_control": {"type":
+"ephemeral"}` su un messaggio (API OpenAI e Ollama), o su un blocco di contenuto o un tool (API Anthropic, come fa già
+Claude Code), e Inkwell tiene lo stato subito dopo quel messaggio, in memoria e su disco. La risposta elenca le
+posizioni che ne hanno uno in `usage.inkwell_checkpoints` (`inkwell_checkpoints` nelle risposte Ollama). Al massimo 4
+segni per richiesta; un segno dentro una parte già in cache ma senza stato salvato viene riletto una volta per crearlo (se questo
+vuol dire rileggere al massimo 8.192 token).
+Segnate la fine di ciò che terrete quando compattate: il prompt successivo che inizia allo stesso modo riparte da lì.
+
+**Le richieste a margine non costano.** Una richiesta che si stacca dalla conversazione e poi viene scartata (una
+domanda "a proposito", un riassunto) prima non lasciava niente da cui ripartire, e il turno dopo rileggeva tutto.
+Ora Inkwell tiene lo stato subito prima dell'ultimo messaggio di ogni prompt, che è proprio dove una richiesta così
+si stacca: il turno successivo della conversazione principale riparte da lì (`"side_branches": true` nel profilo).
+
 Un profilo di esempio, misurato sulla macchina descritta sopra, è in
 [docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copiatelo in `inkwell-profile.json` accanto
 all'eseguibile (o passate `--profile`) dopo aver misurato la vostra macchina.
