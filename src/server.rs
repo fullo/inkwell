@@ -275,16 +275,47 @@ struct Session {
     mem: Vec<MemCkpt>,
 }
 
-/// Restorable state at a position asked for by a client (`cache_control`).
+/// Restorable state at a position asked for by a client (`cache_control`), or kept automatically before the
+/// last message of a prompt.
 struct MemCkpt {
     prefix: Vec<u32>,
     data: Vec<u8>,
+    client: bool,
 }
 
-/// At most this many client checkpoints per request, and states in host memory (about 0.4 GB each: the
-/// sliding-window rings, the 8-bit ring of the mixed KV and the convolution states).
+/// At most this many client checkpoints per request and in host memory, plus MAX_AUTO_CKPTS automatic ones
+/// (about 0.4 GB each: the sliding-window rings, the 8-bit ring of the mixed KV and the convolution states).
+/// The two kinds are evicted separately, least recently used first, so automatic states never push out a
+/// state the client asked for.
 const MAX_MARKS: usize = 4;
 const MAX_MEM_CKPTS: usize = 4;
+const MAX_AUTO_CKPTS: usize = 2;
+
+impl Session {
+    /// Keep a state (most recently used last); a client mark upgrades an automatic state at the same position.
+    fn keep(&mut self, prefix: Vec<u32>, data: Vec<u8>, client: bool) {
+        let mut client = client;
+        if let Some(i) = self.mem.iter().position(|m| m.prefix == prefix) {
+            client |= self.mem.remove(i).client;
+        }
+        self.mem.push(MemCkpt { prefix, data, client });
+        for (kind, max) in [(true, MAX_MEM_CKPTS), (false, MAX_AUTO_CKPTS)] {
+            while self.mem.iter().filter(|m| m.client == kind).count() > max {
+                let i = self.mem.iter().position(|m| m.client == kind).unwrap();
+                self.mem.remove(i);
+            }
+        }
+    }
+
+    /// Mark the state at `p` as recently used (and as a client one when a client names it).
+    fn touch(&mut self, toks: &[u32], p: usize, client: bool) {
+        if let Some(i) = self.mem.iter().position(|m| m.prefix.len() == p && toks[..p] == m.prefix[..]) {
+            let mut m = self.mem.remove(i);
+            m.client |= client;
+            self.mem.push(m);
+        }
+    }
+}
 
 /// KV cache on disk (see gpu::kvdisk): long prompts are saved, and a later prompt with the same beginning
 /// reloads them instead of prefilling again.
@@ -498,8 +529,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     } else if let Some(i) = mem_pick {
         eng.restore_state(&sess.mem[i].data, start)?;
         sess.cached.truncate(start);
-        let m = sess.mem.remove(i);
-        sess.mem.push(m); // most recently used last
+        sess.touch(&toks, start, false);
     } else {
         match restore {
             Some(i) => eng.snapshot(i, true)?,
@@ -509,6 +539,9 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         sess.cached.truncate(start);
     }
     sess.snap_at = [0, 0];
+    for &m in &marks {
+        sess.touch(&toks, m, true);
+    }
     crate::telemetry::begin_request(toks.len(), start, eng.tracing());
     if eng.tracing() {
         let _ = eng.take_prefill_hist(); // drop counts of an earlier run that did not finish
@@ -562,11 +595,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         }
         let data = eng.capture_ckpt()?;
         if new_marks.contains(&cpos) {
-            sess.mem.retain(|m| m.prefix.len() != cpos || m.prefix[..] != toks[..cpos]);
-            sess.mem.push(MemCkpt { prefix: toks[..cpos].to_vec(), data: data.clone() });
-            if sess.mem.len() > MAX_MEM_CKPTS {
-                sess.mem.remove(0);
-            }
+            sess.keep(toks[..cpos].to_vec(), data.clone(), client_new.contains(&cpos));
         }
         if saving && ckpts.iter().all(|c| c.pos != cpos) {
             ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data });
@@ -582,11 +611,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     }
     if new_marks.contains(&toks.len()) {
         let data = eng.capture_ckpt_before_last()?;
-        sess.mem.retain(|m| m.prefix[..] != toks[..]);
-        sess.mem.push(MemCkpt { prefix: toks.clone(), data });
-        if sess.mem.len() > MAX_MEM_CKPTS {
-            sess.mem.remove(0);
-        }
+        sess.keep(toks.clone(), data, client_new.contains(&toks.len()));
     }
     sess.cached.extend_from_slice(&toks[start..]);
     eng.snapshot(0, false)?;
