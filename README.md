@@ -480,6 +480,20 @@ same: if an old message is edited or summarized, everything after it is read aga
 - Convert web pages from HTML to Markdown before passing them to the model: the same content takes several times
   fewer tokens, so it is read faster and leaves more room in the context.
 
+**Checkpoints on request.** Inkwell saves a restorable state at the end of a long prompt and at some message
+boundaries, but a harness knows better where the conversation will be cut. Put `"cache_control": {"type":
+"ephemeral"}` on a message (OpenAI and Ollama APIs), or on a content block or tool (Anthropic API, as Claude Code
+already does), and Inkwell keeps the state right after that message, in memory and on disk. The response lists the
+positions that have one in `usage.inkwell_checkpoints` (`inkwell_checkpoints` in Ollama responses). At most 4 marks
+per request; a mark inside a part that is already cached but has no saved state is read once more to create it (if that
+means re-reading at most 8,192 tokens).
+Mark the end of what you will keep when compacting: the next prompt that starts the same way resumes from there.
+
+**Side requests are free.** A request that branches off the conversation and is then dropped (a question "by the
+way", a summary) used to leave nothing to resume from, so the next turn read everything again. Inkwell now keeps the
+state right before the last message of every prompt, which is exactly where such a branch starts: the next turn of
+the main conversation resumes from it (`"side_branches": true` in the profile).
+
 A sample profile, measured on the machine above, is in
 [docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copy it to `inkwell-profile.json` next to the
 binary (or pass `--profile`) after measuring your own machine.

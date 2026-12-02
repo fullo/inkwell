@@ -62,6 +62,12 @@ impl Engine {
         self.capture_ckpt()
     }
 
+    /// Restore a checkpoint taken at `pos` while the KV rows before it are still on the GPU.
+    pub fn restore_state(&self, data: &[u8], pos: usize) -> Result<()> {
+        self.restore_ckpt(data)?;
+        self.set_pos(pos)
+    }
+
     fn restore_ckpt(&self, data: &[u8]) -> Result<()> {
         let mut o = 0;
         for s in &self.slots {

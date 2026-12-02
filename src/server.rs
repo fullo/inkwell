@@ -79,6 +79,23 @@ fn sorted(v: &Value) -> Value {
 
 /// Render messages (OpenAI or Ollama shape) and tools into the model's prompt.
 pub fn render(messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Result<String> {
+    Ok(render_marked(messages, tools, effort)?.0)
+}
+
+/// A message (or one of its content parts) carrying `cache_control`: the client asks for a checkpoint after it.
+fn has_cache_mark(v: &Value) -> bool {
+    v.get("cache_control").is_some_and(|c| !c.is_null())
+        || v.get("content").and_then(Value::as_array).is_some_and(|a| a.iter().any(|p| p.get("cache_control").is_some_and(|c| !c.is_null())))
+}
+
+/// Checkpoint request: after the `k`-th `<|end_message|>` of the prompt, plus `extra` tokens (1 after an assistant
+/// message, for its `<|content_model_end_sampling|>`).
+pub type Mark = (usize, usize);
+
+/// `render`, plus the checkpoints the client asked for with `cache_control` on messages, content parts or tools.
+pub fn render_marked(messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Result<(String, Vec<Mark>)> {
+    let mut marks: Vec<Mark> = Vec::new();
+    let ends = |s: &str| s.matches("<|end_message|>").count();
     let mut s = String::new();
     if let Some(tools) = tools.filter(|t| !t.is_empty()) {
         let specs: Vec<Value> = tools
@@ -96,6 +113,9 @@ pub fn render(messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Re
         s += "<|message_system|>tool_declare<|content_xml|>";
         s += &serde_json::to_string(&specs)?;
         s += "<|end_message|>";
+        if tools.iter().any(|t| t.get("cache_control").is_some_and(|c| !c.is_null())) {
+            marks.push((ends(&s), 0));
+        }
     }
     let effort_str = if effort == 0.0 {
         "0".to_string()
@@ -197,11 +217,14 @@ pub fn render(messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Re
             }
             s += "<|content_model_end_sampling|>";
         }
+        if has_cache_mark(m) {
+            marks.push((ends(&s), usize::from(role == "assistant")));
+        }
     }
     if !emitted {
         s += &effort_msg;
     }
-    Ok(s)
+    Ok((s, marks))
 }
 
 // ------------------------------------------------------------------------------------------------
@@ -223,6 +246,8 @@ pub enum Ev {
         prefill_s: f64,
         decode_s: f64,
         cached: usize,
+        /// positions (tokens) of the checkpoints the client asked for that can be restored
+        checkpoints: Vec<usize>,
     },
     Error(String),
 }
@@ -235,6 +260,7 @@ pub struct Job {
     top_p: f32,
     seed: u64,
     stop: Vec<String>,
+    marks: Vec<Mark>,
     tx: Sender<Ev>,
     cancel: Arc<AtomicBool>,
 }
@@ -244,7 +270,21 @@ struct Session {
     // snapshots of the recurrent state: (position, valid)
     snap_at: [usize; 2],
     disk: Option<DiskCache>,
+    /// checkpoints the clients asked for, kept in host memory: restorable while the KV rows before them hold
+    /// the same tokens (a side request that diverges later does not touch them)
+    mem: Vec<MemCkpt>,
 }
+
+/// Restorable state at a position asked for by a client (`cache_control`).
+struct MemCkpt {
+    prefix: Vec<u32>,
+    data: Vec<u8>,
+}
+
+/// At most this many client checkpoints per request, and states in host memory (about 0.4 GB each: the
+/// sliding-window rings, the 8-bit ring of the mixed KV and the convolution states).
+const MAX_MARKS: usize = 4;
+const MAX_MEM_CKPTS: usize = 4;
 
 /// KV cache on disk (see gpu::kvdisk): long prompts are saved, and a later prompt with the same beginning
 /// reloads them instead of prefilling again.
@@ -366,28 +406,86 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         .zip(&toks)
         .take_while(|(a, b)| a == b)
         .count();
-    let mut start = 0;
-    let mut restore = None;
-    for i in [1usize, 0] {
-        let p = sess.snap_at[i];
-        if p > 0 && p <= lcp && p < toks.len() && sess.cached.len() - p <= gpu::PT && p > start {
-            start = p;
-            restore = Some(i);
-        }
-    }
-    let t0 = Instant::now();
-    // a longer prefix saved on disk?
-    let mut disk_pick: Option<(usize, usize, usize)> = None;
-    if let Some(dc) = &sess.disk {
-        for (ei, e) in dc.entries.iter().enumerate() {
-            let l = common_prefix(&e.tokens, &toks);
-            for (ci, &(p, _, _)) in e.ckpts.iter().enumerate() {
-                if p <= l && p < toks.len() && p > disk_pick.map_or(start + 1024, |d| d.2) {
-                    disk_pick = Some((ei, ci, p));
+    let end_msg = tok.token_id("<|end_message|>").unwrap_or(u32::MAX);
+    // positions the client asked for (cache_control), the last MAX_MARKS of them
+    let mut marks: Vec<usize> = Vec::new();
+    if !job.marks.is_empty() {
+        let ends: Vec<usize> = toks.iter().enumerate().filter(|(_, t)| **t == end_msg).map(|(i, _)| i + 1).collect();
+        for &(k, extra) in &job.marks {
+            if k >= 1 && k <= ends.len() {
+                let p = (ends[k - 1] + extra).min(toks.len());
+                if p > 0 && !marks.contains(&p) {
+                    marks.push(p);
                 }
             }
         }
+        marks.sort();
+        if marks.len() > MAX_MARKS {
+            marks = marks.split_off(marks.len() - MAX_MARKS);
+        }
     }
+    let mem_has = |sess: &Session, p: usize| sess.mem.iter().any(|m| m.prefix.len() == p && toks[..p] == m.prefix[..]);
+    let disk_has = |sess: &Session, p: usize| {
+        sess.disk.as_ref().is_some_and(|dc| dc.entries.iter().any(|e| e.ckpts.iter().any(|c| c.0 == p) && common_prefix(&e.tokens, &toks) >= p))
+    };
+    // Pick the restore point: the latest saved state the prompt starts with. A client mark inside the reused part
+    // that has no saved state yet caps it, so that the mark is crossed (and captured) during the prefill.
+    // At most REREAD_MAX tokens are read again for that; a mark further back is left without a state.
+    const REREAD_MAX: usize = 8192;
+    let mut cap = usize::MAX;
+    let mut first: Option<(usize, Option<usize>, Option<usize>, Option<(usize, usize, usize)>)> = None;
+    let (start, restore, mem_pick, disk_pick) = loop {
+        let mut start = 0;
+        let mut restore = None;
+        for i in [1usize, 0] {
+            let p = sess.snap_at[i];
+            if p > 0 && p <= lcp && p <= cap && p < toks.len() && sess.cached.len() - p <= gpu::PT && p > start {
+                start = p;
+                restore = Some(i);
+            }
+        }
+        // a checkpoint in memory: the rows before it still hold its tokens, and the prompt starts with them
+        let mut mem_pick: Option<usize> = None;
+        for (i, m) in sess.mem.iter().enumerate() {
+            let p = m.prefix.len();
+            if p > start && p <= lcp && p <= cap && p < toks.len() && toks[..p] == m.prefix[..]
+                && mem_pick.is_none_or(|j| sess.mem[j].prefix.len() < p)
+            {
+                mem_pick = Some(i);
+            }
+        }
+        if let Some(i) = mem_pick {
+            start = sess.mem[i].prefix.len();
+            restore = None;
+        }
+        // a longer prefix saved on disk?
+        let mut disk_pick: Option<(usize, usize, usize)> = None;
+        if let Some(dc) = &sess.disk {
+            for (ei, e) in dc.entries.iter().enumerate() {
+                let l = common_prefix(&e.tokens, &toks);
+                for (ci, &(p, _, _)) in e.ckpts.iter().enumerate() {
+                    if p <= l && p <= cap && p < toks.len() && p > disk_pick.map_or(start + 1024, |d| d.2) {
+                        disk_pick = Some((ei, ci, p));
+                    }
+                }
+            }
+        }
+        let s = disk_pick.map_or(start, |d| d.2);
+        if let Some(f) = first {
+            let s0 = f.3.map_or(f.0, |d| d.2);
+            break if s0 - s <= REREAD_MAX { (start, restore, mem_pick, disk_pick) } else { f };
+        }
+        let missing = marks.iter().copied().find(|&m| m < s && !mem_has(sess, m) && !disk_has(sess, m));
+        match missing {
+            Some(m) => {
+                cap = m;
+                first = Some((start, restore, mem_pick, disk_pick));
+            }
+            None => break (start, restore, mem_pick, disk_pick),
+        }
+    };
+    let mut start = start;
+    let t0 = Instant::now();
     let mut ckpts: Vec<gpu::kvdisk::Ckpt> = Vec::new();
     if let (Some((ei, ci, p)), Some(dc)) = (disk_pick, &sess.disk) {
         let tl = Instant::now();
@@ -397,6 +495,11 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         start = p;
         sess.cached = toks[..p].to_vec();
         ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    } else if let Some(i) = mem_pick {
+        eng.restore_state(&sess.mem[i].data, start)?;
+        sess.cached.truncate(start);
+        let m = sess.mem.remove(i);
+        sess.mem.push(m); // most recently used last
     } else {
         match restore {
             Some(i) => eng.snapshot(i, true)?,
@@ -414,10 +517,28 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     eng.set_sampling_now(job.temp, job.seed)?;
     // checkpoints at the message boundaries of a long prompt, so that a later prompt diverging after any of
     // them reloads from there
-    let saving = sess.disk.as_ref().is_some_and(|dc| toks.len() >= dc.min_tokens && toks.len() - start >= 2048);
+    let client_new: Vec<usize> = marks.iter().copied().filter(|&p| p >= start).collect();
+    let saving = sess.disk.as_ref().is_some_and(|dc| {
+        toks.len() >= dc.min_tokens && (toks.len() - start >= 2048 || client_new.iter().any(|&p| p < toks.len()))
+    });
+    // Automatic: the state right before the last message of the prompt. A side request (a question about the
+    // conversation, a summary) that is then dropped diverges exactly there, and the next turn of the main
+    // conversation restores it instead of reading everything again.
+    let mut new_marks = client_new.clone();
+    {
+        let ends: Vec<usize> = toks.iter().enumerate().filter(|(_, t)| **t == end_msg).map(|(i, _)| i + 1).collect();
+        if ends.len() >= 2 {
+            let mut p = ends[ends.len() - 2];
+            if p < toks.len() && toks[p] == tok.eos {
+                p += 1; // after an assistant message: its <|content_model_end_sampling|>
+            }
+            if p >= start && p >= 1024 && p < toks.len() && !new_marks.contains(&p) {
+                new_marks.push(p);
+            }
+        }
+    }
     let mut cuts: Vec<usize> = Vec::new();
     if saving {
-        let end_msg = tok.token_id("<|end_message|>").unwrap_or(u32::MAX);
         let mut lastc = start;
         for i in start..toks.len() {
             if toks[i] == end_msg && i + 1 < toks.len() && i + 1 >= lastc + 4096 {
@@ -429,11 +550,27 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
             cuts = cuts.split_off(cuts.len() - 8);
         }
     }
+    // the client's marks are always kept (in host memory too), on top of the automatic cuts
+    let mut stops: Vec<usize> = cuts.iter().copied().chain(new_marks.iter().copied().filter(|&p| p < toks.len())).collect();
+    stops.sort();
+    stops.dedup();
     let mut a = start;
-    for &cpos in &cuts {
-        eng.prefill_part(&toks[a..cpos], false)?;
-        ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data: eng.capture_ckpt()? });
-        a = cpos;
+    for &cpos in &stops {
+        if cpos > a {
+            eng.prefill_part(&toks[a..cpos], false)?;
+            a = cpos;
+        }
+        let data = eng.capture_ckpt()?;
+        if new_marks.contains(&cpos) {
+            sess.mem.retain(|m| m.prefix.len() != cpos || m.prefix[..] != toks[..cpos]);
+            sess.mem.push(MemCkpt { prefix: toks[..cpos].to_vec(), data: data.clone() });
+            if sess.mem.len() > MAX_MEM_CKPTS {
+                sess.mem.remove(0);
+            }
+        }
+        if saving && ckpts.iter().all(|c| c.pos != cpos) {
+            ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data });
+        }
     }
     eng.prefill_part(&toks[a..], true)?;
     if saving {
@@ -442,6 +579,14 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let save_pos = eng.pos()?;
         let _ = save_pos;
         ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last()? });
+    }
+    if new_marks.contains(&toks.len()) {
+        let data = eng.capture_ckpt_before_last()?;
+        sess.mem.retain(|m| m.prefix[..] != toks[..]);
+        sess.mem.push(MemCkpt { prefix: toks.clone(), data });
+        if sess.mem.len() > MAX_MEM_CKPTS {
+            sess.mem.remove(0);
+        }
     }
     sess.cached.extend_from_slice(&toks[start..]);
     eng.snapshot(0, false)?;
@@ -530,7 +675,9 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if saving && !ckpts.is_empty() {
         if let Some(dc) = &mut sess.disk {
             let n = toks.len();
-            let covered = dc.entries.iter().any(|e| e.lmax >= n && e.ckpts.iter().any(|c| c.0 == n) && common_prefix(&e.tokens, &toks) >= n);
+            let covered = dc.entries.iter().any(|e| {
+                e.lmax >= n && common_prefix(&e.tokens, &toks) >= n && ckpts.iter().all(|c| e.ckpts.iter().any(|x| x.0 == c.pos))
+            });
             if !covered {
                 let ts = Instant::now();
                 let rows = eng.dump_rows(n)?;
@@ -547,6 +694,19 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         reason = "tool_calls";
     }
     crate::telemetry::end_request(reason, t1.elapsed().as_secs_f64(), n);
+    // client checkpoints stay valid while the KV rows before them hold their tokens
+    let cached = &sess.cached;
+    sess.mem.retain(|m| m.prefix.len() <= cached.len() && cached[..m.prefix.len()] == m.prefix[..]);
+    let checkpoints: Vec<usize> = marks
+        .iter()
+        .copied()
+        .filter(|&p| {
+            sess.mem.iter().any(|m| m.prefix.len() == p && toks[..p] == m.prefix[..])
+                || sess.disk.as_ref().is_some_and(|dc| {
+                    dc.entries.iter().any(|e| e.ckpts.iter().any(|c| c.0 == p) && common_prefix(&e.tokens, &toks) >= p)
+                })
+        })
+        .collect();
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),
@@ -554,6 +714,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         prefill_s,
         decode_s: t1.elapsed().as_secs_f64(),
         cached: start,
+        checkpoints,
     });
     Ok(())
 }
@@ -662,7 +823,7 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
         DiskCache { dir, max_bytes, min_tokens, sig, entries }
     });
     eprintln!("{mode:?} mode ready in {:.1}s (context {ctx})", t.elapsed().as_secs_f64());
-    Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk } })
+    Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk, mem: Vec::new() } })
 }
 
 fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>, status: Arc<Mutex<Value>>) {
@@ -830,7 +991,9 @@ fn harness_hints() -> Value {
         "Do not edit or reorder earlier messages: any change invalidates the cached state from that point on.",
         "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond (ultra_fast weights instead when the fast ones do not fit in VRAM). 'inkling-2-mini-precise' / 'inkling-2-mini-fast' / 'inkling-2-mini-ultra-fast' force a mode; switching weights takes 15-30 s.",
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
-        "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use)."
+        "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
+        "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
+        "Side requests (a question about the conversation, a summary) that branch off and are then dropped are free: the state before the last message of every prompt is kept, so the next turn of the main conversation resumes from it (side_branches: true)."
     ])
 }
 
@@ -842,6 +1005,7 @@ struct Params {
     top_p: f32,
     seed: u64,
     stop: Vec<String>,
+    marks: Vec<Mark>,
 }
 
 fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
@@ -855,6 +1019,7 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
         top_p: p.top_p,
         seed: p.seed,
         stop: p.stop,
+        marks: p.marks,
         tx,
         cancel: cancel.clone(),
     };
@@ -892,13 +1057,14 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
             .or(body.pointer("/reasoning/effort")),
         ctx.default_effort,
     );
-    let prompt = render(
+    let (prompt, marks) = render_marked(
         messages,
         body.get("tools").and_then(Value::as_array),
         effort,
     )?;
     let p = Params {
         prompt,
+        marks,
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body
             .get("max_completion_tokens")
@@ -946,6 +1112,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
             prefill_s,
             decode_s,
             cached,
+            checkpoints,
         }) = done
         else {
             return Err(anyhow!("no result"));
@@ -961,7 +1128,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
             "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
             "choices": [{"index": 0, "message": msg, "finish_reason": reason}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                      "prompt_tokens_details": {"cached_tokens": cached}},
+                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints},
             "timings": {"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s, "predicted_per_second": gen_tokens as f64 / decode_s},
         });
         let r = json_response(200, &v);
@@ -1009,10 +1176,11 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
                     prefill_s,
                     decode_s,
                     cached,
+                    checkpoints,
                 } => {
                     let mut b = chunk(json!({}), json!(reason));
                     let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                                       "prompt_tokens_details": {"cached_tokens": cached}});
+                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints});
                     let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
                                          "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
                     let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
@@ -1065,12 +1233,20 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
 /// `render` finds the tool's name from the matching tool_use of the previous assistant turn.
 fn anthropic_to_openai(body: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
     let mut msgs = Vec::new();
+    // cache_control on any block asks for a checkpoint after the message the block ends up in
+    let cc = |b: &Value| b.get("cache_control").is_some_and(|c| !c.is_null());
+    let mark = |mut m: Value, on: bool| {
+        if on {
+            m["cache_control"] = json!({"type": "ephemeral"});
+        }
+        m
+    };
     match body.get("system") {
         Some(Value::String(s)) if !s.is_empty() => msgs.push(json!({"role": "system", "content": s})),
-        Some(v @ Value::Array(_)) => {
+        Some(v @ Value::Array(a)) => {
             let t = content_parts(v).join("\n\n");
             if !t.is_empty() {
-                msgs.push(json!({"role": "system", "content": t}));
+                msgs.push(mark(json!({"role": "system", "content": t}), a.iter().any(cc)));
             }
         }
         _ => {}
@@ -1107,29 +1283,34 @@ fn anthropic_to_openai(body: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
             if !calls.is_empty() {
                 a["tool_calls"] = json!(calls);
             }
-            msgs.push(a);
+            msgs.push(mark(a, content.iter().any(cc)));
         } else {
             // user turn: tool results become tool messages, text in between becomes user messages, in order
             let mut text: Vec<String> = Vec::new();
+            let mut text_cc = false;
             for b in &content {
                 match b.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "text" => text.push(b["text"].as_str().unwrap_or("").to_string()),
+                    "text" => {
+                        text.push(b["text"].as_str().unwrap_or("").to_string());
+                        text_cc |= cc(b);
+                    }
                     "tool_result" => {
                         if !text.is_empty() {
-                            msgs.push(json!({"role": "user", "content": text.join("\n\n")}));
+                            msgs.push(mark(json!({"role": "user", "content": text.join("\n\n")}), text_cc));
                             text.clear();
+                            text_cc = false;
                         }
                         let mut r = content_parts(b.get("content").unwrap_or(&Value::Null)).join("\n");
                         if b.get("is_error").and_then(Value::as_bool) == Some(true) {
                             r = format!("Error: {r}");
                         }
-                        msgs.push(json!({"role": "tool", "tool_call_id": b["tool_use_id"], "content": r}));
+                        msgs.push(mark(json!({"role": "tool", "tool_call_id": b["tool_use_id"], "content": r}), cc(b)));
                     }
                     _ => {} // images and documents are not supported
                 }
             }
             if !text.is_empty() {
-                msgs.push(json!({"role": "user", "content": text.join("\n\n")}));
+                msgs.push(mark(json!({"role": "user", "content": text.join("\n\n")}), text_cc));
             }
         }
     }
@@ -1139,8 +1320,8 @@ fn anthropic_to_openai(body: &Value) -> Result<(Vec<Value>, Vec<Value>)> {
         .into_iter()
         .flatten()
         .filter(|t| t.get("input_schema").is_some()) // server tools (web search, ...) have no schema
-        .map(|t| json!({"type": "function", "function": {"name": t["name"],
-            "description": t.get("description").cloned().unwrap_or(json!("")), "parameters": t["input_schema"]}}))
+        .map(|t| mark(json!({"type": "function", "function": {"name": t["name"],
+            "description": t.get("description").cloned().unwrap_or(json!("")), "parameters": t["input_schema"]}}), cc(t)))
         .collect();
     Ok((msgs, tools))
 }
@@ -1174,10 +1355,11 @@ fn tool_use_id() -> String {
     format!("toolu_{:016x}{:08x}", random_seed(), N.fetch_add(1, Ordering::Relaxed))
 }
 
-fn anthropic_prompt(ctx: &Ctx, body: &Value) -> Result<(String, bool)> {
+fn anthropic_prompt(ctx: &Ctx, body: &Value) -> Result<(String, Vec<Mark>, bool)> {
     let (msgs, tools) = anthropic_to_openai(body)?;
     let (effort, show_thinking) = anthropic_effort(body, ctx.default_effort);
-    Ok((render(&msgs, Some(&tools), effort)?, show_thinking))
+    let (prompt, marks) = render_marked(&msgs, Some(&tools), effort)?;
+    Ok((prompt, marks, show_thinking))
 }
 
 /// POST /v1/messages/count_tokens
@@ -1190,15 +1372,16 @@ fn anthropic_count(ctx: &Ctx, g: &Gguf, body: &Value) -> Result<Value> {
             TOK.get_or_init(|| t)
         }
     };
-    let (prompt, _) = anthropic_prompt(ctx, body)?;
+    let (prompt, _, _) = anthropic_prompt(ctx, body)?;
     Ok(json!({"input_tokens": tok.encode(&prompt).len()}))
 }
 
 /// POST /v1/messages
 fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
-    let (prompt, show_thinking) = anthropic_prompt(ctx, body)?;
+    let (prompt, marks, show_thinking) = anthropic_prompt(ctx, body)?;
     let p = Params {
         prompt,
+        marks,
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_ctx, |v| v as usize),
         temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
@@ -1220,7 +1403,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     content.push(json!({"type": "tool_use", "id": tool_use_id(), "name": name, "input": args}))
                 }
                 Ev::Error(e) => return Err(anyhow!(e)),
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, .. } => {
                     let mut blocks = Vec::new();
                     if show_thinking && !thinking.trim().is_empty() {
                         blocks.push(json!({"type": "thinking", "thinking": thinking.trim(), "signature": "inkwell"}));
@@ -1232,7 +1415,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     let v = json!({"id": id, "type": "message", "role": "assistant", "model": model, "content": blocks,
                         "stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null,
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens}});
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints}});
                     let data = serde_json::to_vec(&v)?;
                     return Ok(tiny_http::Response::new(
                         200.into(),
@@ -1311,7 +1494,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     index += 1;
                     any_text = true;
                 }
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, .. } => {
                     close(&mut open, &mut index, &mut out);
                     if !any_text {
                         // an empty answer is still one (empty) text block
@@ -1322,7 +1505,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     out.extend(ev("message_delta", json!({"type": "message_delta",
                         "delta": {"stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null},
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens}})));
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints}})));
                     out.extend(ev("message_stop", json!({"type": "message_stop"})));
                 }
                 Ev::Error(msg) => {
@@ -1353,26 +1536,26 @@ fn ollama(
         _ => ctx.default_effort,
     };
     let show_thinking = !matches!(think, Some(Value::Bool(false)));
-    let prompt = if generate {
+    let (prompt, marks) = if generate {
         if body.get("raw").and_then(Value::as_bool).unwrap_or(false) {
-            body.get("prompt")
+            (body.get("prompt")
                 .and_then(Value::as_str)
                 .unwrap_or("")
-                .to_string()
+                .to_string(), Vec::new())
         } else {
             let mut msgs = Vec::new();
             if let Some(sys) = body.get("system").and_then(Value::as_str) {
                 msgs.push(json!({"role": "system", "content": sys}));
             }
             msgs.push(json!({"role": "user", "content": body.get("prompt").and_then(Value::as_str).unwrap_or("")}));
-            render(&msgs, None, effort)?
+            (render(&msgs, None, effort)?, Vec::new())
         }
     } else {
         let messages = body
             .get("messages")
             .and_then(Value::as_array)
             .ok_or_else(|| anyhow!("missing messages"))?;
-        render(
+        render_marked(
             messages,
             body.get("tools").and_then(Value::as_array),
             effort,
@@ -1384,6 +1567,7 @@ fn ollama(
         .unwrap_or(-1);
     let p = Params {
         prompt,
+        marks,
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: if num_predict > 0 {
             num_predict as usize
@@ -1427,6 +1611,7 @@ fn ollama(
             gen_tokens,
             prefill_s,
             decode_s,
+            checkpoints,
             ..
         }) = done
         {
@@ -1439,6 +1624,7 @@ fn ollama(
             v["total_duration"] = json!(ns(prefill_s + decode_s));
             v["load_duration"] = json!(0);
             v["prompt_eval_count"] = json!(prompt_tokens);
+            v["inkwell_checkpoints"] = json!(checkpoints);
             v["prompt_eval_duration"] = json!(ns(*prefill_s));
             v["eval_count"] = json!(gen_tokens);
             v["eval_duration"] = json!(ns(*decode_s));
@@ -1570,6 +1756,9 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 let mut v = ctx.status.lock().unwrap().clone();
                 v["measured"] = ctx.profile.clone();
                 v["hints"] = harness_hints();
+                v["side_branches"] = json!(true);
+                v["checkpoints"] = json!({"request": "cache_control on a message, content block or tool", "max_per_request": MAX_MARKS,
+                                          "kept_in_memory": MAX_MEM_CKPTS, "reported_in": "usage.inkwell_checkpoints"});
                 v["models"] = json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise"),
                                      "ultra_fast": format!("{MODEL_NAME}-ultra-fast")});
                 boxed(json_response(200, &v))
@@ -1711,5 +1900,27 @@ mod tests {
         let b = render(openai.as_array().unwrap(), Some(&otools), 0.2).unwrap();
         assert_eq!(a, b);
         assert!(a.contains("<|message_tool|>Read<|content_text|>fn main() {}"));
+    }
+
+    /// cache_control marks: after the k-th <|end_message|>, plus one token after an assistant message.
+    #[test]
+    fn cache_control_marks() {
+        let msgs = json!([
+            {"role": "system", "content": "sys", "cache_control": {"type": "ephemeral"}},
+            {"role": "user", "content": [{"type": "text", "text": "doc", "cache_control": {"type": "ephemeral"}}]},
+            {"role": "assistant", "content": "answer", "cache_control": {"type": "ephemeral"}},
+            {"role": "user", "content": "next"}
+        ]);
+        let (s, marks) = render_marked(msgs.as_array().unwrap(), None, 0.0).unwrap();
+        assert_eq!(marks, vec![(1, 0), (3, 0), (4, 1)]);
+        // the effort message sits between the system message and the first user message
+        let k3 = s.match_indices("<|end_message|>").nth(2).unwrap().0;
+        assert!(s[..k3].ends_with("doc"));
+        // and the Anthropic shape carries the marks over
+        let body = json!({"system": [{"type": "text", "text": "sys", "cache_control": {"type": "ephemeral"}}],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "doc", "cache_control": {"type": "ephemeral"}}]}]});
+        let (m, t) = anthropic_to_openai(&body).unwrap();
+        let (_, marks) = render_marked(&m, Some(&t), 0.0).unwrap();
+        assert_eq!(marks, vec![(1, 0), (3, 0)]);
     }
 }
