@@ -84,6 +84,49 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                 y[i] = f32::from_le_bytes(src[4 * i..4 * i + 4].try_into().unwrap());
             }
         }
+        GgmlType::Q2_0 => {
+            // 64 values: f16 scale, 2-bit codes, 4 per byte from the low bits; code q means (q - 1) * d
+            for (b, yb) in src.chunks_exact(18).zip(y.chunks_exact_mut(64)) {
+                let d = hf(b, 0);
+                for (j, v) in yb.iter_mut().enumerate() {
+                    *v = (((b[2 + j / 4] >> (2 * (j % 4))) & 3) as f32 - 1.0) * d;
+                }
+            }
+        }
+        GgmlType::IQ1_S => {
+            // 256 values: f16 scale, 32 low index bytes, 8 u16 (3 high index bits x 4, 3-bit scale, delta sign)
+            for (b, yb) in src.chunks_exact(50).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                for ib in 0..8 {
+                    let qh = rd16(b, 34 + 2 * ib) as usize;
+                    let dl = d * (2 * ((qh >> 12) & 7) + 1) as f32;
+                    let delta = if qh & 0x8000 != 0 { -0.125 } else { 0.125 };
+                    for l in 0..4 {
+                        let gi = b[2 + 4 * ib + l] as usize | (((qh >> (3 * l)) & 7) << 8);
+                        let g = IQ1S_GRID[gi].to_le_bytes();
+                        for j in 0..8 {
+                            yb[ib * 32 + l * 8 + j] = dl * (g[j] as i8 as f32 + delta);
+                        }
+                    }
+                }
+            }
+        }
+        GgmlType::IQ4_XS => {
+            // 256 values: f16 scale, 6-bit sub-block scales (2 high bits in scales_h), IQ4_NL codes
+            for (b, yb) in src.chunks_exact(136).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let sh = rd16(b, 2) as i32;
+                for ib in 0..8 {
+                    let ls = ((b[4 + ib / 2] >> (4 * (ib % 2))) & 0xf) as i32 | (((sh >> (2 * ib)) & 3) << 4);
+                    let dl = d * (ls - 32) as f32;
+                    let qs = &b[8 + 16 * ib..8 + 16 * ib + 16];
+                    for j in 0..16 {
+                        yb[ib * 32 + j] = dl * KVALUES_IQ4NL[(qs[j] & 0xf) as usize] as f32;
+                        yb[ib * 32 + j + 16] = dl * KVALUES_IQ4NL[(qs[j] >> 4) as usize] as f32;
+                    }
+                }
+            }
+        }
         GgmlType::F16 => (0..n).for_each(|i| y[i] = hf(src, 2 * i)),
         GgmlType::BF16 => (0..n).for_each(|i| y[i] = bf16_to_f32(rd16(src, 2 * i))),
         GgmlType::Q8_0 => {

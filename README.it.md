@@ -8,16 +8,19 @@
 > Unsloth (autori delle quantizzazioni GGUF che esegue). È stato scritto e misurato su una macchina precisa:
 > AMD Ryzen 5 3600, 48 GB di RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
 
-![Inkwell e llama.cpp sullo stesso file IQ3_XXS](docs/speed_vs_llamacpp.png)
+![Inkwell e llama.cpp sugli stessi file](docs/speed_vs_llamacpp.png)
 
 Con lo stesso file quantizzato e la stessa scheda, Inkwell:
 
-- genera veloce quanto llama.cpp e legge i prompt circa **6 volte più in fretta**;
+- genera veloce quanto llama.cpp sui file più piccoli e **circa il 25% più in fretta in modalità precisa** (39 contro
+  32 token/s sul file NVFP4 ufficiale con 32K token in memoria); llama.cpp legge ancora i prompt da 2 a 4 volte più
+  in fretta;
 - tiene **256K token** di contesto in 16 GB;
 - ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit;
+- ha una modalità ultra-veloce per le **schede da 12 GB** (meno di 10 GB di VRAM con 32K token di contesto);
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti per il codice e Claude Code.
 
-I numeri completi sono in [Benchmark](#benchmark).
+I numeri completi sono in [docs/benchmark.it.md](docs/benchmark.it.md).
 
 ## Indice
 
@@ -26,11 +29,12 @@ I numeri completi sono in [Benchmark](#benchmark).
 - [Problemi comuni](#problemi-comuni)
 - [Collegare le app](#collegare-le-app): chat nel browser, client OpenAI e Ollama, Claude Code, pi, Unsloth Studio
 - [Modelli](#modelli)
-- [Modalità veloce e precisa](#modalità-veloce-e-precisa)
+- [Modalità precisa, veloce e ultra-veloce](#modalità-precisa-veloce-e-ultra-veloce)
 - [Contesto lungo: compressione della KV e cache su disco](#contesto-lungo-compressione-della-kv-e-cache-su-disco)
 - [Console didattica](#console-didattica)
 - [Riferimento](#riferimento): comandi, opzioni, endpoint HTTP, variabili d'ambiente
 - [Per chi scrive harness](#per-chi-scrive-harness)
+- [Perché è preciso e veloce](#perché-è-preciso-e-veloce): le idee alla base di Inkwell, in parole semplici
 - [Come funziona](#come-funziona)
 - [Benchmark](#benchmark)
 - [Verifiche](#verifiche)
@@ -50,6 +54,7 @@ browser.
 |---|---|---|
 | programma | l'ultima [release](https://github.com/fullo/inkwell/releases) | niente da compilare |
 | modello veloce | `Inkling-2-Mini-UD-IQ3_XXS.gguf` (11,7 GB) | sta tutto nella scheda, fino a 256K token di contesto |
+| con una scheda da 12 GB | `Inkling-2-Mini-UD-IQ2_XXS.gguf` (8,5 GB) al suo posto | prende da solo il posto del modello veloce |
 | modello preciso | `Inkling-2-Mini-official-NVFP4.gguf` (15,6 GB, [da costruire una volta](#il-gguf-preciso-dai-pesi-ufficiali)) | meno errori; facoltativo, potete saltarlo per partire prima |
 | modalità | automatica | precisa nelle conversazioni normali, veloce quando una conversazione diventa molto lunga |
 | compressione della memoria (`--kv`) | `mix` | quasi nessuna perdita di qualità, e lascia spazio a conversazioni più lunghe |
@@ -126,7 +131,9 @@ in una cartella `models` accanto a quella da cui avviate Inkwell, per esempio co
 hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models
 ```
 
-Con questo solo file Inkwell funziona solo in modalità veloce. Un file già nella cache di Hugging Face viene trovato
+Con questo solo file Inkwell funziona solo in modalità veloce. Con una scheda da 12 GB scaricate invece
+`Inkling-2-Mini-UD-IQ2_XXS.gguf` (8,5 GB): quando i pesi veloci non stanno nella VRAM libera, Inkwell usa questo al
+loro posto ([modalità ultra-veloce](#modalità-precisa-veloce-e-ultra-veloce)). Un file già nella cache di Hugging Face viene trovato
 senza copiarlo (vedi [dove Inkwell cerca i pesi](#dove-inkwell-cerca-i-pesi)).
 
 **4. Costruite il modello preciso** (facoltativo, consigliato). Scaricate UD-Q4_K_XL e i pesi ufficiali, poi
@@ -238,10 +245,12 @@ esattamente questo modello e nient'altro, quindi ogni kernel è specializzato pe
 | `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11,7 GB | modalità **veloce** | sì, restano ~2 GB per la KV |
 | `Inkling-2-Mini-official-NVFP4.gguf` | 15,6 GB | modalità **precisa**: tutti gli esperti in NVFP4, costruito dai pesi ufficiali (vedi sotto) | no: 2-3 GB di esperti restano in RAM |
 | `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17,6 GB | modalità precisa se il file sopra manca: gli stessi pesi, ma gli esperti dei layer 20-23 in Q8_0 | no: 3-5 GB di esperti restano in RAM |
+| `Inkling-2-Mini-UD-IQ2_XXS.gguf` | 8,5 GB | modalità **ultra-veloce**, per schede da 12 GB (esperti a circa 2 bit) | sì, con spazio per 256K token |
 | `Inkling-2-Mini-UD-Q8_K_XL.gguf` | 22,9 GB | riferimento di qualità | no |
 
-Tipi supportati: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, NVFP4. Le
-quantizzazioni più piccole di Unsloth (IQ1_S, IQ4_XS, MXFP4, ...) non sono supportate. Funzionano i fine-tune
+Tipi supportati: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, IQ4_XS,
+NVFP4 e Q2_0 (il tipo a 2 bit di Unsloth: 64 valori in 18 byte). MXFP4 e i tipi a 1 bit diversi da IQ1_S non sono
+supportati. Funzionano i fine-tune
 esportati da Unsloth come GGUF fuso con questi tipi. Il proiettore per le immagini (`mmproj`) e il drafter DSpark non
 sono usati.
 
@@ -276,13 +285,13 @@ UD-Q4_K_XL: UD-Q4_K_XL serve solo come riserva se il file NVFP4 manca. Corrispon
 
 In quest'ordine:
 
-1. le opzioni `--model` / `--model-precise`;
-2. le variabili `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE`;
+1. le opzioni `--model` / `--model-precise` / `--model-ultra-fast`;
+2. le variabili `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` / `INKWELL_MODEL_ULTRA_FAST`;
 3. un file `inkwell.json` nella cartella da cui avviate Inkwell;
 4. la cartella `models/`, in base al nome del file;
 5. le cache di Hugging Face (`HF_HUB_CACHE`, `HF_HOME/hub`, `~/.cache/huggingface/hub`).
 
-`model` è la modalità veloce, `model_precise` quella precisa. `inkwell.json` è JSON, quindi i percorsi vanno scritti
+`model` è la modalità veloce, `model_precise` quella precisa, `model_ultra_fast` quella ultra-veloce. `inkwell.json` è JSON, quindi i percorsi vanno scritti
 con `/` oppure con `\` doppi:
 
 ```json
@@ -295,7 +304,7 @@ con `/` oppure con `\` doppi:
 
 (`corpus` serve solo ai comandi di sviluppo `ppl`, `niah` e `matrix`.)
 
-## Modalità veloce e precisa
+## Modalità precisa, veloce e ultra-veloce
 
 In VRAM sta un solo insieme di pesi alla volta. Con il nome di modello `inkling-2-mini` sceglie il server:
 
@@ -303,7 +312,9 @@ In VRAM sta un solo insieme di pesi alla volta. Con il nome di modello `inkling-
 flowchart LR
     R[richiesta] --> F{prompt + max_tokens<br/>entra in ctx-precise?}
     F -- sì --> P[precisa: NVFP4 ufficiale<br/>esperti NVFP4, in parte in RAM<br/>prima si comprime la KV]
-    F -- no --> Q[veloce: UD-IQ3_XXS<br/>tutta in VRAM<br/>fino a ~300K token]
+    F -- no --> V{i pesi veloci stanno<br/>nella VRAM libera?}
+    V -- sì --> Q[veloce: UD-IQ3_XXS<br/>tutta in VRAM<br/>fino a ~300K token]
+    V -- no --> U[ultra-veloce: UD-IQ2_XXS<br/>8,5 GB, per schede da 12 GB]
     C[conversazione già<br/>sui pesi veloci] -.resta.-> Q
 ```
 
@@ -311,7 +322,14 @@ flowchart LR
   e solo una conversazione che non entra nel suo contesto (65.536 token di default) passa ai pesi veloci.
 - Una conversazione che prosegue sui pesi veloci resta lì.
 - Il cambio di pesi libera la VRAM e carica l'altro file in 15-30 s.
-- I nomi di modello `inkling-2-mini-fast` e `inkling-2-mini-precise` forzano una modalità.
+- I nomi di modello `inkling-2-mini-fast`, `inkling-2-mini-precise` e `inkling-2-mini-ultra-fast` forzano una
+  modalità.
+- La modalità **ultra-veloce** usa UD-IQ2_XXS (8,5 GB; esperti a circa 2 bit). All'avvio Inkwell controlla la VRAM
+  libera: se i pesi veloci, più i buffer e 32K token di KV, non ci stanno, al loro posto vanno i pesi ultra-veloci,
+  con il contesto più grande che ci sta (al massimo 256K; `--ctx-ultra-fast` lo fissa). Su una scheda da 16 GB è
+  veloce quanto la modalità veloce (57 token/s a 32K) con 4 GB di VRAM in meno, ma sbaglia di più (una previsione su
+  15 è diversa da quella del modello a 8 bit, contro una su 30 della veloce), quindi si usa solo se richiesta o
+  quando nient'altro ci sta.
 
 ## Contesto lungo: compressione della KV e cache su disco
 
@@ -391,9 +409,11 @@ Opzioni di `serve`:
 | `--host`, `--port` | `127.0.0.1`, `8085` | indirizzo di ascolto |
 | `--model` | IQ3_XXS trovata da sola | pesi della modalità veloce |
 | `--model-precise` | NVFP4 ufficiale trovata da sola, altrimenti Q4_K_XL | pesi della modalità precisa (se manca: solo veloce) |
-| `--mode` | `auto` | `auto`, `fast` o `precise` |
+| `--model-ultra-fast` | IQ2_XXS trovata da sola | pesi della modalità ultra-veloce (usati se quelli veloci non ci stanno) |
+| `--mode` | `auto` | `auto`, `fast`, `precise` o `ultra_fast` |
 | `--ctx` | `204800` | contesto della modalità veloce, in token |
 | `--ctx-precise` | `65536` | contesto della modalità precisa |
+| `--ctx-ultra-fast` | quello che ci sta, al massimo 262144 | contesto della modalità ultra-veloce |
 | `--kv` | `mix` | formato della KV: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | livello di ragionamento predefinito: `none`, `minimal`, `low`, `medium`, `high`, `max` o 0-0,99 |
 | `--kv-cache-dir` | `kvcache` | cartella della cache della KV su disco |
@@ -416,7 +436,7 @@ configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pchec
 |---|---|
 | `GET /` | web GUI |
 | `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tool, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
-| `GET /v1/models` | `inkling-2-mini` (automatico), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
+| `GET /v1/models` | `inkling-2-mini` (automatico), `inkling-2-mini-fast`, `inkling-2-mini-precise`, `inkling-2-mini-ultra-fast` |
 | `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (per Claude Code): streaming SSE, `thinking`, `tool_use` / `tool_result`; solo testo |
 | `POST /api/chat`, `POST /api/generate` | Ollama: streaming NDJSON, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | metadati Ollama |
@@ -429,7 +449,7 @@ configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pchec
 
 | variabile | significato |
 |---|---|
-| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_CORPUS` | percorsi predefiniti (vedi [dove Inkwell cerca i pesi](#dove-inkwell-cerca-i-pesi)) |
+| `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_MODEL_ULTRA_FAST`, `INKWELL_CORPUS` | percorsi predefiniti (vedi [dove Inkwell cerca i pesi](#dove-inkwell-cerca-i-pesi)) |
 | `INKWELL_KV` | formato della KV quando non c'è `--kv`: `f16`, `q8`, `q4`, `mix[:N]` |
 | `INKWELL_HOST_GB` | forza questi GB di esperti nella RAM della CPU |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
@@ -443,7 +463,7 @@ configurazione), `bench`, `profile`, `vbench`, `specbench`, `gpu-check` e `pchec
 
 ## Per chi scrive harness
 
-`GET /v1/inkwell/profile` restituisce la modalità attuale, i contesti delle due modalità, il formato della KV, i file
+`GET /v1/inkwell/profile` restituisce la modalità attuale, i contesti di ogni modalità, il formato della KV, i file
 della cache su disco, le velocità e i costi misurati di ogni modalità su questa macchina (da `--profile`) e queste
 regole:
 
@@ -457,9 +477,92 @@ regole:
 5. I valori di campionamento consigliati per il modello sono temperatura 1,0 e top_p 1,0; `reasoning_effort: low` è
    un buon default per l'uso dei tool.
 
+**Gestire le conversazioni lunghe.** La cache aiuta solo finché l'inizio del prompt resta identico byte per byte: se
+si modifica o si riassume un messaggio vecchio, tutto ciò che viene dopo va riletto.
+
+- Quando la conversazione va compattata, tenete intatti il system prompt e i primi messaggi e riassumete solo il
+  blocco centrale; i turni nuovi restano in fondo.
+- Tenete le decisioni prese in chat (stile, perimetro, nomi, cose da evitare) in un blocco di regole fisse subito dopo
+  il system prompt, che sopravvive a ogni compattazione. Un harness può offrire al modello uno strumento come
+  `salva_regola`, con la conferma dell'utente, per registrarle.
+- Una regola nuova può stare all'inizio in fondo alla conversazione (costa poco: non si rilegge niente) e passare nel
+  blocco delle regole alla compattazione successiva, quando il blocco centrale viene riletto comunque. Aggiungetela
+  in coda al blocco invece di riscriverlo: tutto ciò che viene prima del primo cambiamento mantiene la sua cache.
+- Convertite le pagine web da HTML a Markdown prima di passarle al modello: lo stesso contenuto occupa molti meno
+  token, quindi si legge più in fretta e lascia più spazio nel contesto.
+
 Un profilo di esempio, misurato sulla macchina descritta sopra, è in
 [docs/inkwell-profile.example.json](docs/inkwell-profile.example.json): copiatelo in `inkwell-profile.json` accanto
 all'eseguibile (o passate `--profile`) dopo aver misurato la vostra macchina.
+
+## Perché è preciso e veloce
+
+Questa sezione spiega con parole semplici le idee su cui si basa Inkwell. L'architettura è in
+[Come funziona](#come-funziona), le misure in [Benchmark](#benchmark).
+
+### Velocità: generare testo è un problema di memoria, non di calcolo
+
+Per scrivere una parola (un token) il modello deve leggere i suoi pesi: per Inkling-2-Mini circa 2,8 GB a token,
+anche se ogni volta usa solo 8 dei suoi 128 esperti. La scheda video legge la sua memoria a circa 420 GB/s, quindi
+non potrebbe mai superare circa 150 token al secondo, per quanto veloce sia nei calcoli. I calcoli costano poco; è la
+lettura che costa. La velocità viene quindi da tre cose:
+
+- **Leggere meno.** I pesi sono salvati in formati compatti (2-4 bit per valore) e vengono espansi solo dentro il
+  chip, nel punto in cui servono. Anche la memoria della conversazione (la cache KV) è compressa.
+- **Leggere una volta sola.** Diversi passaggi che un motore generico esegue uno dopo l'altro, ognuno leggendo e
+  scrivendo la memoria, sono fusi in un solo passaggio (un *kernel fuso*): per esempio miscelare i layer precedenti,
+  normalizzare e proiettare.
+- **Non aspettare mai.** Tutto il calcolo di un token è registrato una volta come CUDA graph e poi rieseguito; il
+  token successivo viene scelto sulla scheda e resta lì. Il processore del PC non è nel ciclo, quindi la scheda non
+  resta mai ferma ad aspettarlo.
+
+Leggere un prompt è diverso: lì tutti i token vengono elaborati insieme, quindi ogni peso letto dalla memoria serve a
+centinaia di token e il limite diventa il calcolo. Qui oggi llama.cpp è da 2 a 4 volte più veloce di Inkwell: i suoi
+kernel per il prompt moltiplicano i pesi compressi direttamente sui tensor core della scheda, mentre Inkwell li espande
+ancora prima in numeri a 32 bit. Inkwell compensa con la cache su disco: un libro o un system prompt lungo si legge
+una volta e poi si ricarica in una frazione di secondo.
+
+In generazione, dove il limite è la memoria, Inkwell pareggia llama.cpp sui file piccoli (67 token/s su IQ3_XXS per
+tutti e due, con un contesto corto) ed è più veloce sul file preciso, che legge in modo nativo e che sta meglio nella
+scheda (49 contro 33 token/s, 39 contro 32 con 32K token in memoria). I numeri sono in
+[docs/benchmark.it.md](docs/benchmark.it.md#inkwell-e-llamacpp).
+
+### Precisione: da dove vengono gli errori e come Inkwell li evita
+
+Un file più piccolo è più veloce ma rende il modello un po' meno sicuro: ogni compressione arrotonda i numeri.
+Misuriamo la perdita con due numeri, sempre rispetto al file a 8 bit (UD-Q8_K_XL, in pratica l'originale):
+
+- **stesso token top-1**: quanto spesso il modello compresso sceglierebbe la stessa parola successiva del
+  riferimento;
+- **ΔNLL**: quanto il modello compresso è più "sorpreso" dal testo vero, in media, in nat per token. +0,001 vuol dire
+  circa lo 0,1% di perplexity in più: invisibile in una singola risposta, ma si somma sui testi lunghi.
+
+Le scelte di Inkwell, in ordine di importanza:
+
+1. **Usare il formato in cui il modello è stato pubblicato.** Gli esperti di Inkling-2-Mini sono pubblicati in
+   NVFP4, un formato a 4 bit con una scala ogni 16 valori. Inkwell esegue NVFP4 in modo nativo, quindi la modalità
+   precisa usa quegli esperti bit per bit, senza un secondo arrotondamento. Risultato: 98,7% di token top-1 uguali e
+   ΔNLL +0,0006 con UD-Q4_K_XL, contro 96,6% e +0,0046 del file a 3 bit. Il
+   [file convertito dai pesi ufficiali](#il-gguf-preciso-dai-pesi-ufficiali) salva in NVFP4 anche gli ultimi quattro
+   layer per stare meglio nella scheda: 97,6% e +0,0011, al doppio della velocità.
+2. **Comprimere la memoria prima dei pesi.** La memoria di una conversazione si può tenere a 8 bit, o mista 8/4 bit,
+   quasi senza costo (ΔNLL +0,0004 e +0,0005 a 48K token), mentre passare i pesi da 4 a 3 bit costa circa dieci volte
+   tanto (+0,0046). Per questo la modalità automatica tiene i pesi precisi e comprime prima la KV; passa a pesi più
+   piccoli solo quando la conversazione non ci sta più.
+3. **Tenere nitido il passato recente.** Nella KV mista gli ultimi 8.192 token, quelli che il modello guarda di più,
+   restano a 8 bit; solo i più vecchi passano a 4 bit.
+4. **Comprimere solo ciò che cresce.** Delle 48 visite di layer per token, 40 guardano solo gli ultimi 1.024 token e
+   occupano 250 MB fissi. Solo 8 visite tengono tutta la conversazione, quindi 256K token di contesto occupano circa
+   2,3 GB invece di decine.
+5. **Calcoli esatti dove contano.** Le somme sono accumulate in virgola mobile a 32 bit; le proiezioni dense tengono
+   ingressi a 32 bit (gli ingressi a 8 bit sono stati provati: stessa velocità, più deriva). Ogni kernel è confrontato
+   con un'implementazione CPU semplice del modello (divergenza KL circa 0,0015 per token).
+6. **Lo stesso stato, non uno nuovo.** La cache su disco salva lo stato esatto dopo un prompt lungo. Ricaricare un
+   libro dà al modello la stessa memoria che aveva, in una frazione di secondo, invece di ricalcolarla.
+
+In breve: dove Inkwell è più veloce non è perché taglia sui calcoli, ma perché sposta meno byte e non aspetta mai;
+ed è più preciso perché tiene i pesi nel formato in cui il modello è stato pubblicato e spende la compressione
+dove costa meno.
 
 ## Come funziona
 
@@ -510,81 +613,22 @@ di kernel piccoli.
 
 ## Benchmark
 
-Tutti i numeri vengono da una RTX 5060 Ti 16 GB (Ryzen 5 3600, 48 GB DDR4).
+I risultati completi, il metodo e il significato di ogni colonna sono in
+**[docs/benchmark.it.md](docs/benchmark.it.md)**: ogni modalità, ogni formato della KV, contesti da 32K a 256K token,
+qualità rispetto al modello a 8 bit e un confronto con llama.cpp sugli stessi file. L'essenziale, su una RTX 5060 Ti
+16 GB con la KV mista predefinita e 32K token di contesto:
 
-- **Velocità**: `inkwell matrix` riempie il contesto con un corpus di codice (i sorgenti di llama.cpp), poi genera 128
-  token in modo greedy.
-- **Qualità**: `inkwell ppl`, teacher-forced sui primi 32K token dello stesso corpus, confrontati token per token con
-  UD-Q8_K_XL e KV f16.
-
-**Velocità e memoria con il contesto pieno** (token/s; memoria in GiB):
-
-| pesi | KV | contesto | prompt | generazione | VRAM | esperti in RAM |
+| modalità | pesi | VRAM | prompt | generazione | stesso token top-1 | ΔNLL |
 |---|---|---|---|---|---|---|
-| IQ3_XXS | f16 | 32K | 466 | 49,7 | 14,6 | 0,2 |
-| IQ3_XXS | q8 | 32K | 462 | 54,5 | 14,6 | 0,2 |
-| IQ3_XXS | mix | 32K | 465 | 55,3 | 13,9 | 0,2 |
-| IQ3_XXS | q4 | 32K | 471 | 56,2 | 13,4 | 0,2 |
-| IQ3_XXS | q8 | 128K | 381 | 36,5 | 15,1 | 0,2 |
-| IQ3_XXS | mix | 128K | 387 | 37,8 | 14,2 | 0,2 |
-| IQ3_XXS | q4 | 128K | 388 | 38,5 | 14,1 | 0,2 |
-| IQ3_XXS | mix | 256K | 314 | 26,7 | 15,3 | 0,2 |
-| IQ3_XXS | q4 | 256K | 310 | 26,9 | 15,2 | 0,2 |
-| Q4_K_XL | f16 | 32K | 180 | 17,8 | 15,2 | 4,6 |
-| Q4_K_XL | q8 | 32K | 214 | 19,4 | 15,4 | 3,9 |
-| Q4_K_XL | mix | 32K | 216 | 19,6 | 15,5 | 3,9 |
-| Q4_K_XL | q4 | 32K | 242 | 20,4 | 15,5 | 3,5 |
-| Q4_K_XL | mix | 128K | 170 | 15,9 | 15,5 | 4,6 |
-| Q4_K_XL | q4 | 128K | 170 | 16,1 | 15,3 | 4,6 |
-| NVFP4 ufficiale | f16 | 32K | 200 | 33,2 | 15,8 | 2,6 |
-| NVFP4 ufficiale | q8 | 32K | 256 | 39,3 | 15,6 | 1,9 |
-| NVFP4 ufficiale | mix | 32K | 256 | 39,5 | 15,5 | 1,9 |
-| NVFP4 ufficiale | q4 | 32K | 257 | 39,8 | 15,4 | 1,9 |
-| NVFP4 ufficiale | mix | 128K | 192 | 26,8 | 15,7 | 2,6 |
+| precisa | NVFP4 ufficiale | 15,5 GiB | 256 token/s | 39,5 token/s | 97,7% | +0,0015 |
+| veloce | IQ3_XXS | 13,9 GiB | 465 token/s | 55,3 token/s | 96,6% | +0,0048 |
+| ultra-veloce | IQ2_XXS | 9,8 GiB | 470 token/s | 57,0 token/s | 93,4% | +0,0212 |
 
-Le righe NVFP4 ufficiale sono mediane di 3 prove a PC fermo (GPU occupata meno del 5% e VRAM del desktop stabile a
-1,4-1,6 GB per 10 minuti prima di ogni serie; una prova è stata rifatta quando questo è cambiato). Intervalli:
-generazione 39,2-39,3, 39,5-39,5, 39,8-39,8 e 26,6-26,8 token/s, prompt 256, 256-257, 257 e 192 token/s; KV f16
-32,0-33,4 e 199-201, misurata in una sessione separata alternando UD-Q4_K_XL (17,5, intervallo 16,2-17,6). Gli
-"esperti in RAM" includono la tabella degli embedding, che resta sempre in RAM (0,46 GiB nei file NVFP4 e Q4_K_XL).
-
-![Velocità rispetto alla lunghezza del contesto](docs/context_scaling.png)
-
-La generazione rallenta col contesto perché ogni token legge la KV delle 8 visite ad attenzione globale: a 256K sono
-quasi tanti dati (2,3 GB) quanti i pesi letti per token (2,8 GB). Comprimere la KV rende i contesti lunghi un po' più
-veloci, non più lenti.
-
-![Modalità veloce e precisa a 32K](docs/modes_32k.png)
-
-I pesi precisi non stanno in 16 GB: con Q4_K_XL 3,5-4,6 GB di esperti restano in RAM e si leggono via PCIe, e questo
-costa circa due terzi della velocità di generazione; il file NVFP4 ufficiale lascia in RAM circa 2 GB e genera quasi
-al doppio della velocità. Comprimere la KV lascia più VRAM agli esperti, quindi in modalità precisa la KV q8 o mista
-è più veloce e (vedi sotto) precisa quanto f16.
-
-**Qualità rispetto a UD-Q8_K_XL** (32K token, ΔNLL più basso è meglio):
-
-| pesi | KV | stesso token top-1 | ΔNLL medio |
-|---|---|---|---|
-| IQ3_XXS | f16 | 96,6% | +0,0046 |
-| IQ3_XXS | q8 | 96,6% | +0,0047 |
-| IQ3_XXS | mix | 96,6% | +0,0048 |
-| IQ3_XXS | q4 | 96,5% | +0,0063 |
-| Q4_K_XL | f16 | 98,7% | +0,0006 |
-| Q4_K_XL | q8 | 98,6% | +0,0001 |
-| Q4_K_XL | mix | 98,6% | +0,0009 |
-| Q4_K_XL | q4 | 98,1% | +0,0015 |
-| NVFP4 ufficiale | f16 | 97,6% | +0,0011 |
-| NVFP4 ufficiale | q8 | 97,6% | +0,0006 |
-| NVFP4 ufficiale | mix | 97,7% | +0,0015 |
-| NVFP4 ufficiale | q4 | 97,2% | +0,0022 |
-
-![Qualità di ogni configurazione](docs/quality.png)
-
-- Q4_K_XL è in pratica il modello a 8 bit: i suoi esperti sono i pesi NVFP4 originali, più i layer 20-23 in Q8_0.
-- Il file NVFP4 ufficiale, che tiene in NVFP4 anche i layer 20-23, costa circa 0,0006 nat per token in più: un
-  quarto di quanto costa IQ3_XXS.
-- IQ3_XXS costa circa 0,005 nat per token, e la KV a 4 bit aggiunge 0,0015.
-- La KV a 8 bit e quella mista sono nel rumore di misura rispetto a f16.
+"Stesso token top-1" è quanto spesso il modello sceglierebbe lo stesso token successivo del riferimento a 8 bit
+(UD-Q8_K_XL); ΔNLL è la sua "sorpresa" in più in nat per token (più basso è meglio). Rispetto a llama.cpp sugli stessi
+file, Inkwell genera alla stessa velocità su IQ3_XXS con un contesto corto (67 token/s), il 10-20% più lentamente su
+IQ3_XXS e IQ2_XXS con 32K token in memoria e circa il 25% più in fretta sul file preciso NVFP4; llama.cpp legge i
+prompt da 2 a 4 volte più in fretta.
 
 ## Verifiche
 
@@ -603,6 +647,8 @@ al doppio della velocità. Comprimere la KV lascia più VRAM agli esperti, quind
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
+- Leggere prompt lunghi è da 2 a 4 volte più lento che con llama.cpp (vedi [il confronto](docs/benchmark.it.md#inkwell-e-llamacpp));
+  la cache su disco evita di leggere due volte lo stesso prompt.
 - Provato su Windows 11 e su Linux in WSL 2 (Ubuntu 24.04); non ancora su un Linux installato direttamente.
 
 ## Ringraziamenti

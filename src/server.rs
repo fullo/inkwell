@@ -562,15 +562,33 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
 pub enum Mode {
     Fast,
     Precise,
+    /// smallest weights (UD-IQ2_XXS), for cards where the fast weights do not fit in VRAM (12 GB)
+    UltraFast,
 }
 
-/// The two weight files the server can run, one at a time in VRAM.
+impl Mode {
+    pub fn name(self) -> &'static str {
+        match self {
+            Mode::Fast => "fast",
+            Mode::Precise => "precise",
+            Mode::UltraFast => "ultra_fast",
+        }
+    }
+}
+
+/// The weight files the server can run, one at a time in VRAM.
 pub struct Models {
+    /// the fast weights; also the source of the tokenizer and metadata (the ultra-fast file when it is the only one)
     pub fast: &'static Gguf,
+    /// false when the fast weights do not fit in VRAM next to a minimal KV cache (or there is no fast file):
+    /// the ultra-fast weights take their place
+    pub fast_ok: bool,
     pub precise: Option<&'static Gguf>,
+    pub ultra: Option<&'static Gguf>,
     pub ctx_fast: usize,
     pub ctx_precise: usize,
-    /// "auto", "fast" or "precise"
+    pub ctx_ultra: usize,
+    /// "auto", "fast", "precise" or "ultra_fast"
     pub policy: String,
 }
 
@@ -579,16 +597,39 @@ impl Models {
     /// INKWELL_KV); fast weights for the longer ones. A model name asking for a mode wins.
     fn choose(&self, job: &Job, n_prompt: usize) -> Mode {
         let name = job.model.to_lowercase();
-        let forced = if name.contains("precis") { Some(Mode::Precise) } else if name.contains("fast") || name.contains("veloc") { Some(Mode::Fast) } else { None };
+        let forced = if name.contains("ultra") {
+            Some(Mode::UltraFast)
+        } else if name.contains("precis") {
+            Some(Mode::Precise)
+        } else if name.contains("fast") || name.contains("veloc") {
+            Some(Mode::Fast)
+        } else {
+            None
+        };
         let want = forced.unwrap_or(match self.policy.as_str() {
             "fast" => Mode::Fast,
             "precise" => Mode::Precise,
+            "ultra" | "ultra_fast" | "ultra-fast" => Mode::UltraFast,
             _ => {
                 let need = n_prompt + job.max_tokens.min(8192);
                 if need <= self.ctx_precise { Mode::Precise } else { Mode::Fast }
             }
         });
-        if want == Mode::Precise && self.precise.is_none() { Mode::Fast } else { want }
+        self.available(want)
+    }
+
+    /// The mode that actually runs for a wanted one: missing weights fall back to the nearest mode.
+    fn available(&self, want: Mode) -> Mode {
+        match want {
+            Mode::Precise if self.precise.is_some() => Mode::Precise,
+            Mode::UltraFast if self.ultra.is_some() => Mode::UltraFast,
+            _ => self.base(),
+        }
+    }
+
+    /// The mode for long conversations: fast weights when they fit, else ultra-fast.
+    fn base(&self) -> Mode {
+        if self.fast_ok || self.ultra.is_none() { Mode::Fast } else { Mode::UltraFast }
     }
 }
 
@@ -603,8 +644,9 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
     let (g, ctx) = match mode {
         Mode::Fast => (models.fast, models.ctx_fast),
         Mode::Precise => (models.precise.ok_or_else(|| anyhow!("no precise model"))?, models.ctx_precise),
+        Mode::UltraFast => (models.ultra.ok_or_else(|| anyhow!("no ultra-fast model"))?, models.ctx_ultra),
     };
-    let mode_name = format!("{mode:?}").to_lowercase();
+    let mode_name = mode.name().to_string();
     crate::telemetry::loading(&mode_name);
     let mut eng = Engine::new(g, crate::model::Model::load(g)?.cfg, ctx)?;
     eng.set_sampling(1.0, 42)?;
@@ -626,7 +668,7 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
 fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>, status: Arc<Mutex<Value>>) {
     let set_status = |l: &Option<Loaded>| {
         let mut st = status.lock().unwrap();
-        st["current_mode"] = json!(l.as_ref().map(|l| format!("{:?}", l.mode).to_lowercase()));
+        st["current_mode"] = json!(l.as_ref().map(|l| l.mode.name()));
         st["cached_tokens"] = json!(l.as_ref().map_or(0, |l| l.sess.cached.len()));
         st["disk_cache_entries"] = json!(l.as_ref().and_then(|l| l.sess.disk.as_ref()).map(|d| d.entries.iter().map(|e| json!({"tokens": e.lmax, "checkpoints": e.ckpts.iter().map(|c| c.0).collect::<Vec<_>>()})).collect::<Vec<_>>()));
     };
@@ -637,7 +679,11 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             return;
         }
     };
-    let first = if models.precise.is_some() && models.policy != "fast" { Mode::Precise } else { Mode::Fast };
+    let first = match models.policy.as_str() {
+        "fast" => models.available(Mode::Fast),
+        "ultra" | "ultra_fast" | "ultra-fast" => models.available(Mode::UltraFast),
+        _ => models.available(Mode::Precise),
+    };
     let mut cur = match load_mode(&models, first, &disk) {
         Ok(l) => {
             let _ = ready.send(Ok(()));
@@ -654,10 +700,10 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         let mut want = models.choose(&job, toks.len());
         // a conversation that continues on the fast weights stays there (no reload, the cache is reused)
         if let Some(l) = &cur {
-            if l.mode == Mode::Fast && want == Mode::Precise && !job.model.to_lowercase().contains("precis") {
+            if l.mode == models.base() && want == Mode::Precise && !job.model.to_lowercase().contains("precis") {
                 let shared = common_prefix(&l.sess.cached, &toks);
                 if shared >= 4096 {
-                    want = Mode::Fast;
+                    want = l.mode;
                 }
             }
         }
@@ -668,7 +714,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
                 Ok(l) => cur = Some(l),
                 Err(e) => {
                     let _ = job.tx.send(Ev::Error(format!("mode switch failed: {e:#}")));
-                    cur = load_mode(&models, Mode::Fast, &disk).ok();
+                    cur = load_mode(&models, models.base(), &disk).ok();
                     continue;
                 }
             }
@@ -782,7 +828,7 @@ fn harness_hints() -> Value {
     json!([
         "Put stable content first (system prompt, memory files, the book or documents) and append new turns at the end: a prompt that starts like an earlier one reuses its KV (in VRAM, or from the disk cache in about a second) instead of prefilling again.",
         "Do not edit or reorder earlier messages: any change invalidates the cached state from that point on.",
-        "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond. 'inkling-2-mini-precise' / 'inkling-2-mini-fast' force a mode; switching weights takes 15-30 s.",
+        "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond (ultra_fast weights instead when the fast ones do not fit in VRAM). 'inkling-2-mini-precise' / 'inkling-2-mini-fast' / 'inkling-2-mini-ultra-fast' force a mode; switching weights takes 15-30 s.",
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use)."
     ])
@@ -1524,7 +1570,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 let mut v = ctx.status.lock().unwrap().clone();
                 v["measured"] = ctx.profile.clone();
                 v["hints"] = harness_hints();
-                v["models"] = json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise")});
+                v["models"] = json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise"),
+                                     "ultra_fast": format!("{MODEL_NAME}-ultra-fast")});
                 boxed(json_response(200, &v))
             }
             (Get, "/v1/models") => boxed(json_response(
@@ -1532,7 +1579,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
                 &json!({"object": "list", "data": [
                 {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
                 {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}]}),
+                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
+                {"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}]}),
             )),
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
             (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?)?,
@@ -1591,11 +1639,13 @@ pub fn serve(
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
     let g = models.fast;
-    let ctx_len = models.ctx_fast.max(models.ctx_precise);
+    let ctx_len = models.ctx_fast.max(models.ctx_precise).max(if models.ultra.is_some() { models.ctx_ultra } else { 0 });
     let has_precise = models.precise.is_some();
     let status = Arc::new(Mutex::new(json!({
         "policy": models.policy,
-        "contexts": {"fast": models.ctx_fast, "precise": if models.precise.is_some() { json!(models.ctx_precise) } else { Value::Null }},
+        "contexts": {"fast": if models.fast_ok { json!(models.ctx_fast) } else { Value::Null },
+                     "precise": if models.precise.is_some() { json!(models.ctx_precise) } else { Value::Null },
+                     "ultra_fast": if models.ultra.is_some() { json!(models.ctx_ultra) } else { Value::Null }},
         "kv": std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
     })));
     let status_w = status.clone();

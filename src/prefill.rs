@@ -133,6 +133,9 @@ impl Engine {
                 GgmlType::IQ3_XXS => "gemvt_iq3_xxs",
                 GgmlType::IQ4_NL => "gemvt_iq4_nl",
                 GgmlType::NVFP4 => "gemvt_nvfp4",
+                GgmlType::Q2_0 => "gemvt_q2_0",
+                GgmlType::IQ1_S => "gemvt_iq1_s",
+                GgmlType::IQ4_XS => "gemvt_iq4_xs",
                 _ => bail!("no gemvt for {:?}", w.ty),
             };
             let nx = n.div_ceil(x_div);
@@ -190,6 +193,9 @@ impl Engine {
             GgmlType::IQ3_XXS => ("gemm_iq3_xxs", 32),
             GgmlType::IQ4_NL => ("gemm_iq4_nl", 32),
             GgmlType::NVFP4 => ("gemm_nvfp4", 32),
+            GgmlType::Q2_0 => ("gemm_q2_0", 32),
+            GgmlType::IQ1_S => ("gemm_iq1_s", 32),
+            GgmlType::IQ4_XS => ("gemm_iq4_xs", 64),
             GgmlType::F16 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
         };
         let (gz, alist, off) = if grouped {

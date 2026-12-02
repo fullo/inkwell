@@ -261,6 +261,9 @@ GEMM_KERNEL(gemm_iq2_s, T_IQ2_S, 32)
 GEMM_KERNEL(gemm_iq3_xxs, T_IQ3_XXS, 32)
 GEMM_KERNEL(gemm_iq4_nl, T_IQ4_NL, 32)
 GEMM_KERNEL(gemm_nvfp4, T_NVFP4, 32)
+GEMM_KERNEL(gemm_q2_0, T_Q2_0, 32)
+GEMM_KERNEL(gemm_iq1_s, T_IQ1_S, 32)
+GEMM_KERNEL(gemm_iq4_xs, T_IQ4_XS, 64)
 
 // causal short convolution over a chunk: x [T][C], hist [3][C] (updated), dyn [T][n_heads*4] or null,
 // out[t] = resid[t] + (x[t] + conv)/div. One thread per channel walking the chunk.

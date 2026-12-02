@@ -21,6 +21,7 @@ fn config_value(key: &str) -> Option<String> {
     let env = match key {
         "model" => "INKWELL_MODEL",
         "model_precise" => "INKWELL_MODEL_PRECISE",
+        "model_ultra_fast" => "INKWELL_MODEL_ULTRA_FAST",
         "corpus" => "INKWELL_CORPUS",
         _ => "",
     };
@@ -75,6 +76,21 @@ fn default_model_precise() -> String {
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-Q4_K_XL.gguf".into())
 }
 
+fn default_model_ultra() -> String {
+    config_value("model_ultra_fast")
+        .or_else(|| find_model("Inkling-2-Mini-UD-IQ2_XXS").map(|p| p.display().to_string()))
+        .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ2_XXS.gguf".into())
+}
+
+/// KV bytes per token of the global-attention visits for a --kv value (see the README table)
+fn kv_bytes_per_token(kv: &str) -> usize {
+    match kv.split(':').next().unwrap_or("mix") {
+        "f16" => 32 * 1024,
+        "q8" => 17 * 1024,
+        _ => 9 * 1024,
+    }
+}
+
 fn default_corpus() -> String {
     config_value("corpus").unwrap_or_else(|| ".".into())
 }
@@ -83,7 +99,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise] [--ctx 204800] [--ctx-precise 65536] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800] [--ctx-precise 65536] [--ctx-ultra-fast N] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -189,24 +205,53 @@ fn main() -> Result<()> {
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         // SAFETY: before any other thread starts
         unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
-        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(get(
-            "model",
-            &default_model(),
-        )))?));
         gpu::setup_cuda_path();
+        let open = |p: &PathBuf| -> Result<&'static gguf::Gguf> { Ok(Box::leak(Box::new(gguf::Gguf::open(p)?))) };
+        let mode = get("mode", "auto");
+        let fast_path = PathBuf::from(get("model", &default_model()));
+        let ultra_path = PathBuf::from(get("model-ultra-fast", &default_model_ultra()));
+        let ultra: Option<&'static gguf::Gguf> = if ultra_path.exists() { Some(open(&ultra_path)?) } else { None };
+        let kv_bytes = kv_bytes_per_token(&get("kv", "mix"));
+        let free = gpu::free_vram().unwrap_or(0);
+        // the fast weights fit when the file plus buffers and 32K of KV stay inside the free VRAM
+        let fits = |g: &gguf::Gguf| g.mmap.len() + (1.65 * 1073741824.0) as usize + 32768 * kv_bytes <= free;
+        let (g, fast_ok) = if fast_path.exists() {
+            let g = open(&fast_path)?;
+            let ok = fits(g) || ultra.is_none() || mode == "fast";
+            (g, ok)
+        } else {
+            (ultra.ok_or_else(|| anyhow::anyhow!("no model found: {}", fast_path.display()))?, false)
+        };
+        // ultra-fast context: what fits next to the weights (at most 256K), unless --ctx-ultra-fast is given
+        let ctx_ultra = match f.get("ctx-ultra-fast") {
+            Some(v) => v.parse()?,
+            None => ultra.map_or(0, |u| {
+                let room = free.saturating_sub(u.mmap.len() + (1.65 * 1073741824.0) as usize);
+                (room / kv_bytes).clamp(8192, 262144) / 1024 * 1024
+            }),
+        };
+        if !fast_ok {
+            eprintln!(
+                "fast weights do not fit in {:.1} GiB of free VRAM: using the ultra-fast weights (context {ctx_ultra})",
+                free as f64 / 1073741824.0
+            );
+        }
         let effort = server_effort(&get("effort", "medium"));
         let precise_path = PathBuf::from(get("model-precise", &default_model_precise()));
-        let precise: Option<&'static gguf::Gguf> = if precise_path.exists() && get("mode", "auto") != "fast" {
+        let precise: Option<&'static gguf::Gguf> = if precise_path.exists() && (mode == "auto" || mode == "precise") {
             Some(Box::leak(Box::new(gguf::Gguf::open(&precise_path)?)))
         } else {
             None
         };
         let models = server::Models {
             fast: g,
+            fast_ok,
             precise,
+            ultra,
             ctx_fast: get("ctx", "204800").parse()?,
             ctx_precise: get("ctx-precise", "65536").parse()?,
-            policy: get("mode", "auto"),
+            ctx_ultra,
+            policy: mode,
         };
         let gb: f64 = get("kv-cache-gb", "40").parse()?;
         let disk = (gb > 0.0).then(|| {
@@ -264,6 +309,16 @@ fn main() -> Result<()> {
     let path = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(&dm));
     match args.get(1).map(String::as_str) {
         Some("inspect") | None => inspect(&path),
+        Some("dequant-raw") => {
+            // dequant-raw <ggml type id> <blocks.bin> <out.f32>: dequantize raw blocks (checks against gguf-py)
+            let ty = gguf::GgmlType::from_u32(args[2].parse()?);
+            let src = std::fs::read(&args[3])?;
+            let (be, bb) = ty.block().ok_or_else(|| anyhow::anyhow!("unknown type"))?;
+            let mut y = vec![0f32; src.len() / bb * be];
+            quant::dequant(ty, &src, &mut y);
+            std::fs::write(&args[4], y.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
+            Ok(())
+        }
         Some("dequant") => {
             // dequant <model> <tensor> <row> <out.f32>: write one dequantized row as raw f32
             let g = gguf::Gguf::open(&path)?;

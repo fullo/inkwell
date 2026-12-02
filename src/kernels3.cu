@@ -118,6 +118,48 @@ __device__ __forceinline__ float unit_dot(const u8* __restrict__ row, int u, con
         const int* x = xq + u * 4;
         int s = __dp4a(v0.x, __ldg(&x[0]), __dp4a(v1.x, __ldg(&x[1]), __dp4a(v0.y, __ldg(&x[2]), __dp4a(v1.y, __ldg(&x[3]), 0))));
         return s * d * __ldg(&xd[u >> 1]);
+    } else if constexpr (T == T_Q2_0) {
+        // group of 8: two bytes of 2-bit codes, value (q - 1) * d
+        const u8* b = row + (u >> 3) * 18;
+        u32 q = ld16(b + 2 + (u & 7) * 2);
+        u32 lo = (q & 3) | ((q >> 2) & 3) << 8 | ((q >> 4) & 3) << 16 | ((q >> 6) & 3) << 24;
+        u32 hi = ((q >> 8) & 3) | ((q >> 10) & 3) << 8 | ((q >> 12) & 3) << 16 | ((q >> 14) & 3) << 24;
+        lo = __vsub4(lo, 0x01010101u);
+        hi = __vsub4(hi, 0x01010101u);
+        int s = __dp4a((int)lo, __ldg(&xq[2 * u]), __dp4a((int)hi, __ldg(&xq[2 * u + 1]), 0));
+        return s * h2f(ld16(b)) * __ldg(&xd[u >> 2]);
+    } else if constexpr (T == T_IQ1_S) {
+        // group of 8: ternary grid values plus a +-1/8 offset on the whole group
+        const u8* b = row + (u >> 5) * 50;
+        int ib = (u & 31) >> 2, l = u & 3;
+        u32 qh = ld16(b + 34 + 2 * ib);
+        float dl = h2f(ld16(b)) * (float)(2 * ((qh >> 12) & 7) + 1);
+        float delta = (qh & 0x8000) ? -0.125f : 0.125f;
+        const u32* G = (const u32*)IQ1S_GRID;
+        int gi = b[2 + 4 * ib + l] | (((qh >> (3 * l)) & 7) << 8);
+        u32 lo = __ldg(&G[2 * gi]), hi = __ldg(&G[2 * gi + 1]);
+        int x0 = __ldg(&xq[2 * u]), x1 = __ldg(&xq[2 * u + 1]);
+        int s = __dp4a((int)lo, x0, __dp4a((int)hi, x1, 0));
+        int sx = __dp4a(0x01010101, x0, __dp4a(0x01010101, x1, 0));
+        return dl * ((float)s + delta * (float)sx) * __ldg(&xd[u >> 2]);
+    } else if constexpr (T == T_IQ4_XS) {
+        // a sub-block of 32 with its 6-bit scale
+        const u8* b = row + (u >> 3) * 136;
+        int ib = u & 7;
+        int ls = ((b[4 + (ib >> 1)] >> (4 * (ib & 1))) & 0xf) | (((ld16(b + 2) >> (2 * ib)) & 3) << 4);
+        float d = h2f(ld16(b)) * (float)(ls - 32);
+        const u8* q8 = b + 8 + 16 * ib;
+        const u32* K = (const u32*)KVALUES_IQ4NL;
+        u32 t0 = __ldg(&K[0]), t1 = __ldg(&K[1]), t2 = __ldg(&K[2]), t3 = __ldg(&K[3]);
+        const int* x = xq + u * 8;
+        int s = 0;
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            int q = (int)ld32(q8 + 4 * k);
+            int2 v = table16(q, t0, t1, t2, t3);
+            s = __dp4a(v.x, __ldg(&x[k]), __dp4a(v.y, __ldg(&x[k + 4]), s));
+        }
+        return s * d * __ldg(&xd[u]);
     } else {  // IQ4_NL
         const u8* b = row + u * 18;
         float d = h2f(ld16(b));
@@ -138,7 +180,7 @@ __device__ __forceinline__ float unit_dot(const u8* __restrict__ row, int u, con
 
 template <int T>
 __device__ __forceinline__ int units_per_row(int cols) {
-    return T == T_NVFP4 ? cols / 16 : T == T_IQ4_NL ? cols / 32 : cols / 8;
+    return T == T_NVFP4 ? cols / 16 : (T == T_IQ4_NL || T == T_IQ4_XS) ? cols / 32 : cols / 8;
 }
 
 // y[slot][r] = W[ids[slot]][r] . x[slot]  with x int8 (xq, xd) and x_stride elements between slots (0: shared)
@@ -201,6 +243,9 @@ MOE_Q8S(moe_q8s_iq2_s, T_IQ2_S)
 MOE_Q8S(moe_q8s_iq3_xxs, T_IQ3_XXS)
 MOE_Q8S(moe_q8s_nvfp4, T_NVFP4)
 MOE_Q8S(moe_q8s_iq4_nl, T_IQ4_NL)
+MOE_Q8S(moe_q8s_q2_0, T_Q2_0)
+MOE_Q8S(moe_q8s_iq1_s, T_IQ1_S)
+MOE_Q8S(moe_q8s_iq4_xs, T_IQ4_XS)
 
 // peak read bandwidth probe
 extern "C" __global__ void readbw(const uint4* p, long long n, unsigned* out) {
@@ -223,3 +268,6 @@ MOE_Q8(moe_q8_iq2_s, T_IQ2_S)
 MOE_Q8(moe_q8_iq3_xxs, T_IQ3_XXS)
 MOE_Q8(moe_q8_nvfp4, T_NVFP4)
 MOE_Q8(moe_q8_iq4_nl, T_IQ4_NL)
+MOE_Q8(moe_q8_q2_0, T_Q2_0)
+MOE_Q8(moe_q8_iq1_s, T_IQ1_S)
+MOE_Q8(moe_q8_iq4_xs, T_IQ4_XS)
