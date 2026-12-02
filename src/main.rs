@@ -68,7 +68,9 @@ fn default_model() -> String {
 }
 
 fn default_model_precise() -> String {
+    // the NVFP4 GGUF built from the official weights (tools/convert_official.py), else Unsloth's UD-Q4_K_XL
     config_value("model_precise")
+        .or_else(|| find_model("Inkling-2-Mini-official-NVFP4").map(|p| p.display().to_string()))
         .or_else(|| find_model("Inkling-2-Mini-UD-Q4_K_XL").map(|p| p.display().to_string()))
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-Q4_K_XL.gguf".into())
 }
@@ -81,7 +83,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--ctx 131072] [--kv mix|q8|q4|f16] [--effort medium] [--model F]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise] [--ctx 204800] [--ctx-precise 65536] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`

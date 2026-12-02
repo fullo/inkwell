@@ -79,55 +79,47 @@
   ]
  },
  "precise": {
-  "weights": "UD-Q4_K_XL",
+  "weights": "official NVFP4 (tools/convert_official.py)",
   "runs": [
    {
     "ctx": 32768,
     "kv": "f16",
-    "prefill": 180,
-    "decode": 17.8,
-    "vram_gib": 15.23,
-    "weights_in_ram_gib": 4.57
+    "prefill": 200,
+    "decode": 33.2,
+    "vram_gib": 15.76,
+    "weights_in_ram_gib": 2.59
    },
    {
     "ctx": 32768,
     "kv": "q8",
-    "prefill": 214,
-    "decode": 19.4,
-    "vram_gib": 15.43,
-    "weights_in_ram_gib": 3.86
+    "prefill": 256,
+    "decode": 39.3,
+    "vram_gib": 15.65,
+    "weights_in_ram_gib": 1.88
    },
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 216,
-    "decode": 19.6,
-    "vram_gib": 15.46,
-    "weights_in_ram_gib": 3.86
+    "prefill": 256,
+    "decode": 39.5,
+    "vram_gib": 15.52,
+    "weights_in_ram_gib": 1.88
    },
    {
     "ctx": 32768,
     "kv": "q4",
-    "prefill": 242,
-    "decode": 20.4,
-    "vram_gib": 15.5,
-    "weights_in_ram_gib": 3.5
+    "prefill": 257,
+    "decode": 39.8,
+    "vram_gib": 15.4,
+    "weights_in_ram_gib": 1.88
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 170,
-    "decode": 15.9,
-    "vram_gib": 15.46,
-    "weights_in_ram_gib": 4.57
-   },
-   {
-    "ctx": 131072,
-    "kv": "q4",
-    "prefill": 170,
-    "decode": 16.1,
-    "vram_gib": 15.33,
-    "weights_in_ram_gib": 4.57
+    "prefill": 192,
+    "decode": 26.8,
+    "vram_gib": 15.68,
+    "weights_in_ram_gib": 2.59
    }
   ]
  },
@@ -179,6 +171,30 @@
    "kv": "q4",
    "top1_agreement": 0.9814,
    "mean_dnll": 0.00155
+  },
+  {
+   "weights": "NVFP4",
+   "kv": "f16",
+   "top1_agreement": 0.976,
+   "mean_dnll": 0.00114
+  },
+  {
+   "weights": "NVFP4",
+   "kv": "q8",
+   "top1_agreement": 0.9762,
+   "mean_dnll": 0.00058
+  },
+  {
+   "weights": "NVFP4",
+   "kv": "mix",
+   "top1_agreement": 0.9766,
+   "mean_dnll": 0.00146
+  },
+  {
+   "weights": "NVFP4",
+   "kv": "q4",
+   "top1_agreement": 0.9723,
+   "mean_dnll": 0.00222
   }
  ],
  "short_context": {

@@ -24,6 +24,7 @@ faster, it keeps 256K tokens of context in 16 GB, and its precise mode stays wit
 ## Contents
 
 - [Quick start](#quick-start)
+- [Setup from scratch (Windows)](#setup-from-scratch-windows)
 - [Models](#models)
 - [Commands and options](#commands-and-options)
 - [Server: OpenAI and Ollama APIs](#server-openai-and-ollama-apis)
@@ -86,6 +87,110 @@ cargo build --release
 .\target\release\inkwell.exe serve
 ```
 
+## Setup from scratch (Windows)
+
+The full path on the machine Inkwell was built on: Windows 11, RTX 5060 Ti 16 GB (driver 621.24), 48 GB of RAM.
+NVRTC 13 needs a driver with CUDA 13 support (R580 or newer).
+
+**Disk space.** Fast mode only: 11.7 GB. With the precise mode built from the official weights: another 15.6 GB,
+plus about 37 GB while you build it (the official weights, 19.5 GB, and UD-Q4_K_XL as a template, 17.6 GB), which
+you can delete afterwards.
+
+1. **Get the binary**: unpack a [release](https://github.com/fullo/inkwell/releases), or build it with Rust 1.85 or
+   newer (the program is then `target\release\inkwell.exe`):
+
+   ```powershell
+   git clone https://github.com/fullo/inkwell
+   cd inkwell
+   cargo build --release
+   ```
+
+   `.cargo/config.toml` builds for the Ryzen 5 3600 (`target-cpu=znver2`); on another CPU change or remove that line.
+
+2. **NVRTC.** Inkwell compiles its kernels at startup with NVRTC 13 and looks for `nvrtc64_130_0.dll` on the
+   `PATH`, in `INKWELL_CUDA_LIB_DIR`, and in Unsloth Studio's PyTorch
+   (`%USERPROFILE%\.unsloth\studio\unsloth_studio\Lib\site-packages\torch\lib`). If you have none of them, install
+   the `nvidia-cuda-nvrtc` wheel as shown in [Prebuilt binaries](#prebuilt-binaries).
+
+3. **Download the GGUFs** from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
+   into the `models` folder next to where you start Inkwell, for example with the Hugging Face CLI
+   (`pip install -U huggingface_hub`):
+
+   ```powershell
+   hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models
+   hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-Q4_K_XL.gguf --local-dir models
+   ```
+
+   With the fast file alone Inkwell works in fast mode only. A file already in the Hugging Face cache is found
+   without copying it (see [Models](#models)).
+
+4. **Build the precise GGUF** (optional, recommended): download the official weights and convert them, as described
+   in [The precise GGUF from the official weights](#the-precise-gguf-from-the-official-weights). The converter only
+   reads `model-00001-of-00001.safetensors`:
+
+   ```powershell
+   hf download thinkingmachines/Inkling-2-Mini model-00001-of-00001.safetensors --local-dir models\Inkling-2-Mini-official
+   python tools\convert_official.py --official models\Inkling-2-Mini-official --template models\Inkling-2-Mini-UD-Q4_K_XL.gguf --out models\Inkling-2-Mini-official-NVFP4.gguf --verify
+   ```
+
+   Any Python with numpy, torch and `gguf` will do; Unsloth Studio's
+   (`%USERPROFILE%\.unsloth\studio\unsloth_studio\Scripts\python.exe`) has all three. Afterwards
+   `models\Inkling-2-Mini-official` and UD-Q4_K_XL can be deleted: UD-Q4_K_XL is only the fallback when the NVFP4
+   file is missing.
+
+5. **`inkwell.json`** (optional). Without it Inkwell finds the files in `models\` by name. To use other paths, put
+   an `inkwell.json` in the folder you start Inkwell from. It is JSON, so write the paths with `/` or with doubled
+   `\`:
+
+   ```json
+   {
+     "model": "D:/llm/Inkling-2-Mini-UD-IQ3_XXS.gguf",
+     "model_precise": "D:/llm/Inkling-2-Mini-official-NVFP4.gguf"
+   }
+   ```
+
+   `model` is the fast mode, `model_precise` the precise one. The `--model` / `--model-precise` options and the
+   `INKWELL_MODEL` / `INKWELL_MODEL_PRECISE` variables take precedence over the file.
+
+6. **Start the server** from that folder:
+
+   ```powershell
+   .\target\release\inkwell.exe serve
+   ```
+
+   It listens on `http://127.0.0.1:8085` and can run next to Ollama, which keeps port 11434. It loads the precise
+   weights first (about a minute) and prints `inkwell listening on ...` when ready. `--mode fast` or
+   `--mode precise` fixes the mode; [Modes](#modes-fast-and-precise) explains the automatic choice.
+
+7. **Connect a client**: the web GUI is at `http://127.0.0.1:8085`, the teaching console at `/console`. OpenAI
+   clients use the base URL `http://127.0.0.1:8085/v1` and Ollama clients the host `http://127.0.0.1:8085`; the
+   configuration for pi, Unsloth Studio and Claude Code is in [Server](#server-openai-and-ollama-apis).
+
+8. **Check that it works** (in a second PowerShell window):
+
+   ```powershell
+   $body = @{ model = "inkling-2-mini"; max_tokens = 300; reasoning_effort = "low"; messages = @(@{ role = "user"; content = "Say hello in three words." }) } | ConvertTo-Json -Depth 4
+   (Invoke-RestMethod -Uri http://127.0.0.1:8085/v1/chat/completions -Method Post -ContentType "application/json" -Body $body).choices[0].message
+   ```
+
+   The answer comes back in `content`, the reasoning in `reasoning_content`.
+
+**Common problems**
+
+- *Slow generation in precise mode.* The precise weights do not fit in 16 GB: at startup Inkwell prints
+  `weights in RAM (PCIe): N expert tensors, X GiB (free VRAM ...)`. The more VRAM other programs hold, the more
+  experts go to RAM and the slower it gets. Browsers, games and video players hold VRAM; close them, or use
+  `--mode fast`.
+- *The desktop takes VRAM after start.* Inkwell sizes itself on the VRAM that is free when it starts and leaves
+  almost none. A program that asks for VRAM later forces Windows to move memory around, and speed can drop several
+  times. Restart the server after closing it.
+- *`the model does not fit even with every expert in RAM: lower --ctx`*: lower `--ctx` / `--ctx-precise`, or use
+  a more compressed `--kv` (`q4`).
+- *NVRTC not found*: the startup stops with an NVRTC error before `kernels compiled in ...`. Set `INKWELL_CUDA_LIB_DIR` to the folder
+  that holds `nvrtc64_130_0.dll` (step 2).
+- *`inkwell.json` ignored*: the file is read from the current folder, and a path with single `\` is invalid JSON.
+  In that case Inkwell uses the defaults without a warning.
+
 ## Models
 
 Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from
@@ -95,12 +200,31 @@ Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from
 | file | size | role | fits in 16 GB |
 |---|---|---|---|
 | `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.7 GB | **fast** mode | yes, with ~2 GB left for the KV cache |
-| `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | **precise** mode: the experts are the original NVFP4 weights | no: 3-5 GB of experts stay in RAM |
+| `Inkling-2-Mini-official-NVFP4.gguf` | 15.6 GB | **precise** mode: every expert in NVFP4, built from the official weights (see below) | no: 2-3 GB of experts stay in RAM |
+| `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | precise mode if the file above is missing: the same weights, but experts of layers 20-23 in Q8_0 | no: 3-5 GB of experts stay in RAM |
 | `Inkling-2-Mini-UD-Q8_K_XL.gguf` | 22.9 GB | quality reference | no |
 
 Supported tensor types: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, NVFP4.
 Smaller Unsloth quantizations (IQ1_S, IQ4_XS, MXFP4, ...) are not supported. Fine-tunes exported by Unsloth as
 merged GGUFs with these types work. The vision projector (`mmproj`) and the DSpark draft model are not used.
+
+### The precise GGUF from the official weights
+
+The official checkpoint ([thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini))
+ships the experts of layers 0-19 in NVFP4 and those of layers 20-23 in MXFP8. Unsloth's UD-Q4_K_XL already contains
+the official NVFP4 experts bit for bit (and Q8_0/BF16/F32 copies of everything else), but keeps layers 20-23 in
+Q8_0, 4 GiB that do not fit next to the rest. `tools/convert_official.py` rebuilds the file with those four layers
+requantized from MXFP8 to NVFP4: 1.9 GiB smaller, about twice as fast at 32K on a 16 GB card (33.2 against
+17.5 tokens/s), for a small quality cost (same top-1 token as UD-Q8_K_XL 97.6% of the time instead of 98.7%,
+ΔNLL +0.0011 instead of +0.0006). It needs the official weights, UD-Q4_K_XL as a template for metadata and tokenizer,
+and Python with numpy and torch (`gguf` too for `--verify`):
+
+```
+python tools/convert_official.py --official models/Inkling-2-Mini-official --template models/Inkling-2-Mini-UD-Q4_K_XL.gguf --out models/Inkling-2-Mini-official-NVFP4.gguf --verify
+```
+
+It takes a few minutes on a GPU. Tensor mapping, formats and measurements: [docs/official-nvfp4.md](docs/official-nvfp4.md)
+(in Italian).
 
 Where Inkwell looks for the weights, in order: the `--model` / `--model-precise` flags, the `INKWELL_MODEL` /
 `INKWELL_MODEL_PRECISE` variables, an `inkwell.json` file in the working directory
@@ -122,7 +246,7 @@ Options of `serve`:
 |---|---|---|
 | `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
 | `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
-| `--model-precise` | auto-discovered Q4_K_XL | weights of the precise mode (if missing: fast only) |
+| `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
 | `--mode` | `auto` | `auto`, `fast` or `precise` |
 | `--ctx` | `204800` | context of the fast mode, in tokens |
 | `--ctx-precise` | `65536` | context of the precise mode |
@@ -151,6 +275,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 | `GET /` | web GUI: streaming chat, reasoning in a collapsible box, speed statistics |
 | `POST /v1/chat/completions` | OpenAI Chat Completions: streaming (SSE), tools, `reasoning_effort`, `reasoning_content`, `stop`, `seed`, `stream_options.include_usage` |
 | `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise` |
+| `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (for Claude Code): SSE streaming, `thinking`, `tool_use` / `tool_result`; text only |
 | `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
 | `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
@@ -175,6 +300,25 @@ Clients: any OpenAI-compatible client with base URL `http://127.0.0.1:8085/v1` (
 ```
 
 then `pi --model inkwell/inkling-2-mini --thinking low`.
+
+**Unsloth Studio** can use Inkwell as a client: in its settings, under **Connections**, add a **Custom** provider
+(Studio's description: it "works with any OpenAI-compatible endpoint") with Base URL `http://127.0.0.1:8085/v1`, then
+**Add connection** and load the models. Inkwell does not check API keys: any value works if one is asked for.
+
+**Claude Code** connects through the Anthropic Messages API that Inkwell also exposes (`POST /v1/messages`, with
+streaming, thinking and tool use, plus `/v1/messages/count_tokens`). Tested with the real Claude Code: a task that ran
+Glob, then Read, then answered correctly. In PowerShell:
+
+```powershell
+$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8085"
+$env:ANTHROPIC_AUTH_TOKEN = "inkwell"   # any value
+$env:ANTHROPIC_API_KEY = ""
+claude
+```
+
+Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn takes about
+45-70 s to read Claude Code's system prompt and tool definitions (about 20K tokens); later turns reuse the cache.
+Text only: images and documents in the messages are ignored.
 
 ## Teaching console
 
@@ -215,7 +359,7 @@ Only one set of weights fits in VRAM at a time. With the model name `inkling-2-m
 ```mermaid
 flowchart LR
     R[request] --> F{prompt + max_tokens<br/>fits ctx-precise?}
-    F -- yes --> P[precise: UD-Q4_K_XL<br/>NVFP4 experts, part in RAM<br/>KV compressed first]
+    F -- yes --> P[precise: official NVFP4<br/>experts in NVFP4, part in RAM<br/>KV compressed first]
     F -- no --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>up to ~300K tokens]
     C[conversation already<br/>running on fast weights] -.stays.-> Q
 ```
@@ -361,6 +505,17 @@ the binary (or pass `--profile`) after measuring your own machine.
 | Q4_K_XL | q4 | 32K | 242 | 20.4 | 15.5 | 3.5 |
 | Q4_K_XL | mix | 128K | 170 | 15.9 | 15.5 | 4.6 |
 | Q4_K_XL | q4 | 128K | 170 | 16.1 | 15.3 | 4.6 |
+| official NVFP4 | f16 | 32K | 200 | 33.2 | 15.8 | 2.6 |
+| official NVFP4 | q8 | 32K | 256 | 39.3 | 15.6 | 1.9 |
+| official NVFP4 | mix | 32K | 256 | 39.5 | 15.5 | 1.9 |
+| official NVFP4 | q4 | 32K | 257 | 39.8 | 15.4 | 1.9 |
+| official NVFP4 | mix | 128K | 192 | 26.8 | 15.7 | 2.6 |
+
+The official NVFP4 rows are medians of 3 runs with the PC idle (GPU under 5% busy and desktop VRAM steady at
+1.4-1.6 GB for 10 minutes before each series; a run was redone when that changed). Ranges: generation 39.2-39.3,
+39.5-39.5, 39.8-39.8 and 26.6-26.8 tokens/s, prompt 256, 256-257, 257 and 192 tokens/s; f16 KV 32.0-33.4 and
+199-201, measured in a separate session with UD-Q4_K_XL alternated (17.5, range 16.2-17.6). "Experts in RAM"
+includes the embedding table, which always stays in RAM (0.46 GiB in the NVFP4 and Q4_K_XL files).
 
 ![Speed against context length](docs/context_scaling.png)
 
@@ -369,8 +524,9 @@ that is almost as much data (2.3 GB) as the weights read per token (2.8 GB). Com
 
 ![Fast and precise mode at 32K](docs/modes_32k.png)
 
-The precise weights do not fit in 16 GB: 3.5-4.6 GB of experts stay in RAM and are read over PCIe, which costs
-about two thirds of the generation speed. Compressing the KV leaves more VRAM for experts, so in precise mode
+The precise weights do not fit in 16 GB: with Q4_K_XL 3.5-4.6 GB of experts stay in RAM and are read over PCIe,
+which costs about two thirds of the generation speed; the official NVFP4 file leaves about 2 GB in RAM and generates
+almost twice as fast. Compressing the KV leaves more VRAM for experts, so in precise mode
 q8/mix KV is both faster and (see below) as accurate as f16.
 
 **Quality against UD-Q8_K_XL** (32K tokens, lower ΔNLL is better):
@@ -385,10 +541,16 @@ q8/mix KV is both faster and (see below) as accurate as f16.
 | Q4_K_XL | q8 | 98.6% | +0.0001 |
 | Q4_K_XL | mix | 98.6% | +0.0009 |
 | Q4_K_XL | q4 | 98.1% | +0.0015 |
+| official NVFP4 | f16 | 97.6% | +0.0011 |
+| official NVFP4 | q8 | 97.6% | +0.0006 |
+| official NVFP4 | mix | 97.7% | +0.0015 |
+| official NVFP4 | q4 | 97.2% | +0.0022 |
 
 ![Quality of each configuration](docs/quality.png)
 
-Q4_K_XL is practically the 8-bit model (its experts are the original NVFP4 weights). IQ3_XXS costs about
+Q4_K_XL is practically the 8-bit model (its experts are the original NVFP4 weights, plus layers 20-23 in Q8_0). The
+official NVFP4 file, which also stores layers 20-23 in NVFP4, costs about 0.0006 nats per token more: a quarter of what
+IQ3_XXS costs. IQ3_XXS costs about
 0.005 nats per token, and 4-bit KV adds 0.0015 on top; 8-bit and mixed KV are within measurement noise of f16.
 Long-context recall (needle in a haystack, mixed KV): 3/3 at 32K, 64K and 128K tokens, 1/1 at 256K.
 
