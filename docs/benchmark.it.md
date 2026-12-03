@@ -29,8 +29,8 @@ leggere quelli della sua macchina.
 
 Le tabelle di questa pagina misurano la velocità. In una sessione vera contano anche le volte in cui un testo già
 letto va riletto, e la qualità che si può tenere quando la conversazione è lunga. Questo calcolo usa solo numeri
-misurati più sotto, sul file IQ3_XXS e la stessa scheda; le ipotesi sono scritte. Il grafico si rigenera con
-`python -I tools/plot_session.py docs/session.png`.
+misurati più sotto, sul file IQ3_XXS e la stessa scheda, e confronta i due motori con la memoria allo stesso numero
+di bit; le ipotesi sono scritte. Il grafico si rigenera con `python -I tools/plot_session.py docs/session.png`.
 
 ![Una giornata su un codice grande e la memoria a 256K token](session.png)
 
@@ -40,27 +40,29 @@ viene ripresa 3 volte dopo un riavvio (dopo pranzo, dopo un riavvio del PC, la m
 per tutta la giornata le velocità misurate a 128K token: la conversazione è più corta nella prima parte della
 giornata, quindi i tempi veri sono un po' più bassi per tutti e due i motori.
 
-| | Inkwell (memoria mista) | llama.cpp (memoria a 8 bit) | llama.cpp, slot salvato a mano |
-|---|---|---|---|
-| leggere 128K token una volta | 131.072 / 607 = 216 s | 131.072 / 1.040 = 126 s | 126 s |
-| scrivere 24.000 token | 24.000 / 36,7 = 654 s | 24.000 / 41,9 = 573 s | 573 s |
-| 3 riprese | 3 × 3,4 = 10 s | 3 × 126 = 379 s | 3 × 4,5 = 14 s |
-| **totale** | **880 s (14,7 min)** | **1.078 s (18,0 min)** | **713 s (11,9 min)** |
+| | Inkwell, 8 bit | llama.cpp, 8 bit | Inkwell, 4 bit | llama.cpp, 4 bit |
+|---|---|---|---|---|
+| leggere 128K token una volta | 131.072 / 625 = 210 s | 131.072 / 1.040 = 126 s | 131.072 / 639 = 205 s | 131.072 / 1.127 = 116 s |
+| scrivere 24.000 token | 24.000 / 36,6 = 656 s | 24.000 / 41,9 = 573 s | 24.000 / 38,6 = 622 s | 24.000 / 43,2 = 556 s |
+| 3 riprese (\*) | 3 × 3,4 = 10 s | 3 × 126 = 379 s; 3 × 4,5 = 14 s con lo slot salvato a mano | 3 × 3,4 = 10 s | come a 8 bit |
+| **totale** | **876 s (14,6 min)** | **1.078 s (18,0 min)**; 713 s (11,9 min) con lo slot a mano | **837 s (14,0 min)** | **1.051 s (17,5 min)**; 686 s (11,4 min) con lo slot a mano |
 
-- Senza riprese llama.cpp finisce circa 3 minuti prima (171 s). Ogni ripresa fa risparmiare a Inkwell 123 s, quindi
-  dalla seconda ripresa Inkwell passa avanti.
+(\*) Le riprese sono le sole misure fatte con un altro formato: per Inkwell la memoria mista, per llama.cpp un
+formato non annotato. La ripresa a pari bit **non è ancora misurata** e verrà rifatta.
+
+- Senza riprese llama.cpp finisce circa tre minuti prima (167 s a 8 bit, 155 s a 4 bit). Ogni ripresa fa
+  risparmiare a Inkwell circa 123 s, quindi dalla seconda ripresa Inkwell passa avanti.
 - Con il salvataggio manuale dello slot prima di ogni spegnimento, llama.cpp resta il più rapido. È una chiamata HTTP
   propria di llama-server: Claude Code e pi non la fanno, e un crash la salta.
-- Con la memoria a 4 bit llama.cpp scrive un po' più in fretta (43,2 token/s a 128K) ma la memoria costa più qualità
-  (ΔNLL +0,0017 contro +0,0005).
 
 **La qualità della memoria, in pratica.** ΔNLL misura quanto il modello diventa più incerto sulla parola giusta;
-+0,0017 è circa lo 0,17% di perplexity in più, invisibile in una risposta singola. Per avere un metro, conviene
-confrontarlo con gli altri costi misurati qui: passare i pesi da 4 a 3 bit costa +0,0046, la memoria a 4 bit circa un
-terzo di questo, la memoria mista circa un decimo, quella a 8 bit poco meno. A 256K token llama.cpp può avere la
-memoria a 8 bit solo fuori dalla scheda (3,8 token/s in scrittura, 60 token/s in lettura: 73 minuti per rileggere
-256K token, calcolati); Inkwell tiene quella qualità a 26,7 token/s (il 16% più lento della memoria a 4 bit di
-llama.cpp, 31,7 token/s).
++0,0017 (memoria a 4 bit) è circa lo 0,17% di perplexity in più, invisibile in una risposta singola. Per avere un
+metro, conviene confrontarlo con gli altri costi misurati qui: passare i pesi da 4 a 3 bit costa +0,0046, la memoria
+a 4 bit circa un terzo di questo, quella a 8 bit (+0,0004) circa un decimo. A 256K token, a pari bit: con la memoria
+a 4 bit llama.cpp scrive a 31,7 token/s e Inkwell a 27,1; con quella a 8 bit llama.cpp non sta più nella scheda (3,8
+token/s in scrittura, 60 in lettura: 73 minuti per rileggere 256K token, calcolati), mentre Inkwell a 8 bit e 256K
+**non è ancora misurato**. Inkwell ha in più la memoria mista (+0,0005, circa 0,1 GB più dei 4 bit), che a 256K scrive
+a 26,7 token/s; llama.cpp non ha questo formato.
 
 ## Le modalità
 
@@ -122,42 +124,41 @@ Le versioni prima della 0.4 leggevano i prompt a circa metà della velocità mos
 ![Inkwell e llama.cpp con un contesto lungo](longctx.png)
 
 Stesso file (UD-IQ3_XXS), stessa scheda, flash attention attiva per llama.cpp (versione di Unsloth b12858, CUDA 13).
+Ogni confronto è fatto con la memoria allo stesso numero di bit per tutti e due i motori: `q8` di Inkwell e `q8_0` di
+llama.cpp, `q4` e `q4_0`, sono lo stesso formato (gruppi di 32 valori con una scala a 16 bit), quindi la stessa
+qualità.
 
-| una RTX 5060 Ti 16 GB, stesso file IQ3_XXS | Inkwell | llama.cpp |
-|---|---|---|
-| memoria della conversazione | mista: ultimi 8K token a 8 bit, i più vecchi a 4 bit; la qualità degli 8 bit (ΔNLL +0,0005) nello spazio dei 4 bit | un solo formato per tutto il testo: 8 bit (+0,0004) o 4 bit (+0,0017) |
-| 256K token di contesto | ci stanno, 27 token/s | memoria a 4 bit: ci stanno, 32 token/s; a 8 bit: non ci stanno, 3,8 token/s |
-| contesto massimo | circa 300K token tutti in VRAM; oltre, gli esperti passano in RAM e continua a funzionare (provato a 393K) | almeno 327K token con memoria a 4 bit; a 393K non parte con tutti i layer sulla GPU |
-| ago nel pagliaio, da 32K a 256K | 7 su 7 | 6 su 7 (una risposta ha finito i token mentre ragionava) |
-| un libro da 128K token dopo un riavvio | 3,4 s, in automatico (cache su disco) | 4,5 s con salvataggio e ripristino manuale dello slot, 126 s altrimenti |
-| pesi precisi (NVFP4 ufficiale), 32K | 39 token/s | 32 token/s |
-| velocità pura su IQ3_XXS | più lento: prompt circa 1,7 volte, generazione del 10-20% | più veloce |
+- **Velocità** (`llama-bench -p N` per il prompt, `-d N -n 128` per la generazione; Inkwell `matrix`), prompt /
+  generazione in token/s:
 
-- **Velocità** (`llama-bench -p N` per il prompt, `-d N -n 128` per la generazione; Inkwell `matrix`, memoria mista):
+  | contesto | Inkwell, 8 bit | llama.cpp, 8 bit | Inkwell, 4 bit | llama.cpp, 4 bit | Inkwell, mista (solo Inkwell) |
+  |---|---|---|---|---|---|
+  | 32K | 890 / 55,0 | 1.442 / 56,2 | 906 / 56,1 | 1.515 / 59,4 | 897 / 55,6 |
+  | 128K | 625 / 36,6 | 1.040 / 41,9 | 639 / 38,6 | 1.127 / 43,2 | 607 / 36,7 |
+  | 256K | non ancora misurato | 60 / 3,8 | 462 / 27,1 | 836 / 31,7 | 460 / 26,7 |
 
-  | contesto | llama.cpp memoria a 8 bit | llama.cpp memoria a 4 bit | Inkwell memoria mista |
-  |---|---|---|---|
-  | 32K | 1.442 / 56,2 | 1.515 / 59,4 | 897 / 55,6 |
-  | 128K | 1.040 / 41,9 | 1.127 / 43,2 | 607 / 36,7 |
-  | 256K | 60 / 3,8 | 836 / 31,7 | 460 / 26,7 |
-
-  prompt / generazione in token/s. A 256K la memoria a 8 bit di llama.cpp non sta più nella scheda e finisce nella
-  memoria di sistema: prompt e generazione rallentano più di dieci volte.
+  A pari bit llama.cpp legge i prompt 1,6-1,8 volte più in fretta e scrive il 2-17% più veloce. A 256K la memoria
+  a 8 bit di llama.cpp non sta più nella scheda e finisce nella memoria di sistema: prompt e generazione rallentano
+  più di dieci volte.
 - **Qualità della memoria**: il costo di ogni formato, misurato da Inkwell su 48K token rispetto alla memoria a 16
-  bit: 8 bit +0,0004, mista +0,0005, 4 bit +0,0017 nat per token. Il q4_0 di llama.cpp è lo stesso formato a 4 bit
-  (gruppi di 32 valori con una scala a 16 bit). Con la memoria di 256K token in circa 2,4 GB, Inkwell tiene la
-  qualità degli 8 bit; llama.cpp deve scegliere tra 8 bit che non ci stanno e 4 bit che costano il triplo.
+  bit: 8 bit +0,0004, mista +0,0005, 4 bit +0,0017 nat per token. Per i formati a 8 e 4 bit vale lo stesso numero
+  per llama.cpp, perché il formato è lo stesso. La memoria mista (gli ultimi 8.192 token a 8 bit, i più vecchi a 4
+  bit) esiste solo in Inkwell: costa quasi quanto gli 8 bit e occupa circa 0,1 GB più dei 4 bit (VRAM a 256K: 15,3
+  contro 15,2 GiB).
 - **Ago nel pagliaio**: un numero nascosto al 10%, 50% e 90% di un testo fatto di codice e documentazione, chiesto
-  alla fine, gli stessi testi per i due motori (`reasoning_effort: low`, 600 token per rispondere). Inkwell l'ha
-  trovato 7 volte su 7; llama.cpp 6 su 7: a 128K, profondità 50%, ha speso i suoi 600 token chiedendosi se la
-  domanda fosse lecita.
-- **Ripresa**: un prompt da 128K token, poi una seconda domanda dopo aver riavviato il server. Inkwell salva lo stato
-  su disco da solo (2,4 GB) e l'ha ricaricato in 0,56 s (3,4 s per tutta la risposta). llama.cpp può fare lo stesso
-  con chiamate esplicite (`/slots/0?action=save` e `restore`, 1,4 GB, 3,5 s per salvare, 1,6 s per ripristinare,
-  4,5 s in tutto); senza, rilegge il prompt (126 s).
+  alla fine, gli stessi testi per i due motori (`reasoning_effort: low`, 600 token per rispondere). Inkwell, con la
+  memoria mista, l'ha trovato 7 volte su 7; llama.cpp 6 su 7: a 128K, profondità 50%, ha speso i suoi 600 token
+  chiedendosi se la domanda fosse lecita. Il formato della memoria di llama.cpp in questa prova non è annotato: la
+  prova a pari bit **non è ancora misurata**.
+- **Ripresa**: un prompt da 128K token, poi una seconda domanda dopo aver riavviato il server. Inkwell, con la
+  memoria mista, salva lo stato su disco da solo (2,4 GB) e l'ha ricaricato in 0,56 s (3,4 s per tutta la
+  risposta). llama.cpp può fare lo stesso con chiamate esplicite (`/slots/0?action=save` e `restore`, 1,4 GB, 3,5 s
+  per salvare, 1,6 s per ripristinare, 4,5 s in tutto); senza, rilegge il prompt (126 s). Anche qui il formato della
+  memoria di llama.cpp non è annotato: la ripresa a pari bit **non è ancora misurata**.
 - **Contesto massimo**: llama.cpp con memoria a 4 bit parte con 327.680 token e rifiuta 393.216 con tutti i layer
   sulla GPU. Inkwell tiene tutto in VRAM fino a circa 300K token, poi sposta alcuni esperti in RAM (0,5 GB a 327K,
-  1 GB a 393K) e continua a funzionare, più lento.
+  1 GB a 393K) e continua a funzionare, più lento. Il formato della memoria di Inkwell in questa prova non è
+  annotato: il confronto a pari bit **non è ancora misurato**.
 
 ## Cosa abbiamo provato da llama.cpp
 
