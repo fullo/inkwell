@@ -27,6 +27,62 @@ Inkwell è un motore di inferenza costruito per questo solo lavoro, per un solo 
 - **cambiare pesi da solo** solo quando una conversazione non ci sta più, e spiegare agli harness come tenere i
   prompt riutilizzabili.
 
+### Quando la velocità pura non è quello che conta
+
+Nei confronti di velocità llama.cpp vince spesso: sui file più piccoli legge i prompt circa 1,7 volte più in fretta e,
+con molto testo in memoria, scrive il 10-20% più veloce. Ma chi lavora su un codice grande non passa la giornata a
+contare token al secondo: aspetta che il modello rilegga il progetto, e deve potersi fidare di quello che risponde.
+Ecco tre casi concreti. I numeri vengono solo dalle misure in [docs/benchmark.it.md](docs/benchmark.it.md); quando
+un numero è calcolato a partire da quelle misure, è scritto.
+
+![Una giornata su un codice grande e la memoria a 256K token](docs/session.png)
+
+**1. Riprendere una sessione di Claude Code su un codice grande.** Durante la giornata Claude Code legge file ed
+esegue comandi, e la conversazione arriva a 128K token. Poi andate a pranzo e spegnete il PC, oppure riavviate il
+server, oppure il giorno dopo riprendete con `claude --resume`. Claude Code rimanda tutta la conversazione:
+
+- Inkwell la ritrova nella cache su disco e risponde in **3,4 s**, senza che nessuno debba fare niente;
+- llama.cpp la rilegge da capo: **126 s ogni volta**. Arriva a 4,5 s solo se, prima di ogni spegnimento, qualcuno
+  salva lo slot a mano (`/slots/0?action=save`). Né Claude Code né pi lo fanno, e un crash o un riavvio imprevisto
+  lo salta comunque.
+
+In una giornata tipo i conti sono questi (calcolati dalle velocità misurate a 128K token, supponendo che la
+conversazione arrivi a 128K token, che il modello scriva 24.000 token in tutto e che la sessione venga ripresa 3
+volte; il calcolo è in [docs/benchmark.it.md](docs/benchmark.it.md#cosa-vogliono-dire-questi-numeri-in-una-giornata-di-lavoro)):
+
+| attesa in una giornata | Inkwell | llama.cpp | llama.cpp, slot salvato a mano |
+|---|---|---|---|
+| leggere il codice una volta | 3,6 min | 2,1 min | 2,1 min |
+| scrivere le risposte | 10,9 min | 9,5 min | 9,5 min |
+| 3 riprese dopo un riavvio | 10 s | 6,3 min | 14 s |
+| **totale** | **14,7 min** | **18,0 min** | **11,9 min** |
+
+Lettura e scrittura più lente costano a Inkwell circa tre minuti al giorno; ogni ripresa ne fa risparmiare due.
+Dalla seconda ripresa Inkwell passa avanti. Se invece vi ricordate di salvare lo slot a mano ogni volta, llama.cpp
+resta il più rapido.
+
+**2. Lo stesso codice con 256K token in memoria: qualità e velocità insieme.** La memoria della conversazione (la KV)
+si può tenere a 8 o a 4 bit, e la versione a 4 bit costa in qualità: ΔNLL +0,0017 contro +0,0004 degli 8 bit.
+ΔNLL misura quanto il modello diventa più incerto sulla parola giusta. Da solo +0,0017 è poco, invisibile in una
+risposta singola; conta perché si aggiunge all'errore dei pesi e si accumula su risposte lunghe. Per avere un metro:
+la memoria a 4 bit costa circa un terzo di quanto costa passare i pesi da 4 a 3 bit (+0,0046), quella mista di
+Inkwell circa un decimo (+0,0005). Nel codice questa differenza pesa più che in una chiacchierata, perché un token
+sbagliato può essere un nome di funzione o un argomento.
+
+Con 256K token llama.cpp deve scegliere: memoria a 4 bit, che ci sta (31,7 token/s) ma costa di più in qualità,
+oppure a 8 bit, che in 16 GB non ci sta più: la scrittura scende a 3,8 token/s e rileggere i 256K token richiede 73
+minuti (calcolato dai 60 token/s misurati). Inkwell tiene la qualità degli 8 bit nello spazio dei 4 a 26,7 token/s:
+il 16% più lento della memoria a 4 bit di llama.cpp, sette volte più veloce di quella a 8 bit.
+
+**3. Un progetto che supera i 300K token.** llama.cpp con memoria a 4 bit parte con almeno 327K token e a 393K non
+parte con tutti i layer sulla GPU. Inkwell tiene tutto in VRAM fino a circa 300K token, poi sposta alcuni esperti in
+RAM e continua a funzionare (provato a 393K token; la velocità a quella lunghezza non è ancora misurata).
+
+**Quando conta davvero la velocità.** Una conversazione breve, una domanda singola su un testo che non rileggerete,
+un prompt sempre nuovo: lì, sui file IQ3_XXS e IQ2_XXS, llama.cpp è più veloce. Sui pesi precisi (NVFP4 ufficiale),
+quelli che Inkwell usa da solo finché la conversazione sta in 64K token, il più veloce è invece Inkwell: 39 contro 32
+token/s con 32K token in memoria.
+
 ### Cosa si ottiene, sulla stessa scheda e con lo stesso file di llama.cpp
 
 ![Inkwell e llama.cpp con un contesto lungo](docs/longctx.png)
@@ -50,6 +106,10 @@ Il confronto completo, compresi i punti in cui llama.cpp è più veloce, è in
 
 ## In sintesi
 
+- riprende una conversazione lunga in pochi secondi anche dopo un riavvio, da solo e con qualunque client
+  (3,4 s contro 126 s di llama.cpp per 128K token);
+- con 256K token tiene la memoria con la qualità degli 8 bit a 27 token/s, dove llama.cpp deve scegliere tra 4 bit
+  (più errori) e 8 bit (3,8 token/s);
 - tiene **fino a circa 300K token** di contesto in 16 GB, con il richiamo verificato da test "ago nel pagliaio";
 - ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit, ed è circa il 25% più
   veloce di llama.cpp su quel file (39 contro 32 token/s con 32K token in memoria);
@@ -685,7 +745,9 @@ qualità rispetto al modello a 8 bit e un confronto con llama.cpp sugli stessi f
 (UD-Q8_K_XL); ΔNLL è la sua "sorpresa" in più in nat per token (più basso è meglio). Rispetto a llama.cpp sugli stessi
 file, Inkwell genera alla stessa velocità su IQ3_XXS con un contesto corto (67 token/s), l'8-16% più lentamente su
 IQ3_XXS e IQ2_XXS con 32K token in memoria e circa il 25% più in fretta sul file preciso NVFP4; llama.cpp legge i
-prompt circa 1,7 volte più in fretta su IQ3_XXS e IQ2_XXS, Inkwell un po' più in fretta su NVFP4. Quali tecniche di
+prompt circa 1,7 volte più in fretta su IQ3_XXS e IQ2_XXS, Inkwell un po' più in fretta su NVFP4. Cosa vogliono dire
+questi numeri in una giornata di lavoro su un codice grande è in
+[Quando la velocità pura non è quello che conta](#quando-la-velocità-pura-non-è-quello-che-conta). Quali tecniche di
 llama.cpp sono state provate, adottate o lasciate da parte è in
 [Cosa abbiamo provato da llama.cpp](docs/benchmark.it.md#cosa-abbiamo-provato-da-llamacpp).
 

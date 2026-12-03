@@ -25,6 +25,43 @@ leggere quelli della sua macchina.
 - **ΔNLL** è quanto il modello è più "sorpreso" del riferimento dal testo vero, in nat per token. Più basso è
   meglio; +0,001 vuol dire circa lo 0,1% di perplexity in più, +0,02 circa il 2%.
 
+## Cosa vogliono dire questi numeri in una giornata di lavoro
+
+Le tabelle di questa pagina misurano la velocità. In una sessione vera contano anche le volte in cui un testo già
+letto va riletto, e la qualità che si può tenere quando la conversazione è lunga. Questo calcolo usa solo numeri
+misurati più sotto, sul file IQ3_XXS e la stessa scheda; le ipotesi sono scritte. Il grafico si rigenera con
+`python -I tools/plot_session.py docs/session.png`.
+
+![Una giornata su un codice grande e la memoria a 256K token](session.png)
+
+**Ipotesi.** Una giornata con Claude Code su un codice grande: la conversazione arriva a 131.072 token (128K), il
+modello scrive 24.000 token in tutto (per esempio 30 risposte da circa 800 token, ragionamento compreso), la sessione
+viene ripresa 3 volte dopo un riavvio (dopo pranzo, dopo un riavvio del PC, la mattina dopo). Per semplicità si usano
+per tutta la giornata le velocità misurate a 128K token: la conversazione è più corta nella prima parte della
+giornata, quindi i tempi veri sono un po' più bassi per tutti e due i motori.
+
+| | Inkwell (memoria mista) | llama.cpp (memoria a 8 bit) | llama.cpp, slot salvato a mano |
+|---|---|---|---|
+| leggere 128K token una volta | 131.072 / 607 = 216 s | 131.072 / 1.040 = 126 s | 126 s |
+| scrivere 24.000 token | 24.000 / 36,7 = 654 s | 24.000 / 41,9 = 573 s | 573 s |
+| 3 riprese | 3 × 3,4 = 10 s | 3 × 126 = 379 s | 3 × 4,5 = 14 s |
+| **totale** | **880 s (14,7 min)** | **1.078 s (18,0 min)** | **713 s (11,9 min)** |
+
+- Senza riprese llama.cpp finisce circa 3 minuti prima (171 s). Ogni ripresa fa risparmiare a Inkwell 123 s, quindi
+  dalla seconda ripresa Inkwell passa avanti.
+- Con il salvataggio manuale dello slot prima di ogni spegnimento, llama.cpp resta il più rapido. È una chiamata HTTP
+  propria di llama-server: Claude Code e pi non la fanno, e un crash la salta.
+- Con la memoria a 4 bit llama.cpp scrive un po' più in fretta (43,2 token/s a 128K) ma la memoria costa più qualità
+  (ΔNLL +0,0017 contro +0,0005).
+
+**La qualità della memoria, in pratica.** ΔNLL misura quanto il modello diventa più incerto sulla parola giusta;
++0,0017 è circa lo 0,17% di perplexity in più, invisibile in una risposta singola. Per avere un metro, conviene
+confrontarlo con gli altri costi misurati qui: passare i pesi da 4 a 3 bit costa +0,0046, la memoria a 4 bit circa un
+terzo di questo, la memoria mista circa un decimo, quella a 8 bit poco meno. A 256K token llama.cpp può avere la
+memoria a 8 bit solo fuori dalla scheda (3,8 token/s in scrittura, 60 token/s in lettura: 73 minuti per rileggere
+256K token, calcolati); Inkwell tiene quella qualità a 26,7 token/s (il 16% più lento della memoria a 4 bit di
+llama.cpp, 31,7 token/s).
+
 ## Le modalità
 
 | modalità | file | dimensione | per |
