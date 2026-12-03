@@ -8,6 +8,55 @@
 #define KST 136      // K tile row stride (halves)
 #define VST 72       // transposed V tile row stride (halves)
 
+// two floats -> packed f16x2 (lo in the low half), one instruction
+__device__ __forceinline__ u32 cvt_h2(float lo, float hi) {
+    u32 r;
+    asm("cvt.rn.f16x2.f32 %0, %1, %2;" : "=r"(r) : "f"(hi), "f"(lo));
+    return r;
+}
+__device__ __forceinline__ u32 smem_u32(const void* p) {
+    u32 a;
+    asm("{ .reg .u64 t; cvta.to.shared.u64 t, %1; cvt.u32.u64 %0, t; }" : "=r"(a) : "l"(p));
+    return a;
+}
+__device__ __forceinline__ void ldsm_x4(u32* r, const void* p) {
+    asm volatile("ldmatrix.sync.aligned.m8n8.x4.shared.b16 {%0,%1,%2,%3}, [%4];"
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(smem_u32(p)));
+}
+__device__ __forceinline__ void ldsm_x4_t(u32* r, const void* p) {
+    asm volatile("ldmatrix.sync.aligned.m8n8.x4.trans.shared.b16 {%0,%1,%2,%3}, [%4];"
+                 : "=r"(r[0]), "=r"(r[1]), "=r"(r[2]), "=r"(r[3]) : "r"(smem_u32(p)));
+}
+// 8 consecutive values (element e, a multiple of 8) of row (j, h) of the quantized K (isv 0) or V (isv 1) cache
+// as 8 halves, with one vector load: same values as kv_load followed by f2h
+__device__ __forceinline__ uint4 kv_load8h(const KVD* d, int isv, int j, int last, int h, int e) {
+    uint4 o;
+    if (d->r8 > 0 && last - j < d->r8) {
+        long long row = (long long)(j % d->r8) * d->nkv + h;
+        float s = h2f(((const u16*)d->s8[isv])[row * 4 + (e >> 5)]);
+        uint2 w = *(const uint2*)((const signed char*)d->q8[isv] + row * 128 + e);
+        u32 x[2] = {w.x, w.y}, y[4];
+        #pragma unroll
+        for (int k = 0; k < 2; ++k) {
+            y[2 * k] = cvt_h2((float)(signed char)(x[k] & 0xff) * s, (float)(signed char)((x[k] >> 8) & 0xff) * s);
+            y[2 * k + 1] = cvt_h2((float)(signed char)((x[k] >> 16) & 0xff) * s, (float)(signed char)(x[k] >> 24) * s);
+        }
+        o = make_uint4(y[0], y[1], y[2], y[3]);
+    } else {
+        long long row = (long long)j * d->nkv + h;
+        float s = h2f(((const u16*)d->s4[isv])[row * 4 + (e >> 5)]);
+        u32 w = *(const u32*)((const u8*)d->q4[isv] + row * 64 + (e >> 1));
+        u32 y[4];
+        #pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            u32 b = (w >> (8 * k)) & 0xff;
+            y[k] = cvt_h2((float)((int)(b & 0xf) - 8) * s, (float)((int)(b >> 4) - 8) * s);
+        }
+        o = make_uint4(y[0], y[1], y[2], y[3]);
+    }
+    return o;
+}
+
 __device__ __forceinline__ void mma16816(float* c, const u32* a, u32 b0, u32 b1) {
     asm volatile(
         "mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
@@ -132,12 +181,12 @@ extern "C" __global__ void lsamp3(const float* logits, int n, const float* temp_
 
 __device__ __forceinline__ u32 pack_h2(float a, float b) { return (u32)f2h(a) | ((u32)f2h(b) << 16); }
 
-extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
+extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
     const float* q, const float* r, const float* sinks, const float* gate, const u16* kcache, const u16* vcache,
     const float* rel_bias, const int* d_pos, float* out, int nh, int nkv, int nrel, int extent, int window,
     int cache_len, float scale, const KVD* kvd, int T) {
     __shared__ __align__(16) u16 Ks[TK * KST];
-    __shared__ __align__(16) u16 Vt[128 * VST];
+    __shared__ __align__(16) u16 Vs[TK * KST];  // V [key][dim], read transposed by ldmatrix
     __shared__ float Rsm[TR][16];
     const int kh = blockIdx.x, t0 = blockIdx.y * TQ, tid = threadIdx.x;
     const int warp = tid >> 5, lane = tid & 31, gid = lane >> 2, t4 = lane & 3;
@@ -178,61 +227,51 @@ extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
     for (int j0 = k_begin; j0 < k_end; j0 += TK) {
         const int nk = min(TK, k_end - j0);
         __syncthreads();
-        // stage K [key][d] and V transposed [d][key] as f16
-        if (kvd) {
-            for (int i = tid; i < TK * 16; i += blockDim.x) {
-                int kk = i >> 4, g8 = i & 15;
-                float kf[8], vf[8];
-                if (kk < nk) {
-                    kv_load(kvd, 0, j0 + kk, last, kh, g8 * 8, 8, kf);
-                    kv_load(kvd, 1, j0 + kk, last, kh, g8 * 8, 8, vf);
+        // stage K and V [key][dim] as f16: one 16-byte store per (key, 8 dims), vector loads of the quantized rows
+        for (int i = tid; i < TK * 16; i += blockDim.x) {
+            int kk = i >> 4, g8 = i & 15;
+            uint4 k8 = make_uint4(0, 0, 0, 0), v8 = make_uint4(0, 0, 0, 0);
+            if (kk < nk) {
+                if (kvd) {
+                    k8 = kv_load8h(kvd, 0, j0 + kk, last, kh, g8 * 8);
+                    v8 = kv_load8h(kvd, 1, j0 + kk, last, kh, g8 * 8);
                 } else {
-                    for (int u = 0; u < 8; ++u) kf[u] = vf[u] = 0.0f;
-                }
-                for (int u = 0; u < 8; ++u) {
-                    Ks[kk * KST + g8 * 8 + u] = f2h(kf[u]);
-                    Vt[(g8 * 8 + u) * VST + kk] = f2h(vf[u]);
+                    long long base = (long long)((j0 + kk) % cache_len) * kvs + kh * 128 + g8 * 8;
+                    k8 = *(const uint4*)(kcache + base);
+                    v8 = *(const uint4*)(vcache + base);
                 }
             }
-        } else {
-            for (int i = tid; i < TK * 16; i += blockDim.x) {
-                int kk = i >> 4, c8 = i & 15;
-                uint4 kv4 = make_uint4(0, 0, 0, 0), vv4 = make_uint4(0, 0, 0, 0);
-                if (kk < nk) {
-                    long long base = (long long)((j0 + kk) % cache_len) * kvs + kh * 128 + c8 * 8;
-                    kv4 = *(const uint4*)(kcache + base);
-                    vv4 = *(const uint4*)(vcache + base);
-                }
-                *(uint4*)(Ks + kk * KST + c8 * 8) = kv4;
-                u32 vw[4] = {vv4.x, vv4.y, vv4.z, vv4.w};
-                for (int u = 0; u < 4; ++u) {
-                    Vt[(c8 * 8 + 2 * u) * VST + kk] = (u16)vw[u];
-                    Vt[(c8 * 8 + 2 * u + 1) * VST + kk] = (u16)(vw[u] >> 16);
-                }
-            }
+            *(uint4*)(Ks + kk * KST + g8 * 8) = k8;
+            *(uint4*)(Vs + kk * KST + g8 * 8) = v8;
         }
         __syncthreads();
-        // S = Q K^T for this warp's 16 rows x 64 keys
-        float S[8][4];
+        // two sub-tiles of 32 keys, each with its own online-softmax step (half the S registers)
+        #pragma unroll 1
+        for (int kb = 0; kb < TK; kb += 32) {
+        if (kb >= nk) break;
+        // S = Q K^T for this warp's 16 rows x 32 keys
+        float S[4][4];
         #pragma unroll
-        for (int n = 0; n < 8; ++n) {
+        for (int n = 0; n < 4; ++n) {
             S[n][0] = S[n][1] = S[n][2] = S[n][3] = 0.0f;
-            const u16* kr = Ks + (n * 8 + gid) * KST + t4 * 2;
+            const u16* kr = Ks + (kb + n * 8 + (lane & 7)) * KST + (lane >> 4) * 16 + ((lane >> 3) & 1) * 8;
             #pragma unroll
-            for (int ks = 0; ks < 8; ++ks) {
-                u32 b0 = *(const u32*)(kr + ks * 16), b1 = *(const u32*)(kr + ks * 16 + 8);
-                mma16816(S[n], qf[ks], b0, b1);
+            for (int ks = 0; ks < 8; ks += 2) {
+                u32 b[4];
+                ldsm_x4(b, kr + ks * 16);
+                mma16816(S[n], qf[ks], b[0], b[1]);
+                mma16816(S[n], qf[ks + 1], b[2], b[3]);
             }
         }
         // masks, relative bias, online softmax (rows a: elements 0,1; rows b: 2,3)
         float mxa = -1e30f, mxb = -1e30f;
         bool any_bias_a = va && (pa - (j0 + nk - 1)) < extent, any_bias_b = vb && (pb - (j0 + nk - 1)) < extent;
         #pragma unroll
-        for (int n = 0; n < 8; ++n) {
+        for (int n = 0; n < 4; ++n) {
             #pragma unroll
             for (int e = 0; e < 4; ++e) {
                 bool isb = e >= 2;
-                int j = j0 + n * 8 + t4 * 2 + (e & 1);
+                int j = j0 + kb + n * 8 + t4 * 2 + (e & 1);
                 int qp = isb ? pb : pa;
                 bool ok = (isb ? vb : va) && (j - j0) < nk && j <= qp && (window <= 0 || qp - j < window);
                 S[n][e] = ok ? S[n][e] : -1e30f;
@@ -241,12 +280,12 @@ extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
         // (bias is added in a second pass to keep the row pointers simple)
         if (any_bias_a || any_bias_b) {
             #pragma unroll
-            for (int n = 0; n < 8; ++n) {
+            for (int n = 0; n < 4; ++n) {
                 #pragma unroll
                 for (int e = 0; e < 4; ++e) {
                     if (S[n][e] <= -1e29f) continue;
                     bool isb = e >= 2;
-                    int j = j0 + n * 8 + t4 * 2 + (e & 1);
+                    int j = j0 + kb + n * 8 + t4 * 2 + (e & 1);
                     int d = (isb ? pb : pa) - j;
                     if (d < extent) {
                         const float* rbv = rel_bias + (long long)d * nrel;
@@ -259,7 +298,7 @@ extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
             }
         }
         #pragma unroll
-        for (int n = 0; n < 8; ++n) {
+        for (int n = 0; n < 4; ++n) {
             mxa = fmaxf(mxa, fmaxf(S[n][0], S[n][1]));
             mxb = fmaxf(mxb, fmaxf(S[n][2], S[n][3]));
         }
@@ -271,7 +310,7 @@ extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
         float ca = __expf(ma - na), cb = __expf(mb - nb);
         float sa = 0.0f, sb = 0.0f;
         #pragma unroll
-        for (int n = 0; n < 8; ++n) {
+        for (int n = 0; n < 4; ++n) {
             S[n][0] = S[n][0] <= -1e29f ? 0.0f : __expf(S[n][0] - na);
             S[n][1] = S[n][1] <= -1e29f ? 0.0f : __expf(S[n][1] - na);
             S[n][2] = S[n][2] <= -1e29f ? 0.0f : __expf(S[n][2] - nb);
@@ -296,14 +335,18 @@ extern "C" __global__ void __launch_bounds__(192) attn_tc_b(
         }
         // O += P V
         #pragma unroll
-        for (int s = 0; s < 4; ++s) {
+        for (int s = 0; s < 2; ++s) {
             u32 a[4] = {pack_h2(S[2 * s][0], S[2 * s][1]), pack_h2(S[2 * s][2], S[2 * s][3]),
                         pack_h2(S[2 * s + 1][0], S[2 * s + 1][1]), pack_h2(S[2 * s + 1][2], S[2 * s + 1][3])};
+            const u16* vr = Vs + (kb + s * 16 + (lane & 7) + ((lane >> 3) & 1) * 8) * KST + (lane >> 4) * 8;
             #pragma unroll
-            for (int nt = 0; nt < 16; ++nt) {
-                const u16* vr = Vt + (nt * 8 + gid) * VST + s * 16 + t4 * 2;
-                mma16816(O[nt], a, *(const u32*)vr, *(const u32*)(vr + 8));
+            for (int nt = 0; nt < 16; nt += 2) {
+                u32 b[4];
+                ldsm_x4_t(b, vr + nt * 8);
+                mma16816(O[nt], a, b[0], b[1]);
+                mma16816(O[nt + 1], a, b[2], b[3]);
             }
+        }
         }
     }
     // epilogue: the sink joins the denominator; gate
