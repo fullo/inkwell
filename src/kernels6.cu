@@ -6,23 +6,63 @@
 #define AS_G 3     // query heads per kv head
 #define AS_HD 128
 
-extern "C" __global__ void attn_split(const float* q, const float* r, const u16* kcache, const u16* vcache,
+// Decode attention, split-K (flash-decoding). Each CTA takes 1/nsplit of the keys visible NOW (window or 0 .. pos),
+// split evenly at run time, so a fixed grid (CUDA graph) covers any length. In a warp, 8 lanes share one key: lane c
+// holds dims c*16 .. c*16+15, so a key row is read with one contiguous vector load per lane (64 B per key in q4,
+// 128 B in q8). A warp walks 16-key tiles (4 steps of 4 keys); all K and V loads of a tile are issued before use.
+// fp32 dot products and accumulators, online softmax per warp; warps merge at the end.
+#define DS_IT 4
+#define DS_TK (DS_IT * 4)  // keys per warp tile
+struct DsRaw { uint4 w; float s; int q4; };
+__device__ __forceinline__ DsRaw ds_load(const KVD* d, int isv, int j, int last, int h, int c) {
+    DsRaw r;
+    if (d->r8 > 0 && last - j < d->r8) {
+        long long row = (long long)(j % d->r8) * d->nkv + h;
+        r.s = h2f(((const u16*)d->s8[isv])[row * 4 + (c >> 1)]);
+        r.w = *(const uint4*)((const signed char*)d->q8[isv] + row * 128 + c * 16);
+        r.q4 = 0;
+    } else {
+        long long row = (long long)j * d->nkv + h;
+        r.s = h2f(((const u16*)d->s4[isv])[row * 4 + (c >> 1)]);
+        uint2 w = *(const uint2*)((const u8*)d->q4[isv] + row * 64 + c * 8);
+        r.w = make_uint4(w.x, w.y, 0, 0);
+        r.q4 = 1;
+    }
+    return r;
+}
+// the 16 integers of a raw chunk as floats (q4: 0..15 without the -8 offset; q8: -128..127)
+__device__ __forceinline__ void ds_ints(const DsRaw& r, float* x) {
+    if (r.q4) {
+        u32 w[2] = {r.w.x, r.w.y};
+        #pragma unroll
+        for (int i = 0; i < 8; ++i) {
+            u32 b = (w[i >> 2] >> (8 * (i & 3))) & 0xff;
+            x[2 * i] = (float)(b & 0xf);
+            x[2 * i + 1] = (float)(b >> 4);
+        }
+    } else {
+        u32 w[4] = {r.w.x, r.w.y, r.w.z, r.w.w};
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) x[i] = (float)(signed char)((w[i >> 2] >> (8 * (i & 3))) & 0xff);
+    }
+}
+
+extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, const float* r, const u16* kcache, const u16* vcache,
                                       const float* rel_bias, const int* d_pos, float* part_ml, float* part_acc,
                                       int nh, int nkv, int nrel, int extent, int window, int cache_len, float scale,
-                                      int chunk, int nsplit, const KVD* kvd) {
-    __shared__ float qs[AS_G][AS_HD];
-    __shared__ float rs[AS_G][16];
-    __shared__ u16 ks[AS_KEYS][AS_HD + 2];
-    __shared__ u16 vs[AS_KEYS][AS_HD];
-    __shared__ float P[AS_G][AS_KEYS];
-    __shared__ float corr[AS_G];
-    int kh = blockIdx.x, sp = blockIdx.y;
-    int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
-    int pos = d_pos[0];
-    int first = window > 0 ? max(0, pos - window + 1) : 0;
-    int k0 = first + sp * chunk, k1 = min(pos + 1, k0 + chunk);
-    int h0 = kh * AS_G;
-    long long mlo = ((long long)(h0) * nsplit + sp) * 2;
+                                      int chunk_unused, int nsplit, const KVD* kvd) {
+    __shared__ float wm[4][AS_G], wl[4][AS_G];
+    __shared__ float wacc[4][AS_G][AS_HD];
+    (void)chunk_unused;
+    const int kh = blockIdx.x, sp = blockIdx.y;
+    const int tid = threadIdx.x, lane = tid & 31, warp = tid >> 5;
+    const int g = lane >> 3, c = lane & 7;  // key slot in a step, 16-dim chunk
+    const int pos = d_pos[0];
+    const int first = window > 0 ? max(0, pos - window + 1) : 0;
+    const int len = pos + 1 - first;
+    const int chunk = ((len + nsplit - 1) / nsplit + 31) & ~31;
+    const int k0 = first + sp * chunk, k1 = min(pos + 1, k0 + chunk);
+    const int h0 = kh * AS_G;
     if (k0 >= k1) {
         if (tid < AS_G) {
             part_ml[((long long)(h0 + tid) * nsplit + sp) * 2] = -1e30f;
@@ -32,79 +72,193 @@ extern "C" __global__ void attn_split(const float* q, const float* r, const u16*
             part_acc[((long long)(h0 + i / AS_HD) * nsplit + sp) * AS_HD + (i % AS_HD)] = 0.0f;
         return;
     }
-    (void)mlo;
-    for (int i = tid; i < AS_G * AS_HD; i += blockDim.x) qs[i / AS_HD][i % AS_HD] = q[(h0 + i / AS_HD) * AS_HD + (i % AS_HD)] * scale;
-    if (tid < AS_G * 16) rs[tid / 16][tid % 16] = tid % 16 < nrel ? r[(h0 + tid / 16) * nrel + tid % 16] : 0.0f;
-    float m = -1e30f, l = 0.0f;           // per head, held by warp `warp` (< AS_G)
-    float acc[AS_G] = {0.0f, 0.0f, 0.0f};  // thread tid owns dim tid
-    long long kvs = (long long)nkv * AS_HD;
-    for (int j0 = k0; j0 < k1; j0 += AS_KEYS) {
-        int nk = min(AS_KEYS, k1 - j0);
-        __syncthreads();
-        // stage K and V: AS_KEYS rows of 128 halves = 64 u32 per row
+    float qv[AS_G][16], qsum[AS_G];
+    #pragma unroll
+    for (int h = 0; h < AS_G; ++h) {
+        const float4* qp = (const float4*)(q + (h0 + h) * AS_HD + c * 16);
+        qsum[h] = 0.0f;
+        #pragma unroll
+        for (int i4 = 0; i4 < 4; ++i4) {
+            float4 t = qp[i4];
+            qv[h][4 * i4] = t.x * scale; qv[h][4 * i4 + 1] = t.y * scale;
+            qv[h][4 * i4 + 2] = t.z * scale; qv[h][4 * i4 + 3] = t.w * scale;
+            qsum[h] += qv[h][4 * i4] + qv[h][4 * i4 + 1] + qv[h][4 * i4 + 2] + qv[h][4 * i4 + 3];
+        }
+    }
+    const long long kvs = (long long)nkv * AS_HD;
+    float m[AS_G], l[AS_G], vsum[AS_G], acc[AS_G][16];
+    #pragma unroll
+    for (int h = 0; h < AS_G; ++h) {
+        m[h] = -1e30f;
+        l[h] = 0.0f;     // this lane group's keys only
+        vsum[h] = 0.0f;  // sum of p*s over q4 values (their -8 offset is applied at the end)
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) acc[h][i] = 0.0f;
+    }
+    for (int j0 = k0 + warp * DS_TK; j0 < k1; j0 += 4 * DS_TK) {
+        const int nk = min(DS_TK, k1 - j0);
+        float sc[DS_IT][AS_G];
         if (kvd) {
-            for (int i = tid; i < AS_KEYS * 16; i += blockDim.x) {
-                int kk = i >> 4, g = i & 15;
-                float kf[8], vf[8];
-                if (kk < nk) {
-                    kv_load(kvd, 0, j0 + kk, pos, kh, g * 8, 8, kf);
-                    kv_load(kvd, 1, j0 + kk, pos, kh, g * 8, 8, vf);
-                } else {
-                    for (int u = 0; u < 8; ++u) kf[u] = vf[u] = 0.0f;
+            DsRaw kr[DS_IT];
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                int jj = min(j0 + it * 4 + g, k1 - 1);
+                kr[it] = ds_load(kvd, 0, jj, pos, kh, c);
+            }
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                float x[16];
+                ds_ints(kr[it], x);
+                #pragma unroll
+                for (int h = 0; h < AS_G; ++h) {
+                    float d = 0.0f;
+                    #pragma unroll
+                    for (int i = 0; i < 16; ++i) d += qv[h][i] * x[i];
+                    sc[it][h] = kr[it].s * (kr[it].q4 ? d - 8.0f * qsum[h] : d);
                 }
-                for (int u = 0; u < 8; ++u) { ks[kk][g * 8 + u] = f2h(kf[u]); vs[kk][g * 8 + u] = f2h(vf[u]); }
             }
-        } else
-        for (int i = tid; i < AS_KEYS * 64; i += blockDim.x) {
-            int kk = i >> 6, c = i & 63;
-            u32 kv = 0, vv = 0;
-            if (kk < nk) {
-                long long base = (long long)((j0 + kk) % cache_len) * kvs + kh * AS_HD;
-                kv = ((const u32*)(kcache + base))[c];
-                vv = ((const u32*)(vcache + base))[c];
-            }
-            ks[kk][2 * c] = (u16)kv;
-            ks[kk][2 * c + 1] = (u16)(kv >> 16);
-            ((u32*)vs[kk])[c] = vv;
-        }
-        __syncthreads();
-        if (warp < AS_G) {
-            // lane = key; head = warp
-            float s = -1e30f;
-            if (lane < nk) {
-                float dot = 0.0f;
-                #pragma unroll 8
-                for (int c = 0; c < AS_HD; ++c) dot += qs[warp][c] * h2f(ks[lane][c]);
-                int d = pos - (j0 + lane);
-                if (d < extent) {
-                    const float* rb = rel_bias + (long long)d * nrel;
-                    for (int i = 0; i < nrel; ++i) dot += rb[i] * rs[warp][i];
+        } else {
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                int jj = min(j0 + it * 4 + g, k1 - 1);
+                const uint4* p = (const uint4*)(kcache + (long long)(jj % cache_len) * kvs + kh * AS_HD + c * 16);
+                uint4 w0 = p[0], w1 = p[1];
+                u32 w[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
+                #pragma unroll
+                for (int h = 0; h < AS_G; ++h) {
+                    float d = 0.0f;
+                    #pragma unroll
+                    for (int i = 0; i < 8; ++i) d += qv[h][2 * i] * h2f((u16)w[i]) + qv[h][2 * i + 1] * h2f((u16)(w[i] >> 16));
+                    sc[it][h] = d;
                 }
-                s = dot;
             }
-            float mx = warp_max(s);
-            float mn = fmaxf(m, mx);
-            float p = lane < nk ? __expf(s - mn) : 0.0f;
-            float c = __expf(m - mn);
-            l = l * c + warp_sum(p);
-            m = mn;
-            P[warp][lane] = p;
-            if (lane == 0) corr[warp] = c;
         }
-        __syncthreads();
+        // reduce over the 8 lanes of a key; relative bias for recent keys; mask past the end
+        #pragma unroll
+        for (int it = 0; it < DS_IT; ++it) {
+            const int jj = j0 + it * 4 + g;
+            const bool valid = it * 4 + g < nk;
+            #pragma unroll
+            for (int h = 0; h < AS_G; ++h) {
+                float v = sc[it][h];
+                v += __shfl_xor_sync(0xffffffffu, v, 1);
+                v += __shfl_xor_sync(0xffffffffu, v, 2);
+                v += __shfl_xor_sync(0xffffffffu, v, 4);
+                sc[it][h] = v;
+            }
+            int dd = pos - jj;
+            if (valid && dd < extent) {
+                const float* rb = rel_bias + (long long)dd * nrel;
+                for (int i = 0; i < nrel; ++i) {
+                    float b = rb[i];
+                    #pragma unroll
+                    for (int h = 0; h < AS_G; ++h) sc[it][h] += b * r[(h0 + h) * nrel + i];
+                }
+            }
+            if (!valid) {
+                #pragma unroll
+                for (int h = 0; h < AS_G; ++h) sc[it][h] = -1e30f;
+            }
+        }
+        // online softmax step (warp-uniform max)
+        float corr[AS_G], mn[AS_G];
         #pragma unroll
         for (int h = 0; h < AS_G; ++h) {
-            float a = acc[h] * corr[h];
-            for (int kk = 0; kk < nk; ++kk) a += P[h][kk] * h2f(vs[kk][tid]);
-            acc[h] = a;
+            float mx = sc[0][h];
+            #pragma unroll
+            for (int it = 1; it < DS_IT; ++it) mx = fmaxf(mx, sc[it][h]);
+            mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, 8));
+            mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, 16));
+            mn[h] = fmaxf(m[h], mx);
+            corr[h] = __expf(m[h] - mn[h]);
+            m[h] = mn[h];
+            l[h] *= corr[h];
+            vsum[h] *= corr[h];
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) acc[h][i] *= corr[h];
+        }
+        // O += P V
+        if (kvd) {
+            DsRaw vr[DS_IT];
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                int jj = min(j0 + it * 4 + g, k1 - 1);
+                vr[it] = ds_load(kvd, 1, jj, pos, kh, c);
+            }
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                float x[16];
+                ds_ints(vr[it], x);
+                #pragma unroll
+                for (int h = 0; h < AS_G; ++h) {
+                    float pp = sc[it][h] <= -1e29f ? 0.0f : __expf(sc[it][h] - mn[h]);
+                    l[h] += pp;
+                    float ps = pp * vr[it].s;
+                    if (vr[it].q4) vsum[h] += ps;
+                    #pragma unroll
+                    for (int i = 0; i < 16; ++i) acc[h][i] += ps * x[i];
+                }
+            }
+        } else {
+            #pragma unroll
+            for (int it = 0; it < DS_IT; ++it) {
+                int jj = min(j0 + it * 4 + g, k1 - 1);
+                const uint4* p = (const uint4*)(vcache + (long long)(jj % cache_len) * kvs + kh * AS_HD + c * 16);
+                uint4 w0 = p[0], w1 = p[1];
+                u32 w[8] = {w0.x, w0.y, w0.z, w0.w, w1.x, w1.y, w1.z, w1.w};
+                #pragma unroll
+                for (int h = 0; h < AS_G; ++h) {
+                    float pp = sc[it][h] <= -1e29f ? 0.0f : __expf(sc[it][h] - mn[h]);
+                    l[h] += pp;
+                    #pragma unroll
+                    for (int i = 0; i < 8; ++i) {
+                        acc[h][2 * i] += pp * h2f((u16)w[i]);
+                        acc[h][2 * i + 1] += pp * h2f((u16)(w[i] >> 16));
+                    }
+                }
+            }
         }
     }
-    if (warp < AS_G && lane == 0) {
-        part_ml[((long long)(h0 + warp) * nsplit + sp) * 2] = m;
-        part_ml[((long long)(h0 + warp) * nsplit + sp) * 2 + 1] = l;
-    }
+    // sum the 4 key slots (lanes c, c+8, c+16, c+24), then merge the 4 warps
     #pragma unroll
-    for (int h = 0; h < AS_G; ++h) part_acc[((long long)(h0 + h) * nsplit + sp) * AS_HD + tid] = acc[h];
+    for (int h = 0; h < AS_G; ++h) {
+        l[h] += __shfl_xor_sync(0xffffffffu, l[h], 8);
+        l[h] += __shfl_xor_sync(0xffffffffu, l[h], 16);
+        vsum[h] += __shfl_xor_sync(0xffffffffu, vsum[h], 8);
+        vsum[h] += __shfl_xor_sync(0xffffffffu, vsum[h], 16);
+        #pragma unroll
+        for (int i = 0; i < 16; ++i) {
+            float a = acc[h][i];
+            a += __shfl_xor_sync(0xffffffffu, a, 8);
+            a += __shfl_xor_sync(0xffffffffu, a, 16);
+            acc[h][i] = a - 8.0f * vsum[h];
+        }
+        if (g == 0) {
+            #pragma unroll
+            for (int i4 = 0; i4 < 4; ++i4)
+                *(float4*)&wacc[warp][h][c * 16 + 4 * i4] =
+                    make_float4(acc[h][4 * i4], acc[h][4 * i4 + 1], acc[h][4 * i4 + 2], acc[h][4 * i4 + 3]);
+        }
+        if (lane == 0) { wm[warp][h] = m[h]; wl[warp][h] = l[h]; }
+    }
+    __syncthreads();
+    // thread tid owns dim tid
+    #pragma unroll
+    for (int h = 0; h < AS_G; ++h) {
+        float M = fmaxf(fmaxf(wm[0][h], wm[1][h]), fmaxf(wm[2][h], wm[3][h]));
+        float L = 0.0f, o = 0.0f;
+        #pragma unroll
+        for (int w = 0; w < 4; ++w) {
+            float cw = __expf(wm[w][h] - M);
+            L += wl[w][h] * cw;
+            o += wacc[w][h][tid] * cw;
+        }
+        part_acc[((long long)(h0 + h) * nsplit + sp) * AS_HD + tid] = o;
+        if (tid == 0) {
+            part_ml[((long long)(h0 + h) * nsplit + sp) * 2] = M;
+            part_ml[((long long)(h0 + h) * nsplit + sp) * 2 + 1] = L;
+        }
+    }
 }
 
 // softcap the logits, then greedy (temp <= 0) or sample from softmax(logits / temp) with a counter-based RNG;
