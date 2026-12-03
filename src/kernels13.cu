@@ -102,6 +102,142 @@ __device__ __forceinline__ void deqi8(const u8* __restrict__ row, int g, signed 
     }
 }
 
+__device__ __forceinline__ u32 ldu16(const u8* p) { return *(const u16*)p; }  // p is 2-byte aligned
+// apply a byte sign mask (0xff = negative) to 4 positive int8: two's complement per byte, no carries (values >= 1)
+__device__ __forceinline__ u32 sgn4(u32 g, u32 m) { return (g ^ m) + (m & 0x01010101u); }
+__device__ __forceinline__ u32 prmt4(u32 a, u32 b, u32 sel) {
+    u32 r;
+    asm("prmt.b32 %0, %1, %2, %3;" : "=r"(r) : "r"(a), "r"(b), "r"(sel));
+    return r;
+}
+// 4 table lookups at once: x holds 4 indices 0..15 (one per byte), t[0..3] the 16-byte table
+__device__ __forceinline__ u32 lut16x4(u32 x, const u32* t) {
+    u32 y = x & 0x07070707u;
+    u32 sel = (y & 0x7u) | ((y >> 4) & 0x70u) | ((y >> 8) & 0x700u) | ((y >> 12) & 0x7000u);
+    u32 lo = prmt4(t[0], t[1], sel), hi = prmt4(t[2], t[3], sel);
+    u32 m = ((x >> 3) & 0x01010101u) * 0xffu;
+    return (hi & m) | (lo & ~m);
+}
+// deqi8 with the 8 int8 packed in an int2 (identical values); fast paths for the common expert types
+template <int T>
+__device__ __forceinline__ void deqi8p(const u8* __restrict__ row, int g, int2& v, float& sc) {
+    if constexpr (T == T_IQ3_XXS) {
+        const u8* b = row + (g >> 5) * 98;
+        int ib = (g & 31) >> 2, l = g & 3;
+        u32 a = ldu16(b + 66 + 4 * ib) | (ldu16(b + 68 + 4 * ib) << 16);
+        sc = h2f((u16)ldu16(b)) * (0.5f + (a >> 28)) * 0.5f;
+        u32 gi = ldu16(b + 2 + 8 * ib + 2 * l);
+        u32 g1 = __ldg(&IQ3XXS_GRID[gi & 0xff]), g2 = __ldg(&IQ3XXS_GRID[gi >> 8]);
+        u64 m = __ldg(&KSIGNS64[(a >> (7 * l)) & 127]);
+        v.x = (int)sgn4(g1, (u32)m);
+        v.y = (int)sgn4(g2, (u32)(m >> 32));
+    } else if constexpr (T == T_IQ2_XXS) {
+        const u8* b = row + (g >> 5) * 66;
+        int ib = (g & 31) >> 2, l = g & 3;
+        u32 a1 = ldu16(b + 6 + ib * 8) | (ldu16(b + 8 + ib * 8) << 16);
+        sc = h2f((u16)ldu16(b)) * (0.5f + (a1 >> 28)) * 0.25f;
+        int gi = b[2 + ib * 8 + l];
+        const u32* G = (const u32*)IQ2XXS_GRID;
+        u64 m = __ldg(&KSIGNS64[(a1 >> (7 * l)) & 127]);
+        v.x = (int)sgn4(__ldg(&G[2 * gi]), (u32)m);
+        v.y = (int)sgn4(__ldg(&G[2 * gi + 1]), (u32)(m >> 32));
+    } else if constexpr (T == T_IQ2_XS) {
+        const u8* b = row + (g >> 5) * 74;
+        int ib = (g & 31) >> 2, l = g & 3;
+        u32 qq = ldu16(b + 2 + 2 * (4 * ib + l));
+        sc = h2f((u16)ldu16(b)) * (0.5f + ((b[66 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
+        int gi = qq & 511;
+        const u32* G = (const u32*)IQ2XS_GRID;
+        u64 m = __ldg(&KSIGNS64[qq >> 9]);
+        v.x = (int)sgn4(__ldg(&G[2 * gi]), (u32)m);
+        v.y = (int)sgn4(__ldg(&G[2 * gi + 1]), (u32)(m >> 32));
+    } else if constexpr (T == T_IQ2_S) {
+        const u8* b = row + (g >> 5) * 82;
+        int ib = (g & 31) >> 2, l = g & 3;
+        sc = h2f((u16)ldu16(b)) * (0.5f + ((b[74 + ib] >> (4 * (l >> 1))) & 0xf)) * 0.25f;
+        int gi = b[2 + 4 * ib + l] | ((b[66 + ib] << (8 - 2 * l)) & 0x300);
+        const u32* G = (const u32*)IQ2S_GRID;
+        u64 m = __ldg(&BITS64[b[34 + 4 * ib + l]]);
+        v.x = (int)sgn4(__ldg(&G[2 * gi]), (u32)m);
+        v.y = (int)sgn4(__ldg(&G[2 * gi + 1]), (u32)(m >> 32));
+    } else if constexpr (T == T_NVFP4) {
+        const u8* b = row + (g >> 3) * 36;
+        int s4 = (g & 7) >> 1, half = g & 1;
+        sc = ue4m3(b[s4]);
+        const u32* qq = (const u32*)(b + 4 + s4 * 8);  // blocks of 36 bytes: 4-byte aligned
+        const u32* t = (const u32*)KVALUES_FP4;
+        u32 tt[4] = {__ldg(&t[0]), __ldg(&t[1]), __ldg(&t[2]), __ldg(&t[3])};
+        v.x = (int)lut16x4((qq[0] >> (4 * half)) & 0x0f0f0f0fu, tt);
+        v.y = (int)lut16x4((qq[1] >> (4 * half)) & 0x0f0f0f0fu, tt);
+    } else if constexpr (T == T_Q8_0) {
+        const u8* b = row + (g >> 2) * 34;
+        sc = h2f((u16)ldu16(b));
+        const u8* s = b + 2 + (g & 3) * 8;
+        v.x = (int)(ldu16(s) | (ldu16(s + 2) << 16));
+        v.y = (int)(ldu16(s + 4) | (ldu16(s + 6) << 16));
+    } else {
+        signed char q[8];
+        deqi8<T>(row, g, q, sc);
+        v.x = (q[0] & 0xff) | ((q[1] & 0xff) << 8) | ((q[2] & 0xff) << 16) | ((q[3] & 0xff) << 24);
+        v.y = (q[4] & 0xff) | ((q[5] & 0xff) << 8) | ((q[6] & 0xff) << 16) | ((q[7] & 0xff) << 24);
+    }
+}
+
+// Two-phase expansion for software pipelining: rawq issues the global loads of a group (into registers, no use),
+// finq turns them into the packed int8 and the scale (same values as deqi8p). Types without a split path load
+// nothing in rawq and do all the work in finq.
+// raw words per group: kept small, two stages of them live in registers. IQ2_S has no split path: with it the
+// kernel was slower (more registers, fewer CTAs per SM), so it expands everything in finq.
+template <int T> struct QRawN { static constexpr int n = (T == T_NVFP4 || T == T_Q8_0) ? 3 : (T == T_IQ3_XXS) ? 2 : 1; };
+template <int T> struct QRawT { u32 x[QRawN<T>::n]; };
+template <int T>
+__device__ __forceinline__ void rawq(const u8* __restrict__ row, int g, QRawT<T>& r) {
+    if constexpr (T == T_IQ3_XXS) {
+        const u8* b = row + (g >> 5) * 98;
+        int ib = (g & 31) >> 2, l = g & 3;
+        r.x[0] = ldu16(b) | (ldu16(b + 2 + 8 * ib + 2 * l) << 16);  // d | grid indices
+        r.x[1] = ldu16(b + 66 + 4 * ib) | (ldu16(b + 68 + 4 * ib) << 16);
+    } else if constexpr (T == T_NVFP4) {
+        const u8* b = row + (g >> 3) * 36;
+        int s4 = (g & 7) >> 1;
+        r.x[0] = b[s4];
+        const u32* qq = (const u32*)(b + 4 + s4 * 8);
+        r.x[1] = qq[0];
+        r.x[2] = qq[1];
+    } else if constexpr (T == T_Q8_0) {
+        const u8* b = row + (g >> 2) * 34;
+        const u8* q = b + 2 + (g & 3) * 8;
+        r.x[0] = ldu16(b);
+        r.x[1] = ldu16(q) | (ldu16(q + 2) << 16);
+        r.x[2] = ldu16(q + 4) | (ldu16(q + 6) << 16);
+    }
+}
+template <int T>
+__device__ __forceinline__ void finq(const u8* __restrict__ row, int g, const QRawT<T>& r, int2& v, float& sc) {
+    if constexpr (T == T_IQ3_XXS) {
+        int l = g & 3;
+        u32 a = r.x[1];
+        sc = h2f((u16)r.x[0]) * (0.5f + (a >> 28)) * 0.5f;
+        u32 g1 = __ldg(&IQ3XXS_GRID[(r.x[0] >> 16) & 0xff]), g2 = __ldg(&IQ3XXS_GRID[r.x[0] >> 24]);
+        u64 m = __ldg(&KSIGNS64[(a >> (7 * l)) & 127]);
+        v.x = (int)sgn4(g1, (u32)m);
+        v.y = (int)sgn4(g2, (u32)(m >> 32));
+    } else if constexpr (T == T_NVFP4) {
+        int half = g & 1;
+        sc = ue4m3((u8)r.x[0]);
+        const u32* t = (const u32*)KVALUES_FP4;
+        u32 tt[4] = {__ldg(&t[0]), __ldg(&t[1]), __ldg(&t[2]), __ldg(&t[3])};
+        v.x = (int)lut16x4((r.x[1] >> (4 * half)) & 0x0f0f0f0fu, tt);
+        v.y = (int)lut16x4((r.x[2] >> (4 * half)) & 0x0f0f0f0fu, tt);
+    } else if constexpr (T == T_Q8_0) {
+        sc = h2f((u16)r.x[0]);
+        v.x = (int)r.x[1];
+        v.y = (int)r.x[2];
+    } else {
+        deqi8p<T>(row, g, v, sc);
+    }
+}
+
 template <int T, int QBN>
 __device__ void gemmq_impl(const u8* __restrict__ W, long long mat_stride, int row_bytes, int rows, int cols,
                            const signed char* __restrict__ xq, const float* __restrict__ xd, int x_div,
@@ -145,46 +281,67 @@ __device__ void gemmq_impl(const u8* __restrict__ W, long long mat_stride, int r
         for (int j = 0; j < 4; ++j) acc[i][j] = 0.0f;
     __syncthreads();
     const int nkb = cols / QBK;  // callers guarantee cols % 64 == 0
-    auto load = [&](int kb, int st) {
-        // weights: QBM rows x 8 groups of 8; the iterations are independent, so their loads overlap
+    constexpr int NIT = QBM * (QBK / 8) / NTH;                 // weight groups per thread per step
+    constexpr int NXI = (QBN * (QBK / 4) + NTH - 1) / NTH;       // activation words per thread per step
+    // stage kb into registers: the global loads only (weights raw, activations as they are)
+    auto raw = [&](int kb, QRawT<T>* R, int* XR, float& XS) {
         #pragma unroll
-        for (int it = 0; it < QBM * (QBK / 8) / NTH; ++it) {
+        for (int it = 0; it < NIT; ++it) {
             int gi = threadIdx.x + it * NTH;
             int rr = gi / (QBK / 8), gg = gi % (QBK / 8), r = r0 + rr;
-            signed char q[8];
-            float sc = 0.0f;
-            if (r < rows) deqi8<T>(Wm + (long long)r * row_bytes, kb * (QBK / 8) + gg, q, sc);
-            else {
-                #pragma unroll
-                for (int j = 0; j < 8; ++j) q[j] = 0;
+            if (r < rows) rawq<T>(Wm + (long long)r * row_bytes, kb * (QBK / 8) + gg, R[it]);
+        }
+        #pragma unroll
+        for (int it = 0; it < NXI; ++it) {
+            int i = threadIdx.x + it * NTH;
+            XR[it] = 0;
+            if (i < QBN * (QBK / 4)) {
+                int c = i / (QBK / 4), wd = i % (QBK / 4), a = arow[c];
+                if (a >= 0) XR[it] = __ldg((const int*)(xq + (long long)(a / x_div) * cols + kb * QBK) + wd);
             }
-            int2 v;
-            v.x = (q[0] & 0xff) | ((q[1] & 0xff) << 8) | ((q[2] & 0xff) << 16) | ((q[3] & 0xff) << 24);
-            v.y = (q[4] & 0xff) | ((q[5] & 0xff) << 8) | ((q[6] & 0xff) << 16) | ((q[7] & 0xff) << 24);
+        }
+        XS = 0.0f;
+        if (threadIdx.x < QBN * (QBK / 32)) {
+            int c = threadIdx.x / (QBK / 32), h = threadIdx.x % (QBK / 32), a = arow[c];
+            if (a >= 0) XS = __ldg(&xd[(long long)(a / x_div) * (cols / 32) + kb * (QBK / 32) + h]);
+        }
+    };
+    // expand stage kb from registers into shared buffer st
+    auto store = [&](int kb, int st, const QRawT<T>* R, const int* XR, float XS) {
+        #pragma unroll
+        for (int it = 0; it < NIT; ++it) {
+            int gi = threadIdx.x + it * NTH;
+            int rr = gi / (QBK / 8), gg = gi % (QBK / 8), r = r0 + rr;
+            float sc = 0.0f;
+            int2 v = make_int2(0, 0);
+            if (r < rows) finq<T>(Wm + (long long)r * row_bytes, kb * (QBK / 8) + gg, R[it], v, sc);
             *(int2*)&Ws[st][rr * QSTR + gg * 8] = v;
             if ((gg & 1) == 0) Wsc[st][rr][gg >> 1] = sc;
         }
-        // activations: QBN rows x 64 int8 (16 words per row)
         #pragma unroll
-        for (int it = 0; it < (QBN * (QBK / 4) + NTH - 1) / NTH; ++it) {
+        for (int it = 0; it < NXI; ++it) {
             int i = threadIdx.x + it * NTH;
             if (i < QBN * (QBK / 4)) {
-                int c = i / (QBK / 4), wd = i % (QBK / 4), a = arow[c];
-                int v = 0;
-                if (a >= 0) v = __ldg((const int*)(xq + (long long)(a / x_div) * cols + kb * QBK) + wd);
-                *(int*)&Xs[st][c * QSTR + wd * 4] = v;
+                int c = i / (QBK / 4), wd = i % (QBK / 4);
+                *(int*)&Xs[st][c * QSTR + wd * 4] = XR[it];
             }
         }
         if (threadIdx.x < QBN * (QBK / 32)) {
-            int c = threadIdx.x / (QBK / 32), h = threadIdx.x % (QBK / 32), a = arow[c];
-            Xsc[st][c][h] = a >= 0 ? __ldg(&xd[(long long)(a / x_div) * (cols / 32) + kb * (QBK / 32) + h]) : 0.0f;
+            int c = threadIdx.x / (QBK / 32), h = threadIdx.x % (QBK / 32);
+            Xsc[st][c][h] = XS;
         }
     };
-    load(0, 0);
+    // pipeline: the raw loads of step kb + 2 are in flight while step kb multiplies and step kb + 1 expands
+    QRawT<T> R1[NIT], R2[NIT];
+    int X1[NXI], X2[NXI];
+    float S1, S2;
+    raw(0, R1, X1, S1);
+    store(0, 0, R1, X1, S1);
+    if (nkb > 1) raw(1, R1, X1, S1);
     __syncthreads();
     for (int kb = 0; kb < nkb; ++kb) {
         const int st = kb & 1;
-        if (kb + 1 < nkb) load(kb + 1, st ^ 1);
+        if (kb + 2 < nkb) raw(kb + 2, R2, X2, S2);
         const int wr = warp * 16;
         // types with one scale per 32 values: one k32 product per scale; the others: k16
         constexpr bool SC32 = T == T_Q8_0 || T == T_IQ2_XXS || T == T_IQ3_XXS || T == T_IQ4_NL || T == T_IQ4_XS || T == T_Q2_0;
@@ -231,6 +388,12 @@ __device__ void gemmq_impl(const u8* __restrict__ W, long long mat_stride, int r
                 }
             }
         }
+        if (kb + 1 < nkb) store(kb + 1, st ^ 1, R1, X1, S1);
+        #pragma unroll
+        for (int it = 0; it < NIT; ++it) R1[it] = R2[it];
+        #pragma unroll
+        for (int it = 0; it < NXI; ++it) X1[it] = X2[it];
+        S1 = S2;
         __syncthreads();
     }
     #pragma unroll
