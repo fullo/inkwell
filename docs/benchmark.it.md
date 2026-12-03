@@ -80,6 +80,48 @@ Stessi file, stessa scheda, token/s. Tutti e due con KV q8 (la KV mista predefin
 
 Le versioni prima della 0.4 leggevano i prompt a circa metà della velocità mostrata qui. Una versione precedente di questa pagina diceva che Inkwell leggeva i prompt 6 volte più in fretta di llama.cpp: quel confronto (78 token/s per llama.cpp) non era misurato con `llama-bench` sulla GPU ed era sbagliato.
 
+## Contesto lungo: Inkwell e llama.cpp
+
+![Inkwell e llama.cpp con un contesto lungo](longctx.png)
+
+Stesso file (UD-IQ3_XXS), stessa scheda, flash attention attiva per llama.cpp (versione di Unsloth b12858, CUDA 13).
+
+| una RTX 5060 Ti 16 GB, stesso file IQ3_XXS | Inkwell | llama.cpp |
+|---|---|---|
+| memoria della conversazione | mista: ultimi 8K token a 8 bit, i più vecchi a 4 bit; la qualità degli 8 bit (ΔNLL +0,0005) nello spazio dei 4 bit | un solo formato per tutto il testo: 8 bit (+0,0004) o 4 bit (+0,0017) |
+| 256K token di contesto | ci stanno, 27 token/s | memoria a 4 bit: ci stanno, 32 token/s; a 8 bit: non ci stanno, 3,8 token/s |
+| contesto massimo | circa 300K token tutti in VRAM; oltre, gli esperti passano in RAM e continua a funzionare (provato a 393K) | almeno 327K token con memoria a 4 bit; a 393K non parte con tutti i layer sulla GPU |
+| ago nel pagliaio, da 32K a 256K | 7 su 7 | 6 su 7 (una risposta ha finito i token mentre ragionava) |
+| un libro da 128K token dopo un riavvio | 3,4 s, in automatico (cache su disco) | 4,5 s con salvataggio e ripristino manuale dello slot, 126 s altrimenti |
+| pesi precisi (NVFP4 ufficiale), 32K | 39 token/s | 32 token/s |
+| velocità pura su IQ3_XXS | più lento: prompt circa 1,7 volte, generazione del 10-20% | più veloce |
+
+- **Velocità** (`llama-bench -p N` per il prompt, `-d N -n 128` per la generazione; Inkwell `matrix`, memoria mista):
+
+  | contesto | llama.cpp memoria a 8 bit | llama.cpp memoria a 4 bit | Inkwell memoria mista |
+  |---|---|---|---|
+  | 32K | 1.442 / 56,2 | 1.515 / 59,4 | 897 / 55,6 |
+  | 128K | 1.040 / 41,9 | 1.127 / 43,2 | 607 / 36,7 |
+  | 256K | 60 / 3,8 | 836 / 31,7 | 460 / 26,7 |
+
+  prompt / generazione in token/s. A 256K la memoria a 8 bit di llama.cpp non sta più nella scheda e finisce nella
+  memoria di sistema: prompt e generazione rallentano più di dieci volte.
+- **Qualità della memoria**: il costo di ogni formato, misurato da Inkwell su 48K token rispetto alla memoria a 16
+  bit: 8 bit +0,0004, mista +0,0005, 4 bit +0,0017 nat per token. Il q4_0 di llama.cpp è lo stesso formato a 4 bit
+  (gruppi di 32 valori con una scala a 16 bit). Con la memoria di 256K token in circa 2,4 GB, Inkwell tiene la
+  qualità degli 8 bit; llama.cpp deve scegliere tra 8 bit che non ci stanno e 4 bit che costano il triplo.
+- **Ago nel pagliaio**: un numero nascosto al 10%, 50% e 90% di un testo fatto di codice e documentazione, chiesto
+  alla fine, gli stessi testi per i due motori (`reasoning_effort: low`, 600 token per rispondere). Inkwell l'ha
+  trovato 7 volte su 7; llama.cpp 6 su 7: a 128K, profondità 50%, ha speso i suoi 600 token chiedendosi se la
+  domanda fosse lecita.
+- **Ripresa**: un prompt da 128K token, poi una seconda domanda dopo aver riavviato il server. Inkwell salva lo stato
+  su disco da solo (2,4 GB) e l'ha ricaricato in 0,56 s (3,4 s per tutta la risposta). llama.cpp può fare lo stesso
+  con chiamate esplicite (`/slots/0?action=save` e `restore`, 1,4 GB, 3,5 s per salvare, 1,6 s per ripristinare,
+  4,5 s in tutto); senza, rilegge il prompt (126 s).
+- **Contesto massimo**: llama.cpp con memoria a 4 bit parte con 327.680 token e rifiuta 393.216 con tutti i layer
+  sulla GPU. Inkwell tiene tutto in VRAM fino a circa 300K token, poi sposta alcuni esperti in RAM (0,5 GB a 327K,
+  1 GB a 393K) e continua a funzionare, più lento.
+
 ## Cosa abbiamo provato da llama.cpp
 
 Per ridurre il distacco nella lettura dei prompt abbiamo provato una alla volta queste tecniche di llama.cpp, sulla

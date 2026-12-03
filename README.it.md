@@ -1,26 +1,62 @@
 # Inkwell
 
-**Un motore di inferenza in Rust + CUDA, scritto da zero, per i modelli GGUF di [Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini) su una singola GPU consumer.**
+**Leggere un libro intero o un intero codice con un modello locale, su una scheda video da 16 GB, e avere
+risposte il più vicine possibile al modello completo.**
 
 *[Read in English](README.md)*
+
+## Perché esiste Inkwell
+
+I modelli locali sono ormai abbastanza bravi da lavorare su materiale vero: un libro di 300 pagine per un corso, i
+sorgenti di un'applicazione, una specifica lunga. La parte difficile non è il modello, è la memoria. Per rispondere
+bene su un libro il modello deve tenerlo tutto in mente insieme, e su una scheda consumer non c'è mai spazio
+abbastanza per il modello e per tutto quel testo. La via d'uscita solita è rimpicciolire qualcosa: un modello più
+compresso, una finestra più corta, o il documento dato a pezzi uno alla volta. Ognuna di queste scelte fa tirare a
+indovinare il modello, ed è da lì che nascono le allucinazioni.
+
+Inkwell è un motore di inferenza costruito per questo solo lavoro, per un solo modello
+([Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) su una sola classe di schede (NVIDIA RTX
+50, 16 GB). La sua regola è spendere la memoria dove costa meno qualità:
+
+- **tenere i pesi nel formato in cui il modello è stato pubblicato** (NVFP4) quando la conversazione ci sta, così
+  le risposte sono quelle del modello originale;
+- **comprimere la memoria della conversazione prima dei pesi**: gli ultimi 8.192 token restano a 8 bit, i più
+  vecchi passano a 4 bit, e solo 8 delle 48 visite di layer che guardano tutto il testo lo conservano;
+- **non rileggere mai due volte lo stesso libro**: lo stato dopo un prompt lungo si salva su disco e si ricarica in
+  circa un secondo;
+- **cambiare pesi da solo** solo quando una conversazione non ci sta più, e spiegare agli harness come tenere i
+  prompt riutilizzabili.
+
+### Cosa si ottiene, sulla stessa scheda e con lo stesso file di llama.cpp
+
+![Inkwell e llama.cpp con un contesto lungo](docs/longctx.png)
+
+| una RTX 5060 Ti 16 GB, stesso file IQ3_XXS | Inkwell | llama.cpp |
+|---|---|---|
+| memoria della conversazione | mista: ultimi 8K token a 8 bit, i più vecchi a 4 bit; la qualità degli 8 bit (ΔNLL +0,0005) nello spazio dei 4 bit | un solo formato per tutto il testo: 8 bit (+0,0004) o 4 bit (+0,0017) |
+| 256K token di contesto | ci stanno, 27 token/s | memoria a 4 bit: ci stanno, 32 token/s; a 8 bit: non ci stanno, 3,8 token/s |
+| contesto massimo | circa 300K token tutti in VRAM; oltre, gli esperti passano in RAM e continua a funzionare (provato a 393K) | almeno 327K token con memoria a 4 bit; a 393K non parte con tutti i layer sulla GPU |
+| ago nel pagliaio, da 32K a 256K | 7 su 7 | 6 su 7 (una risposta ha finito i token mentre ragionava) |
+| un libro da 128K token dopo un riavvio | 3,4 s, in automatico (cache su disco) | 4,5 s con salvataggio e ripristino manuale dello slot, 126 s altrimenti |
+| pesi precisi (NVFP4 ufficiale), 32K | 39 token/s | 32 token/s |
+| velocità pura su IQ3_XXS | più lento: prompt circa 1,7 volte, generazione del 10-20% | più veloce |
+
+Il confronto completo, compresi i punti in cui llama.cpp è più veloce, è in
+[docs/benchmark.it.md](docs/benchmark.it.md#contesto-lungo-inkwell-e-llamacpp).
 
 > Inkwell è un progetto indipendente: non è affiliato né approvato da Thinking Machines (autori di Inkling) né da
 > Unsloth (autori delle quantizzazioni GGUF che esegue). È stato scritto e misurato su una macchina precisa:
 > AMD Ryzen 5 3600, 48 GB di RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
 
-![Inkwell e llama.cpp sugli stessi file](docs/speed_vs_llamacpp.png)
+## In sintesi
 
-Con lo stesso file quantizzato e la stessa scheda, Inkwell:
-
-- genera veloce quanto llama.cpp sui file più piccoli e **circa il 25% più in fretta in modalità precisa** (39 contro
-  32 token/s sul file NVFP4 ufficiale con 32K token in memoria); sui file più piccoli llama.cpp legge ancora i
-  prompt circa 1,7 volte più in fretta;
-- tiene **256K token** di contesto in 16 GB;
-- ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit;
+- tiene **fino a circa 300K token** di contesto in 16 GB, con il richiamo verificato da test "ago nel pagliaio";
+- ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit, ed è circa il 25% più
+  veloce di llama.cpp su quel file (39 contro 32 token/s con 32K token in memoria);
+- sui file più piccoli llama.cpp è più veloce in velocità pura: legge i prompt circa 1,7 volte più in fretta e
+  genera l'8-16% più veloce con un contesto lungo ([dettagli](docs/benchmark.it.md#inkwell-e-llamacpp));
 - ha una modalità ultra-veloce per le **schede da 12 GB** (meno di 10 GB di VRAM con 32K token di contesto);
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti per il codice e Claude Code.
-
-I numeri completi sono in [docs/benchmark.it.md](docs/benchmark.it.md).
 
 ## Indice
 
