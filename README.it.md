@@ -29,9 +29,17 @@ Inkwell è un motore di inferenza costruito per questo solo lavoro, per un solo 
 
 ### Cosa si ottiene, sulla stessa scheda e con lo stesso file di llama.cpp
 
-<!--LC:CHART-->
+![Inkwell e llama.cpp con un contesto lungo](docs/longctx.png)
 
-<!--LC:TABLE-->
+| una RTX 5060 Ti 16 GB, stesso file IQ3_XXS | Inkwell | llama.cpp |
+|---|---|---|
+| memoria della conversazione | mista: ultimi 8K token a 8 bit, i più vecchi a 4 bit; la qualità degli 8 bit (ΔNLL +0,0005) nello spazio dei 4 bit | un solo formato per tutto il testo: 8 bit (+0,0004) o 4 bit (+0,0017) |
+| 256K token di contesto | ci stanno, 27 token/s | memoria a 4 bit: ci stanno, 32 token/s; a 8 bit: non ci stanno, 3,8 token/s |
+| contesto massimo | circa 300K token tutti in VRAM; oltre, gli esperti passano in RAM e continua a funzionare (provato a 393K) | almeno 327K token con memoria a 4 bit; a 393K non parte con tutti i layer sulla GPU |
+| ago nel pagliaio, da 32K a 256K | 7 su 7 | 6 su 7 (una risposta ha finito i token mentre ragionava) |
+| un libro da 128K token dopo un riavvio | 3,4 s, in automatico (cache su disco) | 4,5 s con salvataggio e ripristino manuale dello slot, 126 s altrimenti |
+| pesi precisi (NVFP4 ufficiale), 32K | 39 token/s | 32 token/s |
+| velocità pura su IQ3_XXS | più lento: prompt circa 1,7 volte, generazione del 10-20% | più veloce |
 
 Il confronto completo, compresi i punti in cui llama.cpp è più veloce, è in
 [docs/benchmark.it.md](docs/benchmark.it.md#contesto-lungo-inkwell-e-llamacpp).

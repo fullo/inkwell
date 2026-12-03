@@ -27,9 +27,17 @@ on one class of card (NVIDIA RTX 50, 16 GB). Its rule is to spend memory where i
 
 ### What that buys, on the same card and the same file as llama.cpp
 
-<!--LC:CHART-->
+![Inkwell and llama.cpp with a long context](docs/longctx.png)
 
-<!--LC:TABLE-->
+| one RTX 5060 Ti 16 GB, same IQ3_XXS file | Inkwell | llama.cpp |
+|---|---|---|
+| memory of the conversation | mixed: latest 8K tokens at 8 bits, older at 4 bits; the quality of 8 bits (ΔNLL +0.0005) in the space of 4 bits | one format for the whole text: 8 bits (+0.0004) or 4 bits (+0.0017) |
+| 256K tokens of context | fits, 27 tokens/s | 4-bit memory: fits, 32 tokens/s; 8-bit: does not fit, 3.8 tokens/s |
+| largest context | about 300K tokens all in VRAM; beyond, experts move to RAM and it keeps working (393K tested) | at least 327K tokens with 4-bit memory; 393K does not start with every layer on the GPU |
+| needle in a haystack, 32K to 256K | 7 of 7 | 6 of 7 (one answer ran out of tokens while reasoning) |
+| a 128K-token book after a restart | 3.4 s, automatic (disk cache) | 4.5 s with a manual slot save and restore, 126 s otherwise |
+| precise weights (official NVFP4), 32K | 39 tokens/s | 32 tokens/s |
+| raw speed on IQ3_XXS | slower: prompts about 1.7x, generation 10-20% | faster |
 
 The full comparison, including where llama.cpp is faster, is in
 [docs/benchmark.md](docs/benchmark.md#long-context-inkwell-and-llamacpp).
