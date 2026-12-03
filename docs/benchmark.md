@@ -23,6 +23,42 @@ numbers; the [profile endpoint](../README.md#for-harness-authors) lets a harness
 - **ΔNLL** is how much more "surprised" the model is by the real text than the reference, in nats per token. Lower
   is better; +0.001 means about 0.1% more perplexity, +0.02 about 2%.
 
+## What these numbers mean in a working day
+
+The tables on this page measure speed. In a real session what also counts is how often a text already read has to
+be read again, and what quality can be kept when the conversation is long. This calculation uses only numbers
+measured below, on the IQ3_XXS file and the same card; the assumptions are stated. The chart is regenerated with
+`python -I tools/plot_session.py docs/session.png`.
+
+![A day on a large codebase and the memory at 256K tokens](session.png)
+
+**Assumptions.** A day with Claude Code on a large codebase: the conversation grows to 131,072 tokens (128K), the
+model writes 24,000 tokens in all (for example 30 answers of about 800 tokens, reasoning included), and the session
+is resumed 3 times after a restart (after lunch, after a PC reboot, the next morning). For simplicity the speeds
+measured at 128K tokens are used for the whole day: the conversation is shorter earlier in the day, so the real times
+are a little lower for both engines.
+
+| | Inkwell (mixed memory) | llama.cpp (8-bit memory) | llama.cpp, slot saved by hand |
+|---|---|---|---|
+| reading 128K tokens once | 131,072 / 607 = 216 s | 131,072 / 1,040 = 126 s | 126 s |
+| writing 24,000 tokens | 24,000 / 36.7 = 654 s | 24,000 / 41.9 = 573 s | 573 s |
+| 3 resumes | 3 × 3.4 = 10 s | 3 × 126 = 379 s | 3 × 4.5 = 14 s |
+| **total** | **880 s (14.7 min)** | **1,078 s (18.0 min)** | **713 s (11.9 min)** |
+
+- Without resumes llama.cpp finishes about 3 minutes earlier (171 s). Each resume saves Inkwell 123 s, so from the
+  second resume on Inkwell is ahead.
+- With a manual slot save before every shutdown, llama.cpp stays the quickest. That is an HTTP call specific to
+  llama-server: Claude Code and pi do not make it, and a crash skips it.
+- With 4-bit memory llama.cpp writes slightly faster (43.2 tokens/s at 128K) but the memory costs more quality
+  (ΔNLL +0.0017 against +0.0005).
+
+**Memory quality, in practice.** ΔNLL measures how much less sure the model becomes of the right word; +0.0017 is
+about 0.17% more perplexity, invisible in a single answer. For scale, compare it with the other costs measured here:
+going from 4-bit to 3-bit weights costs +0.0046, 4-bit memory about a third of that, mixed memory about a tenth,
+8-bit memory slightly less. At 256K tokens llama.cpp can have 8-bit memory only off the card (3.8 tokens/s writing,
+60 tokens/s reading: 73 minutes to read 256K tokens again, computed); Inkwell keeps that quality at 26.7 tokens/s
+(16% slower than llama.cpp's 4-bit memory, 31.7 tokens/s).
+
 ## The modes
 
 | mode | file | size | for |
