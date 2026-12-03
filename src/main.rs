@@ -629,7 +629,10 @@ fn main() -> Result<()> {
             let toks = tok.encode(&text);
             let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, before + 2048)?;
             eng.capture()?;
-            if before > 0 {
+            if before > 0 && std::env::var_os("INKWELL_FAKE_CTX").is_some() {
+                // timing only: jump to the position without filling the KV cache (its contents are garbage)
+                eng.set_pos(before)?;
+            } else if before > 0 {
                 eng.prefill(&toks[..before])?;
             }
             eng.profile_chunk(&toks[before..before + 512])?; // warm-up
@@ -637,9 +640,14 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some("profile") => {
+            // profile <model> [pos]: per-kernel times of one eager decode step at `pos` (KV contents are garbage)
             gpu::setup_cuda_path();
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
-            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            let pos: usize = args.get(3).map(|s| s.parse()).transpose()?.unwrap_or(0);
+            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, (pos + 2048).max(4096))?;
+            if pos > 0 {
+                eng.set_pos(pos)?;
+            }
             if std::env::var("INKWELL_KBENCH").is_ok() {
                 eng.kbench()?;
             } else {

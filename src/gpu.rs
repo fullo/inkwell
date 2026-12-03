@@ -35,6 +35,8 @@ mod prefill;
 pub mod kvdisk;
 pub use prefill::PT;
 const POOL: usize = 16;
+/// splits of the decode attention over the full-context layers (attn_split grid: kv heads x AS_SPLITS)
+const AS_SPLITS: usize = 72;
 /// shared memory of attn_flash_b: Q (48x129) K (32x129) V (32x128) S (48x33) R (48x16) M/L/C (3x48) floats
 const FLASH_SMEM: usize = (48 * 129 + 32 * 129 + 32 * 128 + 48 * 33 + 48 * 16 + 3 * 48) * 4;
 const QRPC: usize = 32;
@@ -1041,8 +1043,8 @@ impl Engine {
             xda: f(3 * nh.max(d) / 32)?,
             xsa: f(3 * nh.max(d) / 32)?,
             counter: alloc(4)?,
-            part_ml: f(cfg.n_head * 64 * 2)?,
-            part_acc: f(cfg.n_head * 64 * 128)?,
+            part_ml: f(cfg.n_head * AS_SPLITS * 2)?,
+            part_acc: f(cfg.n_head * AS_SPLITS * 128)?,
             rng: alloc(8)?,
             temp_d: f(1)?,
             lsbuf: f(3 * 96)?,
@@ -2191,10 +2193,10 @@ impl Engine {
                 ],
             )?;
         } else {
-            // keys per split: SWA windows in 8 splits, full layers in up to 32 splits of the context
-            let span = if l.swa { c.n_swa } else { self.max_ctx };
-            let nsplit = if l.swa { 8 } else { 32 };
-            let chunk = span.div_ceil(nsplit).next_multiple_of(32);
+            // the kernel divides the keys visible now among the splits; full layers use 72 splits = whole waves
+            // of 2 x 36 SMs (8 kv heads x 72 = 576 CTAs)
+            let nsplit = if l.swa { 8 } else { AS_SPLITS };
+            let chunk = 0usize;
             self.launch(
                 "attn_split",
                 (c.n_head_kv as u32, nsplit as u32),
