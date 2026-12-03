@@ -54,7 +54,13 @@ pub struct PBufs {
     cg: u64,
     ga: u64,
     fo: u64,
+    /// key-split partials of attn_tc_b: (m, l) and unnormalized outputs per split, token and head
+    pml: u64,
+    pacc: u64,
 }
+
+/// most key slices of one prefill attention launch (full layers)
+pub const ATTN_SPLITS: usize = 9;
 
 impl PBufs {
     pub fn new(stream: &Arc<CudaStream>, c: &Config) -> Result<Self> {
@@ -112,6 +118,8 @@ impl PBufs {
             cg: f(64)?,
             ga: f(d)?,
             fo: f(d)?,
+            pml: f(ATTN_SPLITS * c.n_head * 2)?,
+            pacc: f(ATTN_SPLITS * nh)?,
         })
     }
 }
@@ -524,12 +532,62 @@ impl Engine {
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
         let flash = !env_flag("INKWELL_ATTN_B_OLD");
         let tc = !env_flag("INKWELL_ATTN_NO_TC");
-        if flash {
+        if flash && tc {
+            // full layers: up to ATTN_SPLITS key slices (8 kv heads x 8 query tiles x 9 = 576 CTAs = 16 waves of
+            // 36 SMs); the kernel picks how many it uses from the position, and attn_tc_merge combines them
+            let zs = if l.swa { 1 } else { ATTN_SPLITS };
+            self.launch3(
+                "attn_tc_b",
+                (c.n_head_kv as u32, t.div_ceil(64) as u32, zs as u32),
+                384,
+                &[
+                    A::P(p.q),
+                    A::P(p.r),
+                    A::P(p.sinks),
+                    A::P(p.gate),
+                    A::P(s.kcache),
+                    A::P(s.vcache),
+                    A::P(l.rel_bias),
+                    A::P(self.b.pos),
+                    A::P(p.att),
+                    A::I(c.n_head as i32),
+                    A::I(c.n_head_kv as i32),
+                    A::I(c.n_rel as i32),
+                    A::I(extent as i32),
+                    A::I(if l.swa { c.n_swa as i32 } else { 0 }),
+                    A::I(s.cache_len as i32),
+                    A::F(1.0 / (c.head_dim as f32).sqrt()),
+                    A::P(s.kvd),
+                    A::I(t as i32),
+                    A::P(p.pml),
+                    A::P(p.pacc),
+                ],
+            )?;
+            if zs > 1 {
+                self.launch(
+                    "attn_tc_merge",
+                    (t as u32, c.n_head as u32),
+                    128,
+                    0,
+                    &[
+                        A::P(p.pml),
+                        A::P(p.pacc),
+                        A::P(p.sinks),
+                        A::P(p.gate),
+                        A::P(self.b.pos),
+                        A::P(p.att),
+                        A::I(c.n_head as i32),
+                        A::I(t as i32),
+                        A::I(zs as i32),
+                    ],
+                )?;
+            }
+        } else if flash {
             self.launch(
-                if tc { "attn_tc_b" } else { "attn_flash_b" },
-                (c.n_head_kv as u32, t.div_ceil(if tc { 32 } else { 16 }) as u32),
-                if tc { 192 } else { 128 },
-                if tc { 0 } else { FLASH_SMEM as u32 },
+                "attn_flash_b",
+                (c.n_head_kv as u32, t.div_ceil(16) as u32),
+                128,
+                FLASH_SMEM as u32,
                 &[
                     A::P(p.q),
                     A::P(p.r),

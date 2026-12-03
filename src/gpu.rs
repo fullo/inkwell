@@ -607,6 +607,7 @@ impl Engine {
             "nll_rows",
             "attn_flash_b",
             "attn_tc_b",
+            "attn_tc_merge",
             "lsamp1",
             "lsamp2",
             "lsamp3",
