@@ -33,7 +33,7 @@ const KERNELS13: &str = include_str!("kernels13.cu");
 mod prefill;
 #[path = "kvdisk.rs"]
 pub mod kvdisk;
-pub use prefill::PT;
+pub use prefill::{PT, PT_MAX};
 const POOL: usize = 16;
 /// splits of the decode attention over the full-context layers (attn_split grid: kv heads x AS_SPLITS)
 const AS_SPLITS: usize = 72;
@@ -389,6 +389,8 @@ pub struct Engine {
     slots: Vec<GSlot>,
     b: Bufs,
     pb: prefill::PBufs,
+    /// tokens per prefill chunk, chosen at startup (PT..=PT_MAX)
+    pub pt: usize,
     n_vocab_pad: usize,
     pub max_ctx: usize,
     graph: Option<CudaGraph>,
@@ -703,6 +705,7 @@ impl Engine {
         // kernels over PCIe. Prefill reads each weight once per chunk, so it barely notices.
         let kv_reserve: usize;
         let kv_per_tok: usize;
+        let pt: usize;
         let host_set: std::collections::HashSet<String> = {
             let kv_mode = KvMode::from_env();
             let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
@@ -711,13 +714,25 @@ impl Engine {
                 KvMode::Q8 => 2176,
                 KvMode::Q4 | KvMode::Mix(_) => 1152,
             } * n_full;
-            let ring = if let KvMode::Mix(r) = kv_mode { r.max(PT).min(max_ctx) * 2176 * n_full } else { 0 };
-            let swa_kv = (cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2)) * (cfg.n_swa + PT) * 4096;
-            let reserve = per_tok * max_ctx + ring + swa_kv + (1400 << 20);
-            kv_reserve = per_tok * max_ctx + ring + swa_kv;
-            kv_per_tok = per_tok;
             let (free, _) = ctx.mem_get_info()?;
             let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
+            let n_swa_slots = cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2);
+            // KV + buffers for a prefill chunk of `p` tokens: the prefill buffers grow by about 0.67 MB per token
+            // of chunk (measured: +1.28 GB from 512 to 2048, SWA rings included)
+            let reserve_for = |p: usize| {
+                let ring = if let KvMode::Mix(r) = kv_mode { r.max(p).min(max_ctx) * 2176 * n_full } else { 0 };
+                let swa_kv = n_swa_slots * (cfg.n_swa + p) * 4096;
+                let bufs = (1400usize << 20) + (p - PT) * (p > PT) as usize * 700_000;
+                (per_tok * max_ctx + ring + swa_kv, per_tok * max_ctx + ring + swa_kv + bufs)
+            };
+            // the largest chunk that keeps every weight in VRAM; INKWELL_PT forces one
+            pt = match std::env::var("INKWELL_PT").ok().and_then(|v| v.parse::<usize>().ok()) {
+                Some(p) => p.clamp(PT, PT_MAX) / 256 * 256,
+                None => [PT_MAX, 1024, PT].into_iter().find(|&p| total + reserve_for(p).1 <= free).unwrap_or(PT),
+            };
+            let (kv_r, reserve) = reserve_for(pt);
+            kv_reserve = kv_r;
+            kv_per_tok = per_tok;
             let mut set = std::collections::HashSet::new();
             let forced: Option<f64> = std::env::var("INKWELL_HOST_GB").ok().and_then(|v| v.parse().ok());
             let mut need = total + reserve;
@@ -954,7 +969,7 @@ impl Engine {
                 cfg.core_start + (s - cfg.n_phys) % n_core
             };
             let cache_len = if layers[phys].swa {
-                cfg.n_swa + PT
+                cfg.n_swa + pt
             } else {
                 max_ctx
             };
@@ -963,7 +978,7 @@ impl Engine {
                 KvMode::F16 => (0, 0),
                 KvMode::Q8 => (max_ctx, 0),
                 KvMode::Q4 => (0, max_ctx),
-                KvMode::Mix(r) => (r.max(PT).min(max_ctx), max_ctx),
+                KvMode::Mix(r) => (r.max(pt).min(max_ctx), max_ctx),
             };
             let quantized = !layers[phys].swa && (r8 > 0 || c4 > 0);
             let mut rows: Vec<(u64, usize)> = Vec::new();
@@ -1172,7 +1187,8 @@ impl Engine {
             l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
         }
         let qjob_lm = make_qjobs(vec![(output, b.xqa, b.xda, b.xsa, b.logits)])?;
-        let pb = prefill::PBufs::new(&stream, &cfg)?;
+        let pb = prefill::PBufs::new(&stream, &cfg, pt)?;
+        eprintln!("prefill chunk: {pt} tokens");
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
         eprintln!(
@@ -1201,6 +1217,7 @@ impl Engine {
             b,
             pb,
             max_ctx,
+            pt,
             graph: None,
             temp: 0.0,
             pdl: std::env::var_os("INKWELL_NO_PDL").is_none(),

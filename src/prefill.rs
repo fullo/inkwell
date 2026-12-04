@@ -4,8 +4,13 @@
 
 use super::*;
 
-/// Maximum tokens per prefill chunk (the SWA ring buffers hold n_swa + PT positions).
+/// Smallest prefill chunk: the engine picks its chunk (`Engine::pt`) at startup between PT and PT_MAX, the largest
+/// that fits next to the weights and the KV cache. The SWA ring buffers hold n_swa + pt positions.
 pub const PT: usize = 512;
+/// Largest prefill chunk: more tokens per chunk means each expert's weights are expanded for more tokens
+/// (about 1.17x faster prompts at 2048 than at 512, for about 1.3 GB more VRAM). InklingEngine reads prompts in
+/// 2048-token chunks too (crates/inkling-engine/src/prefill.rs, MIT).
+pub const PT_MAX: usize = 2048;
 
 pub struct PBufs {
     tok: u64,
@@ -63,15 +68,15 @@ pub struct PBufs {
 pub const ATTN_SPLITS: usize = 9;
 
 impl PBufs {
-    pub fn new(stream: &Arc<CudaStream>, c: &Config) -> Result<Self> {
+    pub fn new(stream: &Arc<CudaStream>, c: &Config, pt: usize) -> Result<Self> {
         let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
-        let f = |n: usize| alloc(4 * n * PT);
+        let f = |n: usize| alloc(4 * n * pt);
         let d = c.n_embd;
         let kvd = c.n_head_kv * c.head_dim;
         let nh = c.n_head * c.head_dim;
         let k = c.n_expert_used;
         Ok(PBufs {
-            tok: alloc(4 * PT)?,
+            tok: alloc(4 * pt)?,
             cur: f(d)?,
             pool: f(POOL * d)?,
             inbuf: f(3 * d)?,
@@ -109,9 +114,9 @@ impl PBufs {
             sxq: alloc(16 * 8 * 4608)?,
             // the largest GEMM input of a chunk: the expert down projections (k rows per token of n_ff_exp)
             // or the attention output (n_head * head_dim) or the controller input (2 * n_embd)
-            qx: alloc(PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
-            qxd: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
-            qxs: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
+            qx: alloc(pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
+            qxd: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
+            qxs: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
             sxd: alloc(4 * 16 * 8 * 144)?,
             sxs: alloc(4 * 16 * 8 * 144)?,
             cat: f(2 * d)?,
@@ -127,7 +132,6 @@ impl PBufs {
 impl Engine {
     fn pool_b(&self, i: usize, t: usize) -> u64 {
         self.pb.pool
-            + (i * PT * self.cfg.n_embd * 4) as u64 * 0
             + (i * t * self.cfg.n_embd * 4) as u64
     }
 
@@ -760,7 +764,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Run one chunk of t <= PT tokens at the current position. With `last`, finish with the logits and
+    /// Run one chunk of t <= pt tokens at the current position. With `last`, finish with the logits and
     /// the argmax of the last token (d_tok = next token, d_pos += t); otherwise d_pos += t.
     pub fn prefill_chunk(&self, toks: &[u32], last: bool) -> Result<()> {
         self.prefill_chunk_ex(toks, last, None)
@@ -770,7 +774,7 @@ impl Engine {
     /// for this chunk: every position gets its next-token NLL instead of sampling.
     pub fn prefill_chunk_ex(&self, toks: &[u32], last: bool, eval: Option<(u64, u64, u64, u64)>) -> Result<()> {
         let t = toks.len();
-        if t == 0 || t > PT {
+        if t == 0 || t > self.pt {
             bail!("bad chunk size {t}");
         }
         let c = &self.cfg;
@@ -1035,7 +1039,7 @@ impl Engine {
         unsafe { result::memcpy_htod_async(tgt, &targets, self.stream.cu_stream()) }?;
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             let off = (4 * i) as u64;
             self.prefill_chunk_ex(&toks[i..e], false, Some((lbuf, tgt + off, nll + off, am + off)))?;
             i = e;
@@ -1056,7 +1060,7 @@ impl Engine {
         let n = toks.len();
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             self.prefill_chunk(&toks[i..e], last && e == n)?;
             i = e;
         }
@@ -1068,7 +1072,7 @@ impl Engine {
         let n = toks.len();
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             self.prefill_chunk(&toks[i..e], e == n)?;
             i = e;
         }
