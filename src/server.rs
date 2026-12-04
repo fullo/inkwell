@@ -641,7 +641,9 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     let mut reason = "length";
     let room = eng.max_ctx - sess.cached.len() - 1;
     let mut tool_called = false;
-    let mut guard = job.loop_guard.map(LoopGuard::new);
+    // the thinking and the answer have a guard each; the answer needs twice the repeats, because a table or a list
+    // may repeat on purpose. Tool calls are not watched.
+    let mut guard = job.loop_guard.map(|c| (LoopGuard::new(c), LoopGuard::new(c.for_answer())));
     while n < job.max_tokens.min(room) {
         if job.cancel.load(Ordering::Relaxed) {
             reason = "cancelled";
@@ -670,15 +672,25 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let (ttx, trx) = channel();
         parser.push(next, &ttx);
         drop(ttx);
-        // the loop guard watches the thinking only: answers and tool calls may repeat on purpose (tables, lists)
-        if let Some(g) = &mut guard {
-            if parser.mode == 1 {
-                if g.push(next) {
-                    reason = "loop";
-                    eprintln!("loop guard: the thinking repeats itself, generation stopped after {n} tokens");
+        if let Some((think, answer)) = &mut guard {
+            let (fired, part) = match parser.mode {
+                1 => {
+                    answer.gap();
+                    (think.push(next), "thinking")
                 }
-            } else {
-                g.gap();
+                2 => {
+                    think.gap();
+                    (answer.push(next), "answer")
+                }
+                _ => {
+                    think.gap();
+                    answer.gap();
+                    (false, "")
+                }
+            };
+            if fired {
+                reason = "loop";
+                eprintln!("loop guard: the {part} repeats itself, generation stopped after {n} tokens");
             }
         }
         for ev in trx {
@@ -1040,7 +1052,7 @@ fn harness_hints() -> Value {
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
         "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
-        "Thinking loops: the thinking stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times); the answer then ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have', at a lower reasoning effort.",
+        "Loops: the generation stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times in the thinking, twice as many in the answer; tool calls are not watched); it ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have'; keep the reasoning effort, since changing it makes Inkwell read the whole prompt again.",
         "Side requests (a question about the conversation, a summary) that branch off and are then dropped are free: the state before the last message of every prompt is kept, so the next turn of the main conversation resumes from it (side_branches: true)."
     ])
 }

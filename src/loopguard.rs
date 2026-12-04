@@ -1,4 +1,5 @@
-//! Loop guard: stops a generation whose thinking keeps repeating itself.
+//! Loop guard: stops a generation that keeps repeating itself (in the thinking, or with twice the repeats in the
+//! answer).
 //!
 //! Inkling-2-Mini sometimes gets stuck in long reasoning loops (model card, "Repetitive reasoning"), especially
 //! while debugging code. The guard counts every run of `ngram` consecutive generated tokens; when one run has
@@ -26,6 +27,11 @@ impl Default for LoopConfig {
 }
 
 impl LoopConfig {
+    /// The guard of the answer: the same run, seen twice as many times (a table or a list may repeat on purpose).
+    pub fn for_answer(self) -> LoopConfig {
+        LoopConfig { ngram: self.ngram, repeats: self.repeats.saturating_mul(2) }
+    }
+
     /// "30:20" (ngram:repeats), "off" / "0" for no guard.
     pub fn parse(s: &str) -> Option<Option<LoopConfig>> {
         let s = s.trim();
@@ -74,6 +80,12 @@ impl LoopGuard {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn answer_needs_twice_the_repeats() {
+        let c = LoopConfig { ngram: 30, repeats: 20 };
+        assert_eq!(c.for_answer(), LoopConfig { ngram: 30, repeats: 40 });
+    }
 
     #[test]
     fn parse() {
