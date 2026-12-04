@@ -1,30 +1,34 @@
 """Draw docs/session.png: what the measured speeds and memory costs mean for a working session.
 
 Usage: python -I tools/plot_session.py docs/session.png
-Every input is a number measured in docs/benchmark.md (RTX 5060 Ti 16 GB, UD-IQ3_XXS, Inkwell 0.4,
-llama.cpp b12858). The two engines are compared with the memory (KV) at the same number of bits.
-The session totals are derived from the measurements with the assumptions written below.
+Every input is a number measured in docs/benchmark.md on 2026-12-04 (RTX 5060 Ti 16 GB, UD-IQ3_XXS, Inkwell 0.5,
+llama.cpp b12858 through llama-server). The two engines are compared with the memory (KV) at the same number of
+bits. The session totals are derived from the measurements with the assumptions written below.
 """
 import sys
 import matplotlib
 matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
-# --- measured (docs/benchmark.md, "Long context") at 128K tokens: prompt and generation tokens/s ---
+# --- measured at 128K tokens: prompt and generation tokens/s (Inkwell: inkwell matrix; llama.cpp: llama-server log) ---
 CTX = 131072
 SPEED = {  # (engine, bits): (prompt tokens/s, generation tokens/s)
-    ("Inkwell", 8): (625, 36.6), ("llama.cpp", 8): (1040, 41.9),
-    ("Inkwell", 4): (639, 38.6), ("llama.cpp", 4): (1127, 43.2),
+    ("Inkwell", 8): (907, 45.2), ("llama.cpp", 8): (1051, 41.8),
+    ("Inkwell", 4): (941, 52.1), ("llama.cpp", 4): (1028, 40.8),
 }
-# Answer after a restart, s. NOT yet measured bit for bit: Inkwell with its mixed memory,
-# llama.cpp with an unrecorded memory format. Drawn hatched.
-RESUME = {"Inkwell": 3.4, "llama.cpp": 126.2, "llama.cpp, slot saved by hand": 4.5}
+# One resume after a restart, s, server start included (measured, same number of bits).
+# llama.cpp "by hand": slot saved before the shutdown (6.4 s at 8 bits, 3.6 s at 4) + start + restore + answer.
+RESUME = {
+    ("Inkwell", 8): 9.3, ("llama.cpp", 8): 139.9, ("llama.cpp, slot saved by hand", 8): 6.4 + 16.1,
+    ("Inkwell", 4): 8.2, ("llama.cpp", 4): 139.6, ("llama.cpp, slot saved by hand", 4): 3.6 + 16.5,
+}
 # 256K tokens: (label, ΔNLL of the memory format, generation tokens/s, colour, marker)
 Q256 = [
     ("llama.cpp 8-bit (spills off the card)", 0.0004, 3.8, "#eba000", "s"),
-    ("llama.cpp 4-bit", 0.0017, 31.7, "#e8683a", "s"),
-    ("Inkwell 4-bit", 0.0017, 27.1, "#e8683a", "o"),
-    ("Inkwell mixed 8/4-bit (Inkwell only)", 0.0005, 26.7, "#2a78d6", "o"),
+    ("Inkwell 8-bit (2 GB of weights in RAM)", 0.0004, 26.4, "#eba000", "o"),
+    ("llama.cpp 4-bit", 0.0017, 30.7, "#e8683a", "s"),
+    ("Inkwell 4-bit", 0.0017, 42.7, "#e8683a", "o"),
+    ("Inkwell mixed 8/4-bit (Inkwell only)", 0.0005, 38.8, "#2a78d6", "o"),
 ]
 
 # --- assumptions for one day of work (stated in the docs) ---
@@ -33,11 +37,10 @@ RESUMES = 3          # after lunch, after a reboot, the next morning
 
 rows = []
 for bits in (8, 4):
-    for name, resume_key in (("Inkwell", "Inkwell"), ("llama.cpp", "llama.cpp"),
-                             ("llama.cpp, slot\nsaved by hand", "llama.cpp, slot saved by hand")):
+    for name in ("Inkwell", "llama.cpp", "llama.cpp, slot\nsaved by hand"):
         engine = name.split(",")[0]
         pre, gen = SPEED[(engine, bits)]
-        rows.append((f"{name}, {bits}-bit", (CTX / pre, GENERATED / gen, RESUMES * RESUME[resume_key])))
+        rows.append((f"{name}, {bits}-bit", (CTX / pre, GENERATED / gen, RESUMES * RESUME[(name.replace(chr(10), " "), bits)])))
 
 plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
 fig, (a, b) = plt.subplots(1, 2, figsize=(16, 6), gridspec_kw={"width_ratios": [1.35, 1]})
@@ -45,14 +48,13 @@ fig.patch.set_facecolor("#fafaf8")
 for ax in (a, b):
     ax.set_facecolor("#fafaf8")
 
-parts = [("reading the code once", "#9aa5b1", None), ("writing answers", "#5b8def", None),
-         (f"{RESUMES} resumes after a restart (not yet measured bit for bit)", "#e8683a", "//")]
+parts = [("reading the code once", "#9aa5b1"), ("writing answers", "#5b8def"),
+         (f"{RESUMES} resumes after a restart", "#e8683a")]
 y = [7, 6, 5, 3, 2, 1]
 for yi, (name, secs) in zip(y, rows):
     left = 0
-    for (lab, col, hatch), s in zip(parts, secs):
-        a.barh(yi, s / 60, left=left, color=col, hatch=hatch, edgecolor="white" if hatch else None,
-               height=0.7, label=lab if yi == y[0] else None)
+    for (lab, col), s in zip(parts, secs):
+        a.barh(yi, s / 60, left=left, color=col, height=0.7, label=lab if yi == y[0] else None)
         left += s / 60
     a.text(left + 0.2, yi, f"{left:.1f} min", va="center")
 a.set_yticks(y, [r[0] for r in rows])
@@ -68,17 +70,17 @@ a.set_title("One day with Claude Code on a codebase that fills 128K tokens", loc
 
 for lab, dnll, gen, col, mk in Q256:
     b.scatter(dnll, gen, s=150, color=col, marker=mk, zorder=3)
-    dy = {"Inkwell 4-bit": -10, "llama.cpp 4-bit": 8, "Inkwell mixed 8/4-bit (Inkwell only)": -16}.get(lab, 0)
-    b.annotate(f"{lab}: {gen:g} tokens/s", (dnll, gen), xytext=(-10 if "mixed" in lab else 10, dy), textcoords="offset points",
+    dy = {"Inkwell 4-bit": 8, "llama.cpp 4-bit": -8, "Inkwell 8-bit (2 GB of weights in RAM)": 0,
+          "Inkwell mixed 8/4-bit (Inkwell only)": 0}.get(lab, 0)
+    b.annotate(f"{lab}: {gen:g} tokens/s", (dnll, gen), xytext=(10, dy), textcoords="offset points",
                fontsize=9.5, va="center", ha="left")
 b.set_xlim(0, 0.0034)
-b.set_ylim(0, 40)
+b.set_ylim(0, 50)
 b.set_xlabel("cost of the memory format in quality (ΔNLL, lower is better)")
 b.set_ylabel("writing speed with 256K in memory (tokens/s)")
 b.grid(color="#e4e4e4")
 b.set_axisbelow(True)
-b.text(0.00005, 37.5, "squares: llama.cpp   circles: Inkwell\nInkwell 8-bit at 256K: not measured yet",
-       fontsize=9.5, color="#555", va="top")
+b.text(0.00005, 48, "squares: llama.cpp   circles: Inkwell", fontsize=9.5, color="#555", va="top")
 b.set_title("256K tokens: each memory format, both engines", loc="left")
 
 fig.tight_layout()
