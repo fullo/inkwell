@@ -1968,9 +1968,28 @@ impl Engine {
         w: [u64; 3],
         outn: u64,
     ) -> Result<()> {
+        self.mix2c(blocks, cur, queries, nq, out, w, outn, None)
+    }
+
+    /// mix2 with the short convolution that writes `cur` done first in the same kernel:
+    /// conv = (x, weights, hist, residual or 0)
+    #[allow(clippy::too_many_arguments)]
+    fn mix2c(
+        &self,
+        blocks: &[usize],
+        cur: u64,
+        queries: u64,
+        nq: usize,
+        out: u64,
+        w: [u64; 3],
+        outn: u64,
+        conv: Option<(u64, u64, u64, u64)>,
+    ) -> Result<()> {
         if blocks.len() > 5 {
             bail!("too many blocks for mix");
         }
+        let (cx, cw, ch, cr) = conv.unwrap_or((0, 0, 0, 0));
+        let cdiv = ((self.cfg.n_conv + 1) as f32).sqrt();
         let mut idx = [0i32; 6];
         for (i, &b) in blocks.iter().enumerate() {
             idx[i] = b as i32;
@@ -1989,6 +2008,11 @@ impl Engine {
             A::P(w[2]),
             A::F(self.cfg.eps),
             A::P(outn),
+            A::P(cx),
+            A::P(cw),
+            A::P(ch),
+            A::P(cr),
+            A::F(cdiv),
         ]);
         self.launch("mix2", (1, 1), 1024, 0, &args)
     }
@@ -2288,26 +2312,25 @@ impl Engine {
         } else {
             self.mv(&l.wo, b.att, b.ao)?;
         }
-        // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds
-        if ip % c.block == 0 {
+        // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds;
+        // the convolution runs inside mix2 (INKWELL_CONV_SEP=1: its own kernel)
+        let resid = if ip % c.block == 0 {
             let p = *pool_next;
             *pool_next += 1;
             self.copy(b.cur, self.pool(p), d)?;
             blocks.push(p);
-            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, 0, b.ffn_inp, d)?;
+            0
         } else {
-            self.conv(
-                b.ao,
-                l.attn_post_conv,
-                None,
-                s.hist_attn,
-                b.cur,
-                b.ffn_inp,
-                d,
-            )?;
-        }
+            b.cur
+        };
+        let cv = if env_flag("INKWELL_CONV_SEP") {
+            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, resid, b.ffn_inp, d)?;
+            None
+        } else {
+            Some((b.ao, l.attn_post_conv, s.hist_attn, resid))
+        };
         match msgs {
-            None => self.mix2(
+            None => self.mix2c(
                 blocks,
                 b.ffn_inp,
                 l.ffn_res_query,
@@ -2315,9 +2338,10 @@ impl Engine {
                 b.x,
                 [l.ffn_norm, 0, 0],
                 b.xn,
+                cv,
             )?,
             Some(lp) => {
-                self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0)?;
+                self.mix2c(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0, cv)?;
                 self.control2(lp, 3, &[b.x], &[b.ctlout])?;
                 self.rmsnorm(b.ctlout, l.ffn_norm, b.xn, d, 1)?;
             }
@@ -2341,6 +2365,8 @@ impl Engine {
                 A::F(c.expert_w_scale),
                 A::I(d as i32),
                 A::P(b.counter),
+                A::P(b.xq),
+                A::P(b.xd),
             ],
         )?;
         self.trace_route(slot)?;
@@ -2380,13 +2406,7 @@ impl Engine {
         // experts of other types (e.g. a fine-tuned GGUF exported as Q4_K_M): the float GEMV path
         let gu_int = !q8_name(l.gate_up.ty)?.is_empty();
         let dn_int = !q8_name(l.down.ty)?.is_empty();
-        self.launch(
-            "quant_q8",
-            (1, 1),
-            256,
-            0,
-            &[A::P(b.xn), A::P(b.xq), A::P(b.xd), A::I(d as i32)],
-        )?;
+        // (xn quantized into xq by router_topk)
         let gt = &l.gate_up;
         if !gu_int {
             self.gemv(gt, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;

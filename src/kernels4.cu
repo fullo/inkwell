@@ -150,10 +150,20 @@ extern "C" __global__ void gemv_qmulti(const QJob* jobs, int njobs, int rpc) {
 // MoE router (F32 [n_exp][n]) and top-k in one launch: one CTA per expert row, the last CTA to finish
 // does the selection. counter must start at 0; the last CTA resets it.
 extern "C" __global__ void router_topk(const float* W, const float* x, float* logits, const float* bias, int* ids,
-                                       float* weights, int n_exp, int k, float wscale, int n, unsigned* counter) {
+                                       float* weights, int n_exp, int k, float wscale, int n, unsigned* counter,
+                                       signed char* xq, float* xd) {
     __shared__ float red[32];
     __shared__ bool last;
     int e = blockIdx.x;
+    if (xq && threadIdx.x < 32) {
+        // x quantized for the experts (as quant_q8), one group of 32 per CTA: saves a launch
+        for (int b = e; b < n / 32; b += gridDim.x) {
+            float v = x[b * 32 + threadIdx.x];
+            float d = warp_max(fabsf(v)) / 127.0f;
+            xq[b * 32 + threadIdx.x] = (signed char)(d > 0.0f ? __float2int_rn(v / d) : 0);
+            if (threadIdx.x == 0) xd[b] = d;
+        }
+    }
     const float4* w4 = (const float4*)(W + (long long)e * n);
     const float4* x4 = (const float4*)x;
     float acc = 0.0f;
