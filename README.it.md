@@ -558,6 +558,8 @@ Opzioni di `serve`:
 | `--ctx-ultra-fast` | quello che ci sta, al massimo 262144 | contesto della modalità ultra-veloce |
 | `--kv` | `mix` | formato della KV: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | livello di ragionamento predefinito: `none`, `minimal`, `low`, `medium`, `high`, `max` o 0-0,99 |
+| `--max-tokens` | `32768` | lunghezza della risposta quando la richiesta non indica `max_tokens` (prima: tutto il contesto) |
+| `--loop-guard` | `30:20` | ferma la generazione quando una sequenza di 30 token è tornata 20 volte nel ragionamento, o 40 volte nella risposta (`off` lo spegne); per singola richiesta: `inkwell_loop_guard` |
 | `--kv-cache-dir` | `kvcache` | cartella della cache della KV su disco |
 | `--kv-cache-gb` | `40` | spazio massimo della cache (si cancellano prima i file usati meno di recente); `0` la disattiva |
 | `--kv-cache-min` | `8192` | i prompt più corti non vengono salvati |
