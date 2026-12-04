@@ -209,9 +209,10 @@ paper but loses some detail; the mixed format writes the last pages in full and 
 analogy stops working because the model does not choose what to note down: it keeps notes on every token, and in
 the global layers it rereads all of them for every new word. Inkwell stores them compressed, in groups of 32 values with one 16-bit scale per group:
 
-- **8 bits (q8)**: 17 KB per token in the 8 global passes;
-- **4 bits (q4)**: 9 KB per token;
-- **mixed**: the latest 8,192 tokens at 8 bits (the ones the model looks at the most), older ones at 4 bits.
+- with **8 bits** per value (called `q8`), each token takes 17 KB in the 8 global passes;
+- with **4 bits** per value (`q4`), each token takes 9 KB;
+- the **mixed** format keeps the latest 8,192 tokens at 8 bits, because those are the ones the model looks at the
+  most, and stores the older ones at 4 bits.
 
 Only the 8 global passes need this: the 40 sliding-window passes keep at most 1,024 tokens, a fixed 250 MB.
 A sliding window is like remembering only the last few pages you read: it costs a fixed amount of memory however long

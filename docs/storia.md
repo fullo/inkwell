@@ -215,9 +215,10 @@ ai pesi.
 *values*, da cui la sigla KV), così i token successivi possono guardarlo. Inkwell li conserva compressi, in gruppi di
 32 valori con una scala a 16 bit per gruppo:
 
-- **8 bit (q8)**: 17 KB per token negli 8 passaggi globali;
-- **4 bit (q4)**: 9 KB per token;
-- **mista**: gli ultimi 8.192 token a 8 bit (quelli che il modello guarda di più), i più vecchi a 4 bit.
+- con **8 bit** per valore (il formato `q8`) ogni token occupa 17 KB negli 8 passaggi globali;
+- con **4 bit** per valore (`q4`) ogni token occupa 9 KB;
+- il formato **misto** tiene a 8 bit gli ultimi 8.192 token, perché sono quelli che il modello guarda di più, e
+  conserva a 4 bit quelli più vecchi.
 
 **Un paragone.** La cache KV è come gli appunti presi durante la lettura di un libro lungo: per rispondere a una
 domanda sul capitolo 3 si guardano gli appunti invece di rileggere il capitolo. Scrivere gli appunti in forma
