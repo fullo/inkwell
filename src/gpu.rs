@@ -590,11 +590,17 @@ impl Engine {
             "gemmq_nvfp4_64",
             "gemmq_nvfp4_128",
             "gemmq2_iq3_xxs",
+            "gemmq2_iq3_xxs_n128",
             "gemmq2_iq2_xxs",
+            "gemmq2_iq2_xxs_n128",
             "gemmq2_iq2_xs",
+            "gemmq2_iq2_xs_n128",
             "gemmq2_iq2_s",
+            "gemmq2_iq2_s_n128",
             "gemmq2_nvfp4",
+            "gemmq2_nvfp4_n128",
             "gemmq2_q8_0",
+            "gemmq2_q8_0_n128",
             "gemmq_q2_0_32",
             "gemmq_q2_0_64",
             "gemmq_q2_0_128",
@@ -1370,7 +1376,7 @@ impl Engine {
             self.stream.synchronize()?;
             let dt = t.elapsed().as_secs_f64();
             let mut p = self.prof.borrow_mut();
-            let e = p.as_mut().unwrap().entry(name.to_string()).or_insert((0, 0.0));
+            let e = p.as_mut().unwrap().entry(if std::env::var_os("INKWELL_PROF_GRID").is_some() { format!("{name} {grid:?}") } else { name.to_string() }).or_insert((0, 0.0));
             e.0 += 1;
             e.1 += dt;
             return Ok(());

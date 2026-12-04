@@ -255,6 +255,10 @@ impl Engine {
                 return self.launch3("gemmq2_q8_0", (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1), 128, &args(y));
             }
             if grouped && !g2.is_empty() && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1") {
+                // IQ2_S (the costliest to expand) on 128-token tiles: each expanded weight serves twice the tokens
+                let g2bn: usize = std::env::var("INKWELL_G2BN").ok().and_then(|v| v.parse().ok()).unwrap_or(if w.ty == GgmlType::IQ2_S { 128 } else { 64 });
+                let g2s = if g2bn == 128 { format!("{g2}_n128") } else { g2.to_string() };
+                let g2 = g2s.as_str();
                 if env_flag("INKWELL_G2CHECK") {
                     // dev: run the old kernel into a scratch buffer and compare with the new one
                     let tmp = self.stream.alloc_zeros::<f32>(n * w.rows)?.leak();
@@ -268,7 +272,7 @@ impl Engine {
                     )?;
                     self.launch3(
                         g2,
-                        (w.rows.div_ceil(64) as u32, (n.div_ceil(64) + self.cfg.n_expert.min(n)) as u32, 1),
+                        (w.rows.div_ceil(64) as u32, (n.div_ceil(g2bn) + self.cfg.n_expert.min(n)) as u32, 1),
                         128,
                         &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
                           A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(y), A::I(n as i32), A::P(alist), A::P(off),
@@ -291,7 +295,7 @@ impl Engine {
                 }
                 return self.launch3(
                     g2,
-                    (w.rows.div_ceil(64) as u32, (n.div_ceil(64) + self.cfg.n_expert.min(n)) as u32, 1),
+                    (w.rows.div_ceil(64) as u32, (n.div_ceil(g2bn) + self.cfg.n_expert.min(n)) as u32, 1),
                     128,
                     &[
                         A::P(w.ptr),
