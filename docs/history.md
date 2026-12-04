@@ -179,7 +179,8 @@ tensor cores, read a 512-token prompt at 1,068 tokens/s; at 32K tokens prompt re
 (4-bit KV), about twice as fast.
 
 **What can go wrong for quality:** the activations (the numbers flowing between layers) are rounded to 8 bits with
-one scale every 32 values before the multiplication. The check: perplexity against the 8-bit reference model stayed
+one scale every 32 values before the multiplication. The check: perplexity (how surprised the model is by a real
+text; lower is better) against the 8-bit reference model stayed
 the same within noise (chapter 7).
 
 <details><summary><b>Question 2.1</b> Why does prefill take 512 tokens at a time and not the whole prompt at
@@ -230,7 +231,7 @@ flowchart LR
 16 GB card with 11.7 GB of weights, only the compressed versions fit.
 
 **What we measured:** the cost in quality against 16-bit memory, over 48K tokens, as ΔNLL (how much more
-"surprised" the model is by the real text, in nats per token: +0.001 is about 0.1% more perplexity): 8-bit +0.0004,
+"surprised" the model is by the real text, in nats per token, a unit of information like bits: +0.001 is about 0.1% more perplexity): 8-bit +0.0004,
 mixed +0.0005, 4-bit +0.0017. For scale, moving the weights from 4 to 3 bits costs +0.0046. So the memory is compressed first,
 the weights last.
 
@@ -247,7 +248,7 @@ why small differences in ΔNLL are measured with care.
 first ones?</summary>
 
 Because most of the attention goes to recent text: the answer usually depends more on the last few paragraphs than on
-the start. Spending bits there costs little memory (a fixed ring) and protects what matters most.
+the start. Spending bits there costs little memory (a *ring*: a fixed-size buffer that overwrites its oldest entry) and protects what matters most.
 </details>
 
 <details><summary><b>Question 3.2</b> llama.cpp's q8_0 and Inkwell's q8 are said to give "the same quality". What
@@ -321,7 +322,8 @@ before it is exactly the same, down to the last character. llama.cpp needs 16.1 
 otherwise it reads everything again, 140 s.
 
 **What can go wrong for quality:** nothing, if the state is exact: the model gets back the same memory it had. The
-risk is a stale file; Inkwell names each file by a hash of the prompt it belongs to.
+risk is a stale file; Inkwell names each file after a *hash* of the prompt it belongs to, a short fingerprint
+computed from the text that changes if a single character changes.
 
 <details><summary><b>Question 5.1</b> A checkpoint is saved only at message boundaries. Why not after every
 token?</summary>
@@ -338,11 +340,13 @@ bandwidth, so the GPU waited instead of working.
 **The idea.** A kernel profiler (*Nsight Compute*) measures, for one kernel, how much bandwidth it uses, how busy the
 arithmetic units are and why its threads stall. It showed four kinds of waste, each with a known fix:
 
-- **byte-by-byte loads.** The compressed memory was read one byte at a time, so only 5-8 of every 32 bytes the
+- **byte-by-byte loads.** A kernel runs as thousands of small workers at once, called *threads*. The compressed
+  memory was read one byte at a time, so only 5-8 of every 32 bytes the
   memory delivered were used. Fix: each thread reads 16 contiguous bytes at once (*vector loads*).
 - **bank conflicts.** Shared memory (a small fast memory inside each processor) is split into 32 banks; when many
   threads write to the same bank they queue. Transposing V with single writes caused 14.7-way conflicts. Fix: keep V
-  as it is and let the tensor cores read it transposed with `ldmatrix`.
+  as it is and let the tensor cores read it transposed with `ldmatrix`, a GPU instruction that loads a small matrix
+  straight into the shape the tensor cores need.
 - **half-empty waves.** The card has 36 processors (*SMs*); a job of 128 blocks runs in waves of 72 (two per SM), and
   the last wave was almost empty. Fix: split the keys of the global layers into up to 9 slices, so the job is 576
   blocks, whole waves; a small kernel then merges the slices.
@@ -368,7 +372,8 @@ flowchart LR
 
 **The simple calculation.** Splitting the keys is exact: each slice computes its own maximum m, sum l and weighted
 values O; the merge rescales each slice by e^(m_slice − M), where M is the largest maximum, and divides by the
-total sum. The result is the same as one pass over all keys, up to rounding.
+total sum. The *sink* in the diagram is an extra place this model can put attention on when no token deserves it;
+it is added once, in the merge. The result is the same as one pass over all keys, up to rounding.
 
 **What we measured:**
 

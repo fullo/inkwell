@@ -189,7 +189,8 @@ La 0.4, con i tensor core int8, leggeva un prompt da 512 token a 1.068 token/s; 
 passata da 471 a 906 token/s (KV a 4 bit), circa il doppio.
 
 **Che cosa può andare storto per la qualità:** le attivazioni (i numeri che passano da uno strato all'altro) vengono
-arrotondate a 8 bit con una scala ogni 32 valori prima della moltiplicazione. La verifica: la perplessità rispetto al
+arrotondate a 8 bit con una scala ogni 32 valori prima della moltiplicazione. La verifica: la perplessità (quanto il
+modello è sorpreso da un testo vero; più bassa è, meglio è) rispetto al
 modello di riferimento a 8 bit è rimasta la stessa entro il rumore (capitolo 7).
 
 <details><summary><b>Domanda 2.1</b> Perché il prefill prende 512 token alla volta e non tutto il prompt in un colpo
@@ -243,7 +244,7 @@ flowchart LR
 da 16 GB con 11,7 GB di pesi ci stanno solo le versioni compresse.
 
 **Che cosa abbiamo misurato:** il costo in qualità rispetto alla memoria a 16 bit, su 48K token, espresso come ΔNLL
-(quanto il modello è più "sorpreso" dal testo vero, in nat per token: +0,001 è circa lo 0,1% di perplessità in più):
+(quanto il modello è più "sorpreso" dal testo vero, in nat per token, un'unità di informazione come i bit: +0,001 è circa lo 0,1% di perplessità in più):
 8 bit +0,0004, mista +0,0005, 4 bit +0,0017. Per avere una scala: portare i pesi da 4 a 3 bit costa +0,0046. Per questo
 si comprime prima la memoria, e i pesi per ultimi.
 
@@ -260,7 +261,7 @@ modello li moltiplica attraverso 48 passaggi; per questo le piccole differenze d
 primi?</summary>
 
 Perché la maggior parte dell'attenzione va al testo recente: la risposta di solito dipende più dagli ultimi paragrafi
-che dall'inizio. Spendere bit lì costa poca memoria (un anello di dimensione fissa) e protegge quello che conta di più.
+che dall'inizio. Spendere bit lì costa poca memoria (un *anello*: un'area di dimensione fissa che sovrascrive il dato più vecchio) e protegge quello che conta di più.
 </details>
 
 <details><summary><b>Domanda 3.2</b> Si dice che q8_0 di llama.cpp e q8 di Inkwell danno "la stessa qualità". Che cosa
@@ -336,7 +337,7 @@ ripristinato a mano il suo slot; altrimenti rilegge tutto, 140 s.
 
 **Che cosa può andare storto per la qualità:** niente, se lo stato è esatto: il modello ritrova la stessa memoria che
 aveva. Il rischio è un file non aggiornato; per questo Inkwell dà a ogni file il nome di un'impronta (*hash*) del prompt
-a cui appartiene.
+a cui appartiene: un codice breve calcolato dal testo, che cambia se cambia anche un solo carattere.
 
 <details><summary><b>Domanda 5.1</b> Un checkpoint si salva solo ai confini dei messaggi. Perché non dopo ogni
 token?</summary>
@@ -354,12 +355,14 @@ della scheda, quindi la GPU aspettava invece di lavorare.
 sono occupate le unità di calcolo e perché i suoi thread si fermano. Ha mostrato quattro tipi di spreco, ciascuno con
 un rimedio noto:
 
-- **letture byte per byte.** La memoria compressa veniva letta un byte alla volta, quindi dei 32 byte che la memoria
+- **letture byte per byte.** Un kernel gira come migliaia di piccoli esecutori in parallelo, i *thread*. La memoria
+  compressa veniva letta un byte alla volta, quindi dei 32 byte che la memoria
   consegnava ogni volta se ne usavano solo da 5 a 8. Rimedio: ogni thread legge 16 byte contigui in un colpo solo
   (*letture vettoriali*).
 - **conflitti di banco.** La memoria condivisa (una piccola memoria veloce dentro ogni processore della GPU) è divisa in
   32 banchi; quando molti thread scrivono nello stesso banco fanno la fila. Trasporre V con scritture singole causava
-  conflitti a 14,7 vie. Rimedio: lasciare V com'è e far leggere i tensor core già in forma trasposta con `ldmatrix`.
+  conflitti a 14,7 vie. Rimedio: lasciare V com'è e far leggere i tensor core già in forma trasposta con `ldmatrix`, un'istruzione della GPU che
+  carica una piccola matrice direttamente nella forma che serve ai tensor core.
 - **onde mezze vuote.** La scheda ha 36 processori (gli *SM*, *streaming multiprocessor*); un lavoro diviso in 128
   blocchi gira a onde da 72 (due per SM), e l'ultima onda era quasi vuota. Rimedio: dividere le chiavi degli strati
   globali in fino a 9 parti, così il lavoro diventa di 576 blocchi, onde intere; un piccolo kernel poi ricombina le
@@ -388,7 +391,8 @@ flowchart LR
 **Il conto semplice.** Dividere le chiavi è un'operazione esatta: ogni parte calcola il proprio massimo m, la propria
 somma l e i propri valori pesati O; la ricombinazione riscala ogni parte per e^(m_parte − M), dove M è il massimo più
 grande, e divide per la somma totale. Il risultato è lo stesso di un solo passaggio su tutte le chiavi, a parte gli
-arrotondamenti.
+arrotondamenti. Il *sink* dello schema è un posto in più su cui questo modello può mettere l'attenzione quando nessun
+token la merita; si aggiunge una volta sola, nella ricombinazione.
 
 **Che cosa abbiamo misurato:**
 
