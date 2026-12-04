@@ -286,6 +286,48 @@ richiesta 4,9 s invece di 68.
 
 ## Riprodurre le misure
 
+`bench/bench.sh` (Linux, macOS, Git Bash) e `bench\bench.ps1` (PowerShell su Windows) fanno le stesse misure nello stesso
+modo su qualsiasi macchina e scrivono i risultati in `bench/results/<data>_<commit>/`:
+
+```powershell
+cargo build --release
+.\bench\bench.ps1 speed -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                # velocità di prompt e generazione
+.\bench\bench.ps1 ref -ModelRef models\Inkling-2-Mini-UD-Q8_K_XL.gguf               # una volta: il riferimento di qualità
+.\bench\bench.ps1 quality -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf              # stesso token top-1 e ΔNLL
+.\bench\bench.ps1 noise -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                # quanto si muove la ppl tra due giri
+.\bench\bench.ps1 niah -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                 # ago nel pagliaio a 128K
+.\bench\bench.ps1 all -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                  # tutto tranne ref
+```
+
+```bash
+cargo build --release
+MODEL=models/Inkling-2-Mini-UD-IQ3_XXS.gguf bench/bench.sh all
+MODEL_REF=models/Inkling-2-Mini-UD-Q8_K_XL.gguf bench/bench.sh ref
+```
+
+Cosa rende i numeri confrontabili tra macchine e tra un giro e l'altro:
+
+- **Corpus fisso.** Il testo sono i sorgenti di llama.cpp al tag `v1.1.0` (commit `1715275226`), clonati in
+  `bench/corpus/` senza conversione dei fine riga; gli script controllano il commit e che nessun file sia cambiato. I file
+  sono indicati con il percorso relativo alla cartella del corpus e con `/`, così il testo è lo stesso su Windows e Linux.
+- **Più giri.** Ogni velocità si misura `-Repeat` / `REPEAT` volte (di default 3); il riepilogo dà la mediana e
+  l'intervallo (min-max). Un singolo giro può sbagliare del 10% (un programma in background, il clock della GPU):
+  prima di fidarsi di una differenza, guardare l'intervallo.
+- **Una banda di rumore per la qualità.** `noise` ripete la stessa misura di ppl (di default 3 volte, KV q4). La GPU
+  non somma i numeri in un ordine fisso, quindi il ΔNLL si muove di circa ±0,0005 tra giri identici; due versioni con
+  ΔNLL che differiscono meno della banda sono uguali.
+- **Il riferimento si rigenera, non si distribuisce.** `ref` esegue UD-Q8_K_XL con KV f16 sui primi 32.768 token del
+  corpus e salva le sue previsioni in `bench/corpus/ref_q8xl_32k.bin` (256 KB). Serve quel file da 23 GB una volta sola.
+- **L'ambiente viene registrato.** `env.json` contiene il commit di Inkwell (e se c'erano modifiche), il modello, il
+  corpus, il nome della GPU, il driver, i clock massimi, la temperatura e gli altri programmi che usano la GPU (gli
+  script avvisano quando ce n'è uno).
+
+Impostazioni: `-Kvs` / `KVS` (di default `q8 mix q4`), `-Ctxs` / `CTXS` (di default `32768 131072`), `-NiahCtx` /
+`NIAH_CTX`, `-Inkwell` / `INKWELL` (di default `target/release/inkwell`), `-Out` / `OUT`. I percorsi non indicati si
+prendono da `inkwell.json`.
+
+I singoli comandi funzionano anche da soli:
+
 ```powershell
 inkwell matrix <modello.gguf> mix 32768 <etichetta>     # una riga JSON: velocità di prompt e generazione, VRAM, RAM
 inkwell ppl --model <riferimento.gguf> --n 32768 --kv f16 --save rif.bin
@@ -293,4 +335,6 @@ inkwell ppl --model <modello.gguf> --n 32768 --kv mix --ref rif.bin
 inkwell niah --ctx 131072 --depths 0.1,0.5,0.9 --kv mix
 ```
 
-Il corpus si indica con `--corpus`, `INKWELL_CORPUS` o `corpus` in `inkwell.json`.
+Il corpus si indica con `--corpus`, `INKWELL_CORPUS` o `corpus` in `inkwell.json`. I numeri misurati con il corpus
+precedente (la copia di llama.cpp di Unsloth, con i percorsi assoluti dei file nel testo) non sono confrontabili con
+quelli degli script.

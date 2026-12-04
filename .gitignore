@@ -3,3 +3,5 @@
 /kvcache/
 /inkwell.json
 /inkwell-profile.json
+/bench/corpus/
+/bench/results/
