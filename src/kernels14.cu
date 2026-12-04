@@ -12,6 +12,9 @@
 #define G2_BM 64   // weight rows per CTA
 // assigned tokens per CTA: the template parameter G2_BN (64, or 128 for experts with many tokens)
 #define G2_KC 128  // K per step
+#ifndef G2_MINB
+#define G2_MINB 4  // CTAs per SM the register budget must allow (3 without the cap: 138-168 registers)
+#endif
 #define G2_RS 144  // shared row stride in bytes
 
 // 32 consecutive values (group g32 of a row) as 32 int8 in q[0..7], with the scale of each 16-value half
@@ -196,7 +199,7 @@ __device__ void gemmq2_impl(const u8* __restrict__ W, long long mat_stride, int 
 }
 
 #define GEMMQ2_KERNEL(NAME, T) \
-    extern "C" __global__ void __launch_bounds__(128) NAME(const u8* W, long long ms, int rb, int rows, int cols, const signed char* xq, const float* xd, int x_div, float* Y, int N, const int* alist, const int* off, int nexp) { gemmq2_impl<T, 64>(W, ms, rb, rows, cols, xq, xd, x_div, Y, N, alist, off, nexp); } \
+    extern "C" __global__ void __launch_bounds__(128, G2_MINB) NAME(const u8* W, long long ms, int rb, int rows, int cols, const signed char* xq, const float* xd, int x_div, float* Y, int N, const int* alist, const int* off, int nexp) { gemmq2_impl<T, 64>(W, ms, rb, rows, cols, xq, xd, x_div, Y, N, alist, off, nexp); } \
     extern "C" __global__ void __launch_bounds__(128) NAME##_n128(const u8* W, long long ms, int rb, int rows, int cols, const signed char* xq, const float* xd, int x_div, float* Y, int N, const int* alist, const int* off, int nexp) { gemmq2_impl<T, 128>(W, ms, rb, rows, cols, xq, xd, x_div, Y, N, alist, off, nexp); }
 GEMMQ2_KERNEL(gemmq2_iq3_xxs, T_IQ3_XXS)
 GEMMQ2_KERNEL(gemmq2_iq2_xxs, T_IQ2_XXS)
