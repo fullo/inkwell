@@ -252,3 +252,74 @@ extern "C" __global__ void conv_b_hist(const float* x, float* hist, int C, int T
     hist[C + c] = h[1];
     hist[2 * C + c] = h[2];
 }
+
+// Dense f32 GEMM for the small f32 matrices of the prefill (loop controller 64x4608 and 2304x64, router 128x2304):
+// Y[t][r] = W[r] . X[t / x_div]. 64 rows x 64 tokens per CTA (gemm_f32 uses 128 rows, half of them empty for the
+// 64-row matrices), 4x4 outputs per thread, float4 loads with the next K step fetched into registers while the current
+// one multiplies. Each (split of the) sum runs over k in ascending order as in gemm_impl: without split-K the result is
+// the same as gemm_f32's. gridDim.z > 1: split-K, partial sums added into Y (zeroed by the caller). cols % 32 == 0.
+extern "C" __global__ void __launch_bounds__(256) gemm_f32b(const float* __restrict__ W, int rows, int cols,
+                                                            const float* __restrict__ X, int x_div, float* __restrict__ Y, int N) {
+    __shared__ __align__(16) float Ws[32][64 + 4];
+    __shared__ __align__(16) float Xs[32][64 + 4];
+    const int r0 = blockIdx.x * 64, n0 = blockIdx.y * 64, tid = threadIdx.x;
+    const int tr = tid >> 4, tc = tid & 15;
+    const bool splitk = gridDim.z > 1;
+    int kbeg = 0, kend = cols;
+    if (splitk) {
+        int per = ((cols / 32 + gridDim.z - 1) / gridDim.z) * 32;
+        kbeg = blockIdx.z * per;
+        kend = min(cols, kbeg + per);
+    }
+    if (kbeg >= kend) return;
+    float acc[4][4];
+#pragma unroll
+    for (int i = 0; i < 4; ++i)
+#pragma unroll
+        for (int j = 0; j < 4; ++j) acc[i][j] = 0.0f;
+    float4 rw[2], rx[2];
+    auto fetch = [&](int k0) {
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            const int idx = tid + 256 * i, rr = idx >> 3, k4 = idx & 7;
+            const int r = r0 + rr, t = n0 + rr;
+            rw[i] = r < rows ? __ldg((const float4*)(W + (long long)r * cols + k0) + k4) : make_float4(0, 0, 0, 0);
+            rx[i] = t < N ? __ldg((const float4*)(X + (long long)(t / x_div) * cols + k0) + k4) : make_float4(0, 0, 0, 0);
+        }
+    };
+    fetch(kbeg);
+    for (int k0 = kbeg; k0 < kend; k0 += 32) {
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            const int idx = tid + 256 * i, rr = idx >> 3, k4 = (idx & 7) * 4;
+            Ws[k4][rr] = rw[i].x; Ws[k4 + 1][rr] = rw[i].y; Ws[k4 + 2][rr] = rw[i].z; Ws[k4 + 3][rr] = rw[i].w;
+            Xs[k4][rr] = rx[i].x; Xs[k4 + 1][rr] = rx[i].y; Xs[k4 + 2][rr] = rx[i].z; Xs[k4 + 3][rr] = rx[i].w;
+        }
+        __syncthreads();
+        if (k0 + 32 < kend) fetch(k0 + 32);
+#pragma unroll 8
+        for (int k = 0; k < 32; ++k) {
+            const float4 wv = *(const float4*)&Ws[k][tr * 4];
+            const float4 xv = *(const float4*)&Xs[k][tc * 4];
+            const float w4[4] = {wv.x, wv.y, wv.z, wv.w}, x4[4] = {xv.x, xv.y, xv.z, xv.w};
+#pragma unroll
+            for (int i = 0; i < 4; ++i)
+#pragma unroll
+                for (int j = 0; j < 4; ++j) acc[i][j] += w4[i] * x4[j];
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (int j = 0; j < 4; ++j) {
+        const int t = n0 + tc * 4 + j;
+        if (t >= N) continue;
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int r = r0 + tr * 4 + i;
+            if (r < rows) {
+                if (splitk) atomicAdd(&Y[(long long)t * rows + r], acc[i][j]);
+                else Y[(long long)t * rows + r] = acc[i][j];
+            }
+        }
+    }
+}

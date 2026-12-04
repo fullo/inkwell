@@ -342,6 +342,20 @@ impl Engine {
                 ],
             );
         }
+        // small f32 matrices on 64x64 tiles (kernels14.cu), same sums as gemm_f32
+        if !grouped && w.ty == GgmlType::F32 && w.cols % 32 == 0 && w.row_bytes == 4 * w.cols && !env_flag("INKWELL_GEMM_F32A") {
+            let ctas = w.rows.div_ceil(64) * n.div_ceil(64);
+            let s = if env_flag("INKWELL_NO_SPLITK") { 1 } else { (288 / ctas.max(1)).clamp(1, (w.cols / 32).max(1)) };
+            if s > 1 {
+                unsafe { cudarc::driver::result::memset_d8_async(y, 0, 4 * w.rows * n, self.stream.cu_stream()) }?;
+            }
+            return self.launch3(
+                "gemm_f32b",
+                (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, s as u32),
+                256,
+                &[A::P(w.ptr), A::I(w.rows as i32), A::I(w.cols as i32), A::P(x), A::I(x_div as i32), A::P(y), A::I(n as i32)],
+            );
+        }
         let (name, bn) = match w.ty {
             GgmlType::F32 => ("gemm_f32", 64),
             GgmlType::BF16 => ("gemm_bf16", 64),
@@ -368,7 +382,7 @@ impl Engine {
         // small dense matrices (router, loop controller): split the columns so that every SM has work
         if !grouped && !env_flag("INKWELL_NO_SPLITK") {
             let ctas = w.rows.div_ceil(128) * n.div_ceil(bn);
-            let s = (144 / ctas.max(1)).clamp(1, (w.cols / 32).max(1));
+            let s = (std::env::var("INKWELL_SPLITK").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(144) / ctas.max(1)).clamp(1, (w.cols / 32).max(1));
             if s > 1 {
                 gz = s as u32;
                 unsafe { cudarc::driver::result::memset_d8_async(y, 0, 4 * w.rows * n, self.stream.cu_stream()) }?;

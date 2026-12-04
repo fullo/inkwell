@@ -551,6 +551,7 @@ impl Engine {
             "ctl_down_b",
             "ctl_up_b",
             "gemm_f32",
+            "gemm_f32b",
             "gemm_bf16",
             "gemm_q8_0",
             "gemm_q4_k",
