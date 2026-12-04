@@ -513,6 +513,7 @@ impl Engine {
             "logits_argmax",
             "mix2",
             "ctl_down",
+            "ctl_down2",
             "ctl_up",
             "gemv_multi",
             "qkv_conv_post",
@@ -2000,10 +2001,11 @@ impl Engine {
         let pick = |v: &[u64], i: usize| v[i.min(n - 1)];
         let msg = |i: usize| self.b.msg + (j0 + i.min(n - 1)) as u64 * fd;
         let rank = lp.down[0].rows;
+        let v2 = d % 4 == 0 && !env_flag("INKWELL_CTL1");
         self.launch(
-            "ctl_down",
-            (rank.div_ceil(4) as u32, n as u32),
-            128,
+            if v2 { "ctl_down2" } else { "ctl_down" },
+            if v2 { (rank as u32, n as u32) } else { (rank.div_ceil(4) as u32, n as u32) },
+            if v2 { 256 } else { 128 },
             0,
             &[
                 A::P(pick(inp, 0)),

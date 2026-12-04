@@ -323,3 +323,33 @@ extern "C" __global__ void __launch_bounds__(256) gemm_f32b(const float* __restr
         }
     }
 }
+
+// Loop controller, down projection, as ctl_down (g[j][r] = W_j[r] . [rms(in_j), rms(msg_j)]) but one CTA of 256
+// threads per output row with float4 loads: ctl_down's one warp per row left 192 warps for 3.5 MB of weights.
+// grid (rows, njobs). n % 4 == 0.
+extern "C" __global__ void __launch_bounds__(256) ctl_down2(const float* in0, const float* in1, const float* in2,
+                                                            const float* m0, const float* m1, const float* m2,
+                                                            const float* W0, const float* W1, const float* W2, float* g,
+                                                            int rows, int n) {
+    __shared__ float red[32];
+    const int j = blockIdx.y, r = blockIdx.x;
+    const float4* in = (const float4*)(j == 0 ? in0 : j == 1 ? in1 : in2);
+    const float4* msg = (const float4*)(j == 0 ? m0 : j == 1 ? m1 : m2);
+    const float* W = j == 0 ? W0 : j == 1 ? W1 : W2;
+    const float4* w0 = (const float4*)(W + (long long)r * 2 * n);
+    const float4* w1 = (const float4*)(W + (long long)r * 2 * n + n);
+    const int n4 = n >> 2;
+    float a = 0.0f, b = 0.0f, pa = 0.0f, pb = 0.0f;
+    for (int i = threadIdx.x; i < n4; i += blockDim.x) {
+        const float4 x = in[i], m = msg[i], u = __ldg(&w0[i]), v = __ldg(&w1[i]);
+        a += x.x * x.x + x.y * x.y + x.z * x.z + x.w * x.w;
+        b += m.x * m.x + m.y * m.y + m.z * m.z + m.w * m.w;
+        pa += u.x * x.x + u.y * x.y + u.z * x.z + u.w * x.w;
+        pb += v.x * m.x + v.y * m.y + v.z * m.z + v.w * m.w;
+    }
+    a = block_sum(a, red);
+    b = block_sum(b, red);
+    pa = block_sum(pa, red);
+    pb = block_sum(pb, red);
+    if (threadIdx.x == 0) g[j * rows + r] = pa * rsqrtf(a / n + 1e-6f) + pb * rsqrtf(b / n + 1e-6f);
+}
