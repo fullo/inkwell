@@ -232,6 +232,28 @@ impl Engine {
                 GgmlType::NVFP4 => "gemmq2_nvfp4",
                 _ => "",
             };
+            // dense q8_0 projections on the same kernel: grid of 64x64 tiles over all the chunk's tokens
+            if !grouped && w.ty == GgmlType::Q8_0 && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1D") {
+                let args = |out: u64| {
+                    vec![A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                         A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(out), A::I(n as i32), A::P(0), A::P(0),
+                         A::I(self.cfg.n_expert as i32)]
+                };
+                if env_flag("INKWELL_G2CHECK") {
+                    let tmp = self.stream.alloc_zeros::<f32>(n * w.rows)?.leak();
+                    self.launch3(&format!("{tc}_128"), (w.rows.div_ceil(128) as u32, n.div_ceil(128) as u32, 1), 256, &args(tmp))?;
+                    self.launch3("gemmq2_q8_0", (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1), 128, &args(y))?;
+                    let mut a = vec![0f32; n * w.rows];
+                    let mut b = vec![0f32; n * w.rows];
+                    unsafe { result::memcpy_dtoh_async(&mut a, tmp, self.stream.cu_stream()) }?;
+                    unsafe { result::memcpy_dtoh_async(&mut b, y, self.stream.cu_stream()) }?;
+                    self.stream.synchronize()?;
+                    let nd = a.iter().zip(&b).filter(|(u, v)| u.to_bits() != v.to_bits()).count();
+                    eprintln!("g2check dense q8_0 {}x{}: {nd} of {} values differ", w.rows, w.cols, a.len());
+                    return Ok(());
+                }
+                return self.launch3("gemmq2_q8_0", (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1), 128, &args(y));
+            }
             if grouped && !g2.is_empty() && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1") {
                 if env_flag("INKWELL_G2CHECK") {
                     // dev: run the old kernel into a scratch buffer and compare with the new one
