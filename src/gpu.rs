@@ -2260,9 +2260,10 @@ impl Engine {
                 ],
             )?;
         } else {
-            // the kernel divides the keys visible now among the splits; full layers use 72 splits = whole waves
+            // the kernel divides the keys visible now among the splits; window layers 16 (8 left the GPU half idle:
+            // 64 CTAs), full layers 72 splits = whole waves
             // of 2 x 36 SMs (8 kv heads x 72 = 576 CTAs)
-            let nsplit = if l.swa { 8 } else { AS_SPLITS };
+            let nsplit = if l.swa { std::env::var("INKWELL_SWA_SPLITS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(16).clamp(1, AS_SPLITS) } else { AS_SPLITS };
             let chunk = 0usize;
             self.launch(
                 "attn_split",
