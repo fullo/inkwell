@@ -461,6 +461,28 @@ impl Engine {
     ) -> Result<()> {
         let nc = self.cfg.n_conv;
         let div = ((if dynamic.is_some() { 2 } else { 1 } * nc + 1) as f32).sqrt();
+        if !self.spec_on.get() && t > 32 && !env_flag("INKWELL_CONV_SERIAL") {
+            // parallel in time (kernels14.cu): same outputs, many more blocks for a long chunk
+            self.launch(
+                "conv_b2",
+                (c.div_ceil(128) as u32, t.div_ceil(16) as u32),
+                128,
+                0,
+                &[
+                    A::P(x),
+                    A::P(w),
+                    A::P(dynamic.unwrap_or(0)),
+                    A::I(self.cfg.n_head_kv as i32),
+                    A::P(hist),
+                    A::P(resid),
+                    A::P(out),
+                    A::I(c as i32),
+                    A::F(div),
+                    A::I(t as i32),
+                ],
+            )?;
+            return self.launch("conv_b_hist", (c.div_ceil(128) as u32, 1), 128, 0, &[A::P(x), A::P(hist), A::I(c as i32), A::I(t as i32)]);
+        }
         self.launch(
             "conv_b",
             (c.div_ceil(128) as u32, 1),

@@ -602,6 +602,8 @@ impl Engine {
             "gemm_iq1_s",
             "gemm_iq4_xs",
             "conv_b",
+            "conv_b2",
+            "conv_b_hist",
             "qkvr_post_b",
             "attn_b",
             "moe_route_b",

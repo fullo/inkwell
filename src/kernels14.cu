@@ -200,3 +200,48 @@ GEMMQ2_KERNEL(gemmq2_iq2_xs, T_IQ2_XS)
 GEMMQ2_KERNEL(gemmq2_iq2_s, T_IQ2_S)
 GEMMQ2_KERNEL(gemmq2_nvfp4, T_NVFP4)
 GEMMQ2_KERNEL(gemmq2_q8_0, T_Q8_0)
+
+// Causal short convolution over a chunk, parallel in time: the same output as conv_b (x[t-3..t-1] come from x or,
+// for the first tokens, from hist), but each thread computes CB_T consecutive tokens of one channel instead of one
+// thread walking the whole chunk, so a 2048-token chunk uses (C/128) x (T/16) blocks instead of C/128. hist is
+// updated by conv_b_hist afterwards. Not used when the per-token states (hseq) are needed.
+#define CB_T 16
+extern "C" __global__ void conv_b2(const float* x, const float* w, const float* dyn, int n_heads, const float* hist,
+                                   const float* resid, float* out, int C, float div, int T) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= C) return;
+    const int t0 = blockIdx.y * CB_T;
+    if (t0 >= T) return;
+    const float* wc = w + c * 4;
+    float w0 = wc[0], w1 = wc[1], w2 = wc[2], w3 = wc[3];
+    int head = dyn ? c / (C / n_heads) : 0;
+    auto xin = [&](int t) -> float { return t >= 0 ? x[(long long)t * C + c] : hist[(3 + t) * C + c]; };
+    float h0 = xin(t0 - 3), h1 = xin(t0 - 2), h2 = xin(t0 - 1);
+    const int t1 = min(T, t0 + CB_T);
+    for (int t = t0; t < t1; ++t) {
+        float x3 = x[(long long)t * C + c];
+        float s = h0 * w0 + h1 * w1 + h2 * w2 + x3 * w3;
+        if (dyn) {
+            const float* tp = dyn + (long long)t * n_heads * 4 + head * 4;
+            s += x3 * tp[0] + h2 * tp[1] + h1 * tp[2] + h0 * tp[3];
+        }
+        out[(long long)t * C + c] = (resid ? resid[(long long)t * C + c] : 0.0f) + (x3 + s) / div;
+        h0 = h1;
+        h1 = h2;
+        h2 = x3;
+    }
+}
+// hist <- the last three inputs of the chunk (after conv_b2 has read it)
+extern "C" __global__ void conv_b_hist(const float* x, float* hist, int C, int T) {
+    int c = blockIdx.x * blockDim.x + threadIdx.x;
+    if (c >= C) return;
+    float h[3];
+#pragma unroll
+    for (int k = 0; k < 3; ++k) {
+        int t = T - 3 + k;
+        h[k] = t >= 0 ? x[(long long)t * C + c] : hist[(3 + t) * C + c];
+    }
+    hist[c] = h[0];
+    hist[C + c] = h[1];
+    hist[2 * C + c] = h[2];
+}
