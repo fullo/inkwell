@@ -32,7 +32,8 @@ faster and writes 2-17% faster. But someone working on a large codebase does not
 second: they wait for the model to read the project again, and they need to trust what it answers. Here are three
 concrete cases. Every comparison uses the memory at the same number of bits for both engines; the numbers come only
 from the measurements in [docs/benchmark.md](docs/benchmark.md), and when a number is computed from those
-measurements, or a measurement is missing, it says so.
+measurements, or a measurement is missing, it says so. To measure your own machine the same way, run
+`bench/bench.ps1` (Windows) or `bench/bench.sh` ([how](docs/benchmark.md#reproducing)).
 
 ![A day on a large codebase and the memory at 256K tokens](docs/session.png)
 

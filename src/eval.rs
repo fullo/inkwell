@@ -28,7 +28,9 @@ pub fn corpus(tok: &Tokenizer, dir: &Path, n_tokens: usize) -> Result<String> {
     let mut approx = 0usize;
     for p in files {
         let Ok(s) = std::fs::read_to_string(&p) else { continue };
-        let piece = format!("\n\n===== {} =====\n{}", p.display(), s);
+        // the header names the file relative to the corpus folder, with '/': the same text on every machine
+        let rel = p.strip_prefix(dir).unwrap_or(&p).to_string_lossy().replace('\\', "/");
+        let piece = format!("\n\n===== {rel} =====\n{s}");
         approx += piece.len() / 3;
         text += &piece;
         if approx > n_tokens * 2 {

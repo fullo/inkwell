@@ -278,6 +278,47 @@ request 4.9 s instead of 68 s.
 
 ## Reproducing
 
+`bench/bench.sh` (Linux, macOS, Git Bash) and `bench\bench.ps1` (Windows PowerShell) run the same measurements the same
+way on any machine and write the results to `bench/results/<date>_<commit>/`:
+
+```powershell
+cargo build --release
+.\bench\bench.ps1 speed -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                # prompt and generation speed
+.\bench\bench.ps1 ref -ModelRef models\Inkling-2-Mini-UD-Q8_K_XL.gguf               # once: the quality reference
+.\bench\bench.ps1 quality -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf              # same top-1 token and ΔNLL
+.\bench\bench.ps1 noise -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                # how much ppl moves between runs
+.\bench\bench.ps1 niah -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                 # needle in a haystack at 128K
+.\bench\bench.ps1 all -Model models\Inkling-2-Mini-UD-IQ3_XXS.gguf                  # everything above but ref
+```
+
+```bash
+cargo build --release
+MODEL=models/Inkling-2-Mini-UD-IQ3_XXS.gguf bench/bench.sh all
+MODEL_REF=models/Inkling-2-Mini-UD-Q8_K_XL.gguf bench/bench.sh ref
+```
+
+What makes the numbers comparable between machines and runs:
+
+- **Fixed corpus.** The text is the llama.cpp source tree at tag `v1.1.0` (commit `1715275226`), cloned into
+  `bench/corpus/` without line-ending conversion; the scripts check the commit and that no file changed. Files are
+  named relative to the corpus folder with `/`, so the text is the same on Windows and Linux.
+- **Several runs.** Every speed is measured `-Repeat` / `REPEAT` times (default 3); the summary gives the median and
+  the range (min-max). One run can be off by 10% (a background program, the GPU clock): look at the range before
+  trusting a difference.
+- **A noise band for quality.** `noise` repeats the same ppl run (default 3 times, q4 KV). The GPU does not add
+  numbers in a fixed order, so ΔNLL moves by about ±0.0005 between identical runs; two builds whose ΔNLL differ by
+  less than the band are equal.
+- **The reference is rebuilt, not shipped.** `ref` runs UD-Q8_K_XL with f16 KV over the first 32,768 corpus tokens
+  and saves its predictions in `bench/corpus/ref_q8xl_32k.bin` (256 KB). It needs that 23 GB file once.
+- **The environment is recorded.** `env.json` holds the Inkwell commit (and whether the tree had changes), the model,
+  the corpus, the GPU name, driver, maximum clocks, temperature and any other program using the GPU (the scripts warn
+  when there is one).
+
+Settings: `-Kvs` / `KVS` (default `q8 mix q4`), `-Ctxs` / `CTXS` (default `32768 131072`), `-NiahCtx` / `NIAH_CTX`,
+`-Inkwell` / `INKWELL` (default `target/release/inkwell`), `-Out` / `OUT`. Paths not given come from `inkwell.json`.
+
+The single commands still work on their own:
+
 ```powershell
 inkwell matrix <model.gguf> mix 32768 <label>          # one JSON line: prompt and generation speed, VRAM, RAM
 inkwell ppl --model <ref.gguf> --n 32768 --kv f16 --save ref.bin
@@ -285,4 +326,6 @@ inkwell ppl --model <model.gguf> --n 32768 --kv mix --ref ref.bin
 inkwell niah --ctx 131072 --depths 0.1,0.5,0.9 --kv mix
 ```
 
-The corpus is set with `--corpus`, `INKWELL_CORPUS` or `corpus` in `inkwell.json`.
+The corpus is set with `--corpus`, `INKWELL_CORPUS` or `corpus` in `inkwell.json`. Numbers measured on the old
+corpus (the Unsloth copy of llama.cpp, with absolute file paths in the text) are not comparable with the ones from
+the scripts.

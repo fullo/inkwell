@@ -34,7 +34,8 @@ fretta e scrive il 2-17% più veloce. Ma chi lavora su un codice grande non pass
 secondo: aspetta che il modello rilegga il progetto, e deve potersi fidare di quello che risponde. Ecco tre casi
 concreti. Ogni confronto è fatto con la memoria allo stesso numero di bit per tutti e due i motori; i numeri vengono
 solo dalle misure in [docs/benchmark.it.md](docs/benchmark.it.md), e quando un numero è calcolato da quelle misure,
-o una misura manca, è scritto.
+o una misura manca, è scritto. Per misurare la propria macchina nello stesso modo ci sono `bench/bench.ps1` (Windows)
+e `bench/bench.sh` ([come](docs/benchmark.it.md#riprodurre-le-misure)).
 
 ![Una giornata su un codice grande e la memoria a 256K token](docs/session.png)
 
