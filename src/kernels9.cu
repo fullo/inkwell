@@ -2,8 +2,8 @@
 // tensor-core prefill attention (mma.sync m16n8k16, f16 inputs, f32 accumulators), FlashAttention-2 style.
 // One CTA = one kv head x TQ queries; its rows are the (query, head) pairs of the GQA group, 16 rows per warp.
 // =============================================================================================
-#define TQ 32
-#define TR (TQ * 3)  // 96 rows, 6 warps
+#define TQ 64
+#define TR (TQ * 3)  // 192 rows, 12 warps
 #define TK 64        // keys per tile
 #define KST 136      // K tile row stride (halves)
 #define VST 72       // transposed V tile row stride (halves)
@@ -181,10 +181,13 @@ extern "C" __global__ void lsamp3(const float* logits, int n, const float* temp_
 
 __device__ __forceinline__ u32 pack_h2(float a, float b) { return (u32)f2h(a) | ((u32)f2h(b) << 16); }
 
-extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
+// key splits of one attn_tc_b launch: one per 8K keys of the last query, at most maxs (the grid's z size)
+__device__ __forceinline__ int attn_tc_splits(int p0, int T, int maxs) { return max(1, min(maxs, (p0 + T + 8191) / 8192)); }
+
+extern "C" __global__ void __launch_bounds__(384, 1) attn_tc_b(
     const float* q, const float* r, const float* sinks, const float* gate, const u16* kcache, const u16* vcache,
     const float* rel_bias, const int* d_pos, float* out, int nh, int nkv, int nrel, int extent, int window,
-    int cache_len, float scale, const KVD* kvd, int T) {
+    int cache_len, float scale, const KVD* kvd, int T, float* pml, float* pacc) {
     __shared__ __align__(16) u16 Ks[TK * KST];
     __shared__ __align__(16) u16 Vs[TK * KST];  // V [key][dim], read transposed by ldmatrix
     __shared__ float Rsm[TR][16];
@@ -221,8 +224,17 @@ extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
     float O[16][4];
     #pragma unroll
     for (int i = 0; i < 16; ++i) O[i][0] = O[i][1] = O[i][2] = O[i][3] = 0.0f;
-    const int k_begin = window > 0 ? max(0, p0 + t0 - window + 1) : 0;
-    const int k_end = p0 + t0 + nq;
+    int k_begin = window > 0 ? max(0, p0 + t0 - window + 1) : 0;
+    int k_end = p0 + t0 + nq;
+    // key splits (blockIdx.z, full layers at long context): this CTA takes one slice of the keys and writes an
+    // unnormalized partial that attn_tc_merge combines
+    const int ns = attn_tc_splits(p0, T, gridDim.z), sp = blockIdx.z;
+    if (sp >= ns) return;
+    if (ns > 1) {
+        int chunk = ((k_end - k_begin + ns - 1) / ns + TK - 1) / TK * TK;
+        k_begin = k_begin + sp * chunk;
+        k_end = min(k_end, k_begin + chunk);
+    }
     const long long kvs = (long long)nkv * 128;
     for (int j0 = k_begin; j0 < k_end; j0 += TK) {
         const int nk = min(TK, k_end - j0);
@@ -349,7 +361,7 @@ extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
         }
         }
     }
-    // epilogue: the sink joins the denominator; gate
+    // epilogue: the sink joins the denominator; gate. With key splits: the partial (m, l, unnormalized O) instead
     #pragma unroll
     for (int half = 0; half < 2; ++half) {
         bool v = half ? vb : va;
@@ -357,6 +369,17 @@ extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
         int qi = half ? qb : qa, h = half ? hb : ha;
         float m = half ? mb : ma, l = half ? lb : la;
         int t = t0 + qi;
+        if (ns > 1) {
+            long long row = ((long long)sp * T + t) * nh + h;
+            if (t4 == 0) {
+                pml[row * 2] = m;
+                pml[row * 2 + 1] = l;
+            }
+            #pragma unroll
+            for (int nt = 0; nt < 16; ++nt)
+                *(float2*)&pacc[row * 128 + nt * 8 + t4 * 2] = make_float2(O[nt][half * 2], O[nt][half * 2 + 1]);
+            continue;
+        }
         float sink = sinks[(long long)t * nh + h];
         float M = fmaxf(m, sink);
         float f = __expf(m - M) / (l * __expf(m - M) + __expf(sink - M));
@@ -368,4 +391,25 @@ extern "C" __global__ void __launch_bounds__(192, 2) attn_tc_b(
             out[idx + 1] = O[nt][half * 2 + 1] * f * sigm(gate[idx + 1]);
         }
     }
+}
+
+// merge the key splits of attn_tc_b: out = sum_s O_s e^(m_s - M) / (e^(sink - M) + sum_s l_s e^(m_s - M)) * sigmoid(gate)
+// grid (T, nh), 128 threads (one per dim); a no-op when the launch used a single split
+extern "C" __global__ void attn_tc_merge(const float* pml, const float* pacc, const float* sinks, const float* gate,
+                                         const int* d_pos, float* out, int nh, int T, int maxs) {
+    const int t = blockIdx.x, h = blockIdx.y, c = threadIdx.x;
+    const int ns = attn_tc_splits(d_pos[0], T, maxs);
+    if (ns <= 1) return;
+    float sink = sinks[(long long)t * nh + h];
+    float M = sink;
+    for (int s = 0; s < ns; ++s) M = fmaxf(M, pml[(((long long)s * T + t) * nh + h) * 2]);
+    float L = __expf(sink - M), o = 0.0f;
+    for (int s = 0; s < ns; ++s) {
+        long long row = ((long long)s * T + t) * nh + h;
+        float w = __expf(pml[row * 2] - M);
+        L += pml[row * 2 + 1] * w;
+        o += pacc[row * 128 + c] * w;
+    }
+    long long idx = (long long)t * nh * 128 + h * 128 + c;
+    out[idx] = o / L * sigm(gate[idx]);
 }

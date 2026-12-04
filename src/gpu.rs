@@ -121,6 +121,12 @@ fn tables_cuda() -> String {
     s += &arr("KVALUES_IQ4NL", "signed char", &KVALUES_IQ4NL, false);
     s += &arr("KVALUES_FP4", "signed char", &KVALUES_FP4, false);
     s += &arr("IQ1S_GRID", "unsigned long long", &IQ1S_GRID, true);
+    // byte masks for applying signs to 8 packed int8 at once: bit j of the sign byte -> 0xff in byte j
+    let expand = |b: u64| (0..8).fold(0u64, |m, j| if (b >> j) & 1 == 1 { m | (0xffu64 << (8 * j)) } else { m });
+    let ks64: Vec<u64> = KSIGNS_IQ2XS.iter().map(|&b| expand(b as u64)).collect();
+    let bits64: Vec<u64> = (0..256u64).map(expand).collect();
+    s += &arr("KSIGNS64", "unsigned long long", &ks64, true);
+    s += &arr("BITS64", "unsigned long long", &bits64, true);
     s
 }
 
@@ -601,6 +607,7 @@ impl Engine {
             "nll_rows",
             "attn_flash_b",
             "attn_tc_b",
+            "attn_tc_merge",
             "lsamp1",
             "lsamp2",
             "lsamp3",
