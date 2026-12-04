@@ -1,0 +1,202 @@
+// =============================================================================================
+// Prefill GEMM for the grouped experts, v0.6: 64 weight rows x 64 assigned tokens per CTA, 128 threads (2x2 warps of
+// 32x32), K staged 128 at a time, every thread expanding whole 32-value groups. Compared with gemmq (128 rows x 32
+// tokens, groups of 8 per thread), each expanded weight serves twice the tokens and the per-group work (block header,
+// scale, signs) is done once per 32 values instead of four times. The tile shape and the "decode a group of 32 in
+// commit" scheme follow InklingEngine's moe_gemm (crates/inkling-cuda/kernels/prefill_ops.cu, MIT); the data and the
+// arithmetic are Inkwell's own: int8 activations with one scale per 32, int32 products per 32 (or per 16 for formats
+// with a scale per 16) scaled into f32 in ascending K order, so the result is the same as gemmq's.
+// Y[a][r] = W[e][r] . X[alist[a] / x_div], grouped by expert through off[] (as gemmq).
+// =============================================================================================
+
+#define G2_BM 64   // weight rows per CTA
+#define G2_BN 64   // assigned tokens per CTA
+#define G2_KC 128  // K per step
+#define G2_RS 144  // shared row stride in bytes
+
+// 32 consecutive values (group g32 of a row) as 32 int8 in q[0..7], with the scale of each 16-value half
+template <int T>
+__device__ __forceinline__ void deq32(const u8* __restrict__ row, int g32, int* q, float& s0, float& s1) {
+    if constexpr (T == T_IQ3_XXS) {
+        const u8* b = row + (g32 >> 3) * 98;
+        const int ib = g32 & 7;
+        const u32 a = ldu16(b + 66 + 4 * ib) | (ldu16(b + 68 + 4 * ib) << 16);
+        s0 = s1 = h2f((u16)ldu16(b)) * (0.5f + (a >> 28)) * 0.5f;
+        const u8* qs = b + 2 + 8 * ib;
+#pragma unroll
+        for (int l = 0; l < 4; ++l) {
+            const u32 gi = ldu16(qs + 2 * l);
+            const u64 m = __ldg(&KSIGNS64[(a >> (7 * l)) & 127]);
+            q[2 * l] = (int)sgn4(__ldg(&IQ3XXS_GRID[gi & 0xff]), (u32)m);
+            q[2 * l + 1] = (int)sgn4(__ldg(&IQ3XXS_GRID[gi >> 8]), (u32)(m >> 32));
+        }
+    } else {
+        // generic: four groups of 8 through deqi8p; the scale of a 16-value half is that of its first group
+        float sc[4];
+#pragma unroll
+        for (int k = 0; k < 4; ++k) {
+            int2 v;
+            deqi8p<T>(row, g32 * 4 + k, v, sc[k]);
+            q[2 * k] = v.x;
+            q[2 * k + 1] = v.y;
+        }
+        s0 = sc[0];
+        s1 = sc[2];
+    }
+}
+
+template <int T>
+__device__ void gemmq2_impl(const u8* __restrict__ W, long long mat_stride, int row_bytes, int rows, int cols,
+                            const signed char* __restrict__ xq, const float* __restrict__ xd, int x_div,
+                            float* __restrict__ Y, int N, const int* __restrict__ alist, const int* __restrict__ off,
+                            int nexp) {
+    constexpr bool SC32 = T == T_Q8_0 || T == T_IQ2_XXS || T == T_IQ3_XXS || T == T_IQ4_NL || T == T_IQ4_XS || T == T_Q2_0;
+    __shared__ __align__(16) signed char Xs[G2_BN * G2_RS];
+    __shared__ __align__(16) signed char Ws[G2_BM * G2_RS];
+    __shared__ float Xsc[G2_BN][G2_KC / 32];
+    __shared__ float Wsc[G2_BM][G2_KC / 16];
+    __shared__ int arow[G2_BN];
+    int e = 0;
+    int n0 = blockIdx.y * G2_BN, r0 = blockIdx.x * G2_BM;
+    int cnt = N, base = 0;
+    if (alist) {
+        int t = blockIdx.y, na = off[nexp + 1];
+        e = -1;
+        for (int i = 0; i < na; ++i) {
+            int ex = off[nexp + 2 + i];
+            int nt = (off[ex + 1] - off[ex] + G2_BN - 1) / G2_BN;
+            if (t < nt) { e = ex; break; }
+            t -= nt;
+        }
+        if (e < 0) return;
+        base = off[e];
+        cnt = off[e + 1] - base;
+        n0 = t * G2_BN;
+    }
+    if (n0 >= cnt) return;
+    const int nn = min(G2_BN, cnt - n0);
+    const int tid = threadIdx.x, warp = tid >> 5, lane = tid & 31, gid = lane >> 2, tig = lane & 3;
+    const int wm = warp >> 1, wn = warp & 1;  // warp tile: rows wm*32.., tokens wn*32..
+    if (tid < G2_BN) arow[tid] = tid < nn ? (alist ? alist[base + n0 + tid] : n0 + tid) : -1;
+    const u8* Wm = W + (long long)(alist ? e : 0) * mat_stride;
+    float acc[2][4][4];
+#pragma unroll
+    for (int i = 0; i < 2; ++i)
+#pragma unroll
+        for (int j = 0; j < 4; ++j)
+#pragma unroll
+            for (int k = 0; k < 4; ++k) acc[i][j][k] = 0.0f;
+    __syncthreads();
+    const int nkb = cols / G2_KC;  // callers guarantee cols % 128 == 0
+    // activations of the next step, fetched into registers while the current one multiplies
+    uint4 rx[4];
+    float rxd[2];
+    auto fetch = [&](int kb) {
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int idx = tid + 128 * i, c = idx >> 3, w16 = idx & 7, a = arow[c];
+            rx[i] = a >= 0 ? __ldg((const uint4*)(xq + (long long)(a / x_div) * cols + kb * G2_KC) + w16) : make_uint4(0, 0, 0, 0);
+        }
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            const int idx = tid + 128 * i, c = idx >> 2, h = idx & 3, a = arow[c];
+            rxd[i] = a >= 0 ? __ldg(&xd[(long long)(a / x_div) * (cols / 32) + kb * (G2_KC / 32) + h]) : 0.0f;
+        }
+    };
+    auto commit = [&](int kb) {
+#pragma unroll
+        for (int i = 0; i < 4; ++i) {
+            const int idx = tid + 128 * i, c = idx >> 3, w16 = idx & 7;
+            *(uint4*)&Xs[c * G2_RS + w16 * 16] = rx[i];
+        }
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            const int idx = tid + 128 * i, c = idx >> 2, h = idx & 3;
+            Xsc[c][h] = rxd[i];
+        }
+        // weights: 64 rows x 4 groups of 32, two groups per thread
+#pragma unroll
+        for (int i = 0; i < 2; ++i) {
+            const int idx = tid + 128 * i, rr = idx >> 2, g = idx & 3, r = r0 + rr;
+            int q[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+            float s0 = 0.0f, s1 = 0.0f;
+            if (r < rows) deq32<T>(Wm + (long long)r * row_bytes, kb * (G2_KC / 32) + g, q, s0, s1);
+            int4* dst = (int4*)&Ws[rr * G2_RS + g * 32];
+            dst[0] = make_int4(q[0], q[1], q[2], q[3]);
+            dst[1] = make_int4(q[4], q[5], q[6], q[7]);
+            Wsc[rr][2 * g] = s0;
+            Wsc[rr][2 * g + 1] = s1;
+        }
+    };
+    fetch(0);
+    for (int kb = 0; kb < nkb; ++kb) {
+        commit(kb);
+        __syncthreads();
+        if (kb + 1 < nkb) fetch(kb + 1);
+#pragma unroll
+        for (int k2 = 0; k2 < G2_KC / 32; ++k2) {
+#pragma unroll
+            for (int mi = 0; mi < 2; ++mi) {
+                const int ra = wm * 32 + mi * 16 + gid, rb = ra + 8;
+                const signed char* w0 = &Ws[ra * G2_RS + k2 * 32 + tig * 4];
+                const signed char* w1 = &Ws[rb * G2_RS + k2 * 32 + tig * 4];
+                const int a0 = *(const int*)w0, a1 = *(const int*)w1, a2 = *(const int*)(w0 + 16), a3 = *(const int*)(w1 + 16);
+                const float sa0 = Wsc[ra][2 * k2], sb0 = Wsc[rb][2 * k2], sa1 = Wsc[ra][2 * k2 + 1], sb1 = Wsc[rb][2 * k2 + 1];
+#pragma unroll
+                for (int nj = 0; nj < 4; ++nj) {
+                    const int cc = wn * 32 + nj * 8;
+                    const signed char* xp = &Xs[(cc + gid) * G2_RS + k2 * 32 + tig * 4];
+                    const int b0 = *(const int*)xp, b1 = *(const int*)(xp + 16);
+                    const float x0 = Xsc[cc + tig * 2][k2], x1 = Xsc[cc + tig * 2 + 1][k2];
+                    if constexpr (SC32) {
+                        int c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+                        asm volatile("mma.sync.aligned.m16n8k32.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5,%6,%7}, {%8,%9}, {%0,%1,%2,%3};"
+                                     : "+r"(c0), "+r"(c1), "+r"(c2), "+r"(c3)
+                                     : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));
+                        acc[mi][nj][0] = fmaf((float)c0, sa0 * x0, acc[mi][nj][0]);
+                        acc[mi][nj][1] = fmaf((float)c1, sa0 * x1, acc[mi][nj][1]);
+                        acc[mi][nj][2] = fmaf((float)c2, sb0 * x0, acc[mi][nj][2]);
+                        acc[mi][nj][3] = fmaf((float)c3, sb0 * x1, acc[mi][nj][3]);
+                    } else {
+                        // a scale per 16: two k16 products, first and second half of the group
+                        int c0 = 0, c1 = 0, c2 = 0, c3 = 0;
+                        asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
+                                     : "+r"(c0), "+r"(c1), "+r"(c2), "+r"(c3) : "r"(a0), "r"(a1), "r"(b0));
+                        acc[mi][nj][0] = fmaf((float)c0, sa0 * x0, acc[mi][nj][0]);
+                        acc[mi][nj][1] = fmaf((float)c1, sa0 * x1, acc[mi][nj][1]);
+                        acc[mi][nj][2] = fmaf((float)c2, sb0 * x0, acc[mi][nj][2]);
+                        acc[mi][nj][3] = fmaf((float)c3, sb0 * x1, acc[mi][nj][3]);
+                        c0 = c1 = c2 = c3 = 0;
+                        asm volatile("mma.sync.aligned.m16n8k16.row.col.s32.s8.s8.s32 {%0,%1,%2,%3}, {%4,%5}, {%6}, {%0,%1,%2,%3};"
+                                     : "+r"(c0), "+r"(c1), "+r"(c2), "+r"(c3) : "r"(a2), "r"(a3), "r"(b1));
+                        acc[mi][nj][0] = fmaf((float)c0, sa1 * x0, acc[mi][nj][0]);
+                        acc[mi][nj][1] = fmaf((float)c1, sa1 * x1, acc[mi][nj][1]);
+                        acc[mi][nj][2] = fmaf((float)c2, sb1 * x0, acc[mi][nj][2]);
+                        acc[mi][nj][3] = fmaf((float)c3, sb1 * x1, acc[mi][nj][3]);
+                    }
+                }
+            }
+        }
+        __syncthreads();
+    }
+#pragma unroll
+    for (int mi = 0; mi < 2; ++mi)
+#pragma unroll
+        for (int nj = 0; nj < 4; ++nj)
+#pragma unroll
+            for (int h = 0; h < 2; ++h) {
+                const int c = wn * 32 + nj * 8 + tig * 2 + h, a = arow[c];
+                if (a < 0) continue;
+                const int ra = r0 + wm * 32 + mi * 16 + gid, rb = ra + 8;
+                if (ra < rows) Y[(long long)a * rows + ra] = acc[mi][nj][h];
+                if (rb < rows) Y[(long long)a * rows + rb] = acc[mi][nj][2 + h];
+            }
+}
+
+#define GEMMQ2_KERNEL(NAME, T) extern "C" __global__ void __launch_bounds__(128) NAME(const u8* W, long long ms, int rb, int rows, int cols, const signed char* xq, const float* xd, int x_div, float* Y, int N, const int* alist, const int* off, int nexp) { gemmq2_impl<T>(W, ms, rb, rows, cols, xq, xd, x_div, Y, N, alist, off, nexp); }
+GEMMQ2_KERNEL(gemmq2_iq3_xxs, T_IQ3_XXS)
+GEMMQ2_KERNEL(gemmq2_iq2_xxs, T_IQ2_XXS)
+GEMMQ2_KERNEL(gemmq2_iq2_xs, T_IQ2_XS)
+GEMMQ2_KERNEL(gemmq2_iq2_s, T_IQ2_S)
+GEMMQ2_KERNEL(gemmq2_nvfp4, T_NVFP4)
+GEMMQ2_KERNEL(gemmq2_q8_0, T_Q8_0)

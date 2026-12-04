@@ -223,6 +223,71 @@ impl Engine {
             let ny = if grouped { n / self.cfg.n_expert_used } else { n };
             // activation rows per CTA: every CTA expands its weight tile once, so wide tiles for the dense
             // matrices (all the chunk's tokens) and narrower ones for the experts (about 32 tokens each)
+            // experts on the v0.6 kernel: 64 weight rows x 64 tokens, whole 32-value groups per thread (kernels14.cu)
+            let g2 = match w.ty {
+                GgmlType::IQ3_XXS => "gemmq2_iq3_xxs",
+                GgmlType::IQ2_XXS => "gemmq2_iq2_xxs",
+                GgmlType::IQ2_XS => "gemmq2_iq2_xs",
+                GgmlType::IQ2_S => "gemmq2_iq2_s",
+                GgmlType::NVFP4 => "gemmq2_nvfp4",
+                _ => "",
+            };
+            if grouped && !g2.is_empty() && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1") {
+                if env_flag("INKWELL_G2CHECK") {
+                    // dev: run the old kernel into a scratch buffer and compare with the new one
+                    let tmp = self.stream.alloc_zeros::<f32>(n * w.rows)?.leak();
+                    self.launch3(
+                        &format!("{tc}_32"),
+                        (w.rows.div_ceil(128) as u32, (n.div_ceil(32) + self.cfg.n_expert.min(n)) as u32, 1),
+                        256,
+                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                          A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(tmp), A::I(n as i32), A::P(alist), A::P(off),
+                          A::I(self.cfg.n_expert as i32)],
+                    )?;
+                    self.launch3(
+                        g2,
+                        (w.rows.div_ceil(64) as u32, (n.div_ceil(64) + self.cfg.n_expert.min(n)) as u32, 1),
+                        128,
+                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                          A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(y), A::I(n as i32), A::P(alist), A::P(off),
+                          A::I(self.cfg.n_expert as i32)],
+                    )?;
+                    let mut a = vec![0f32; n * w.rows];
+                    let mut b = vec![0f32; n * w.rows];
+                    unsafe { result::memcpy_dtoh_async(&mut a, tmp, self.stream.cu_stream()) }?;
+                    unsafe { result::memcpy_dtoh_async(&mut b, y, self.stream.cu_stream()) }?;
+                    self.stream.synchronize()?;
+                    let (mut diff, mut nd) = (0f32, 0usize);
+                    for (u, v) in a.iter().zip(&b) {
+                        if u.to_bits() != v.to_bits() {
+                            nd += 1;
+                            diff = diff.max((u - v).abs());
+                        }
+                    }
+                    eprintln!("g2check {g2}: {nd} of {} values differ, max |diff| {diff}", a.len());
+                    return Ok(());
+                }
+                return self.launch3(
+                    g2,
+                    (w.rows.div_ceil(64) as u32, (n.div_ceil(64) + self.cfg.n_expert.min(n)) as u32, 1),
+                    128,
+                    &[
+                        A::P(w.ptr),
+                        A::L(w.mat_stride as i64),
+                        A::I(w.row_bytes as i32),
+                        A::I(w.rows as i32),
+                        A::I(w.cols as i32),
+                        A::P(p.qx),
+                        A::P(p.qxd),
+                        A::I(x_div as i32),
+                        A::P(y),
+                        A::I(n as i32),
+                        A::P(alist),
+                        A::P(off),
+                        A::I(self.cfg.n_expert as i32),
+                    ],
+                );
+            }
             let qbn = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
             let bn: usize = if grouped { qbn("INKWELL_QBN_E", 32) } else { qbn("INKWELL_QBN_D", 128) };
             let bn = [32usize, 64, 128].into_iter().find(|&b| b >= bn.min(ny.next_power_of_two())).unwrap_or(128);

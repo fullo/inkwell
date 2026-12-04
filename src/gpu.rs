@@ -28,6 +28,7 @@ const KERNELS10: &str = include_str!("kernels10.cu");
 const KERNELS11: &str = include_str!("kernels11.cu");
 const KERNELS12: &str = include_str!("kernels12.cu");
 const KERNELS13: &str = include_str!("kernels13.cu");
+const KERNELS14: &str = include_str!("kernels14.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -452,7 +453,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -466,7 +467,8 @@ impl Engine {
             KERNELS10,
             KERNELS11,
             KERNELS12,
-            KERNELS13
+            KERNELS13,
+            KERNELS14
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -587,6 +589,12 @@ impl Engine {
             "gemmq_nvfp4_32",
             "gemmq_nvfp4_64",
             "gemmq_nvfp4_128",
+            "gemmq2_iq3_xxs",
+            "gemmq2_iq2_xxs",
+            "gemmq2_iq2_xs",
+            "gemmq2_iq2_s",
+            "gemmq2_nvfp4",
+            "gemmq2_q8_0",
             "gemmq_q2_0_32",
             "gemmq_q2_0_64",
             "gemmq_q2_0_128",
