@@ -535,7 +535,7 @@ impl Engine {
         if flash && tc {
             // full layers: up to ATTN_SPLITS key slices (8 kv heads x 8 query tiles x 9 = 576 CTAs = 16 waves of
             // 36 SMs); the kernel picks how many it uses from the position, and attn_tc_merge combines them
-            let zs = if l.swa { 1 } else { ATTN_SPLITS };
+            let zs = if l.swa { 1 } else { std::env::var("INKWELL_ATTN_SPLITS").ok().and_then(|v| v.parse().ok()).unwrap_or(ATTN_SPLITS).clamp(1, ATTN_SPLITS) };
             self.launch3(
                 "attn_tc_b",
                 (c.n_head_kv as u32, t.div_ceil(64) as u32, zs as u32),
