@@ -2375,7 +2375,9 @@ impl Engine {
         let rpc: usize = std::env::var("INKWELL_RPC")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(if stage { 16 } else { 32 });
+            .unwrap_or(if stage { 4 } else { 32 });
+        // threads per expert CTA: one warp per staged row (INKWELL_MOE_THREADS overrides)
+        let mt: u32 = std::env::var("INKWELL_MOE_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
         let smem = |w: &GT| {
             if stage {
                 (rpc * w.row_bytes + 32) as u32
@@ -2415,7 +2417,7 @@ impl Engine {
             self.launch(
                 &kname(q8_name(gt.ty)?),
                 (gt.rows.div_ceil(rpc) as u32, k as u32),
-                256,
+                mt,
                 smem(gt),
                 &[
                     A::P(gt.ptr),
@@ -2470,7 +2472,7 @@ impl Engine {
             self.launch(
                 &kname(q8_name(dt.ty)?),
                 (dt.rows.div_ceil(rpc) as u32, k as u32),
-                256,
+                mt,
                 smem(dt),
                 &[
                     A::P(dt.ptr),
