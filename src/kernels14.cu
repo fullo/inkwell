@@ -353,3 +353,151 @@ extern "C" __global__ void __launch_bounds__(256) ctl_down2(const float* in0, co
     pb = block_sum(pb, red);
     if (threadIdx.x == 0) g[j * rows + r] = pa * rsqrtf(a / n + 1e-6f) + pb * rsqrtf(b / n + 1e-6f);
 }
+
+// Grid-wide barrier for a small grid whose CTAs are all resident (bar[0] = arrivals, bar[1] = generation). The last
+// CTA to arrive resets the count and bumps the generation; reusable across launches and graph replays.
+__device__ __forceinline__ void mix_grid_bar(unsigned* bar) {
+    __syncthreads();
+    if (threadIdx.x == 0) {
+        volatile unsigned* gen = bar + 1;
+        const unsigned g = *gen;
+        __threadfence();
+        if (atomicAdd(bar, 1u) == gridDim.x - 1) {
+            bar[0] = 0;
+            __threadfence();
+            atomicAdd(bar + 1, 1u);
+        } else {
+            while (*gen == g) {}
+        }
+        __threadfence();
+    }
+    __syncthreads();
+}
+
+// mix2 (attention over the depth, optional RMS norm with a weight per query, optional short convolution that
+// writes cur first) spread over gridDim.x CTAs of 256 threads instead of one CTA of 1024: each CTA owns a slice of
+// the n elements, partial sums meet through `part` and a grid barrier. Same formulas as mix2; the sums over the
+// slices are added in CTA order, so the result is deterministic (not bit-identical to mix2, whose order differs).
+extern "C" __global__ void __launch_bounds__(256) mix3(const float* pool, int i0, int i1, int i2, int i3, int i4, int i5, int nb,
+                                                       const float* cur, const float* queries, int nq, float* out, int n,
+                                                       const float* w0, const float* w1, const float* w2, float eps, float* outn,
+                                                       const float* cv_x, const float* cv_w, float* cv_hist,
+                                                       const float* cv_resid, float cv_div, float* part, unsigned* bar) {
+    constexpr int NK = MIXS * (MIXQ + 1);
+    __shared__ float red[NK][8];
+    __shared__ float tot[NK];
+    __shared__ float p[MIXQ][MIXS];
+    __shared__ float qn[MIXQ];
+    (void)i5;
+    const int S = nb + 1;
+    const float* st[MIXS];
+    st[0] = nb > 0 ? pool + (long long)i0 * n : cur;
+    st[1] = nb > 1 ? pool + (long long)i1 * n : cur;
+    st[2] = nb > 2 ? pool + (long long)i2 * n : cur;
+    st[3] = nb > 3 ? pool + (long long)i3 * n : cur;
+    st[4] = nb > 4 ? pool + (long long)i4 * n : cur;
+    st[5] = cur;
+    if (nb < MIXS) st[nb] = cur;
+    const int lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    const int per = (n + gridDim.x - 1) / gridDim.x, lo = blockIdx.x * per, hi = min(n, lo + per);
+    if (cv_x) {
+        for (int c = lo + threadIdx.x; c < hi; c += blockDim.x) {
+            float x0 = cv_hist[c], x1 = cv_hist[n + c], x2 = cv_hist[2 * n + c], x3 = cv_x[c];
+            const float* wc = cv_w + c * 4;
+            float s = x0 * wc[0] + x1 * wc[1] + x2 * wc[2] + x3 * wc[3];
+            float r = (x3 + s) / cv_div;
+            cv_hist[c] = x1;
+            cv_hist[n + c] = x2;
+            cv_hist[2 * n + c] = x3;
+            ((float*)cur)[c] = (cv_resid ? cv_resid[c] : 0.0f) + r;
+        }
+    }
+    float acc[NK];
+#pragma unroll
+    for (int k = 0; k < NK; ++k) acc[k] = 0.0f;
+    for (int i = lo + threadIdx.x; i < hi; i += blockDim.x) {
+        float qv[MIXQ];
+#pragma unroll
+        for (int q = 0; q < MIXQ; ++q) qv[q] = q < nq ? queries[q * n + i] : 0.0f;
+#pragma unroll
+        for (int s = 0; s < MIXS; ++s) {
+            if (s < S) {
+                float x = st[s][i];
+                acc[s] += x * x;
+#pragma unroll
+                for (int q = 0; q < MIXQ; ++q) acc[MIXS * (q + 1) + s] += x * qv[q];
+            }
+        }
+    }
+#pragma unroll
+    for (int k = 0; k < NK; ++k) {
+        float v = warp_sum(acc[k]);
+        if (lane == 0) red[k][w] = v;
+    }
+    __syncthreads();
+    if (threadIdx.x < NK) {
+        float v = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) v += red[threadIdx.x][j];
+        part[blockIdx.x * NK + threadIdx.x] = v;
+    }
+    mix_grid_bar(bar);
+    if (threadIdx.x < NK) {
+        float v = 0.0f;
+        for (int b = 0; b < gridDim.x; ++b) v += __ldcg(&part[b * NK + threadIdx.x]);
+        tot[threadIdx.x] = v;
+    }
+    __syncthreads();
+    if (threadIdx.x < nq) {
+        int q = threadIdx.x;
+        float scale = rsqrtf((float)n), m = -1e30f, sc[MIXS];
+        for (int s = 0; s < S; ++s) {
+            sc[s] = tot[MIXS * (q + 1) + s] * rsqrtf(tot[s] / n + 1e-6f) * scale;
+            m = fmaxf(m, sc[s]);
+        }
+        float z = 0.0f;
+        for (int s = 0; s < S; ++s) { sc[s] = __expf(sc[s] - m); z += sc[s]; }
+        for (int s = 0; s < MIXS; ++s) p[q][s] = s < S ? sc[s] / z * rsqrtf(tot[s] / n + 1e-6f) : 0.0f;
+    }
+    __syncthreads();
+    float ss[MIXQ] = {0, 0, 0, 0};
+    for (int i = lo + threadIdx.x; i < hi; i += blockDim.x) {
+        float xv[MIXS];
+#pragma unroll
+        for (int s = 0; s < MIXS; ++s) xv[s] = s < S ? st[s][i] : 0.0f;
+#pragma unroll
+        for (int q = 0; q < MIXQ; ++q) {
+            if (q < nq) {
+                float a = 0.0f;
+#pragma unroll
+                for (int s = 0; s < MIXS; ++s) a += p[q][s] * xv[s];
+                out[q * n + i] = a;
+                ss[q] += a * a;
+            }
+        }
+    }
+    if (!outn) return;
+#pragma unroll
+    for (int q = 0; q < MIXQ; ++q) {
+        float v = warp_sum(ss[q]);
+        if (lane == 0) red[q][w] = v;
+    }
+    __syncthreads();
+    float* part2 = part + gridDim.x * NK;
+    if (threadIdx.x < nq) {
+        float v = 0.0f;
+#pragma unroll
+        for (int j = 0; j < 8; ++j) v += red[threadIdx.x][j];
+        part2[blockIdx.x * MIXQ + threadIdx.x] = v;
+    }
+    mix_grid_bar(bar);
+    if (threadIdx.x < nq) {
+        float v = 0.0f;
+        for (int b = 0; b < gridDim.x; ++b) v += __ldcg(&part2[b * MIXQ + threadIdx.x]);
+        qn[threadIdx.x] = rsqrtf(v / n + eps);
+    }
+    __syncthreads();
+    const float* ws[3] = {w0, w1, w2};
+    for (int i = lo + threadIdx.x; i < hi; i += blockDim.x)
+        for (int q = 0; q < nq; ++q) outn[q * n + i] = out[q * n + i] * qn[q] * ws[q][i];
+}

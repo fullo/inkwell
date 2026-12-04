@@ -360,6 +360,9 @@ struct Bufs {
     xda: u64,
     xsa: u64,
     counter: u64,
+    /// mix3: grid barrier (2 words) and partial sums
+    mixbar: u64,
+    mixpart: u64,
     part_ml: u64,
     part_acc: u64,
     rng: u64,
@@ -512,6 +515,7 @@ impl Engine {
             "copy_f32",
             "logits_argmax",
             "mix2",
+            "mix3",
             "ctl_down",
             "ctl_down2",
             "ctl_up",
@@ -1083,6 +1087,8 @@ impl Engine {
             xda: f(3 * nh.max(d) / 32)?,
             xsa: f(3 * nh.max(d) / 32)?,
             counter: alloc(4)?,
+            mixbar: alloc(8)?,
+            mixpart: f(64 * 40)?,
             part_ml: f(cfg.n_head * AS_SPLITS * 2)?,
             part_acc: f(cfg.n_head * AS_SPLITS * 128)?,
             rng: alloc(8)?,
@@ -2014,6 +2020,12 @@ impl Engine {
             A::P(cr),
             A::F(cdiv),
         ]);
+        // spread over several CTAs (mix3, grid barrier) unless INKWELL_MIX_CTAS=1
+        let nc: usize = std::env::var("INKWELL_MIX_CTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(9).clamp(1, 36);
+        if nc > 1 {
+            args.extend([A::P(self.b.mixpart), A::P(self.b.mixbar)]);
+            return self.launch("mix3", (nc as u32, 1), 256, 0, &args);
+        }
         self.launch("mix2", (1, 1), 1024, 0, &args)
     }
 
