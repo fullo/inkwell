@@ -47,6 +47,8 @@ the CPU reference). The engine is not bit-deterministic: the same build moves by
   - a command that rebuilds the ppl reference from UD-Q8_K_XL;
   - a noise band from repeated ppl runs;
   - the GPU, driver, clocks and commit recorded with every result.
+- docs: [the history of the strategies](docs/history.md) ([in Italian](docs/storia.md)), written to be studied, with
+  diagrams, everyday comparisons, questions with answers, an exercise and a glossary; charts from `tools/plot_history.py`.
 - docs: a bit-for-bit comparison with llama.cpp on 2026-12-04 (speed, needle in a haystack, resume after a restart,
   largest context), with llama.cpp's speeds taken from llama-server.
 

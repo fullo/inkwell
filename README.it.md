@@ -5,6 +5,8 @@ risposte il più vicine possibile al modello completo.**
 
 *[Read in English](README.md)*
 
+**Non sai come funziona un motore di inferenza?** [La storia delle strategie di Inkwell](docs/storia.md) spiega ogni idea partendo dalle basi, con schemi, paragoni di tutti i giorni, domande e un esercizio da provare sul tuo PC.
+
 ## Perché esiste Inkwell
 
 I modelli locali sono ormai abbastanza bravi da lavorare su materiale vero: un libro di 300 pagine per un corso, i

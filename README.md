@@ -5,6 +5,8 @@ possible to the full model.**
 
 *[Leggi in italiano](README.it.md)*
 
+**New to how an inference engine works?** [The history of Inkwell's strategies](docs/history.md) explains each idea from first principles, with diagrams, everyday comparisons, questions and an exercise to try on your PC.
+
 ## Why Inkwell exists
 
 Local models are good enough to work on real material: a 300-page book for a course, the sources of an
