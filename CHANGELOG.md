@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Thinking loops
+Inkling-2-Mini sometimes gets stuck repeating the same reasoning, especially while debugging code; its model card
+says so and recommends a limit on the output. Before, a loop could run until the context was full.
+- **Loop guard** (`src/loopguard.rs`): while the model thinks, Inkwell counts every run of 30 consecutive tokens.
+  When one run has come back 20 times, the generation stops. It is like a teacher who hears a student read the same
+  line for the twentieth time and closes the book. The rule is the one of the study "Wait, Wait, Wait... Why Do
+  Reasoning Models Loop?" (arXiv 2512.12895), applied during generation instead of afterwards. The answer and the
+  tool calls are not watched: a table or a list may repeat on purpose.
+  - `--loop-guard NGRAM:REPEATS` (default `30:20`, `off` disables it); per request `inkwell_loop_guard`
+    (`"30:20"`, `"off"`, `false` or `{"ngram": 30, "repeats": 20}`).
+  - The client sees a normal stop for length (`finish_reason: "length"`, `stop_reason: "max_tokens"`,
+    `done_reason: "length"`); `usage.inkwell_stop_reason` (`inkwell_stop_reason` in Ollama) says `"loop"`.
+- **Answer length**: a request without `max_tokens` stops at `--max-tokens` (default 32768), no longer at the end of
+  the context.
+
 ## v0.5.0 (2026-12-04)
 
 Faster attention and prompt reading, found with a kernel profiler (Nsight Compute), and reproducible benchmarks.

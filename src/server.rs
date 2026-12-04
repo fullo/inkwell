@@ -7,6 +7,7 @@
 
 use crate::gguf::Gguf;
 use crate::gpu::{self, Engine};
+use crate::loopguard::{LoopConfig, LoopGuard};
 use crate::tokenizer::Tokenizer;
 use anyhow::{Result, anyhow};
 use serde_json::{Map, Value, json};
@@ -261,6 +262,7 @@ pub struct Job {
     seed: u64,
     stop: Vec<String>,
     marks: Vec<Mark>,
+    loop_guard: Option<LoopConfig>,
     tx: Sender<Ev>,
     cancel: Arc<AtomicBool>,
 }
@@ -639,6 +641,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     let mut reason = "length";
     let room = eng.max_ctx - sess.cached.len() - 1;
     let mut tool_called = false;
+    let mut guard = job.loop_guard.map(LoopGuard::new);
     while n < job.max_tokens.min(room) {
         if job.cancel.load(Ordering::Relaxed) {
             reason = "cancelled";
@@ -667,11 +670,25 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let (ttx, trx) = channel();
         parser.push(next, &ttx);
         drop(ttx);
+        // the loop guard watches the thinking only: answers and tool calls may repeat on purpose (tables, lists)
+        if let Some(g) = &mut guard {
+            if parser.mode == 1 {
+                if g.push(next) {
+                    reason = "loop";
+                    eprintln!("loop guard: the thinking repeats itself, generation stopped after {n} tokens");
+                }
+            } else {
+                g.gap();
+            }
+        }
         for ev in trx {
             if matches!(ev, Ev::ToolCall { .. }) {
                 tool_called = true;
             }
             let _ = tx_probe.send(ev);
+        }
+        if reason == "loop" {
+            break;
         }
         if !job.stop.is_empty() && parser.answer.len() > before {
             if job
@@ -1004,6 +1021,10 @@ struct Ctx {
     jobs: Mutex<Sender<Job>>,
     default_effort: f32,
     max_ctx: usize,
+    /// max_tokens of a request that sets none
+    max_tokens_default: usize,
+    /// loop guard of a request that does not set inkwell_loop_guard
+    loop_guard: Option<LoopConfig>,
     /// live state for /v1/inkwell/profile (current mode, contexts, cache), written by the worker
     status: Arc<Mutex<Value>>,
     /// measured profile of this machine (benchmarks), from the --profile file
@@ -1019,6 +1040,7 @@ fn harness_hints() -> Value {
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
         "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
+        "Thinking loops: the thinking stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times); the answer then ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have', at a lower reasoning effort.",
         "Side requests (a question about the conversation, a summary) that branch off and are then dropped are free: the state before the last message of every prompt is kept, so the next turn of the main conversation resumes from it (side_branches: true)."
     ])
 }
@@ -1032,6 +1054,7 @@ struct Params {
     seed: u64,
     stop: Vec<String>,
     marks: Vec<Mark>,
+    loop_guard: Option<LoopConfig>,
 }
 
 fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
@@ -1046,6 +1069,7 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
         seed: p.seed,
         stop: p.stop,
         marks: p.marks,
+        loop_guard: p.loop_guard,
         tx,
         cancel: cancel.clone(),
     };
@@ -1091,13 +1115,14 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
     let p = Params {
         prompt,
         marks,
+        loop_guard: request_loop_guard(ctx, body),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body
             .get("max_completion_tokens")
             .or(body.get("max_tokens"))
             .and_then(Value::as_u64)
             .map(|v| v as usize)
-            .unwrap_or(ctx.max_ctx),
+            .unwrap_or(ctx.max_tokens_default),
         temp: body
             .get("temperature")
             .and_then(Value::as_f64)
@@ -1152,9 +1177,9 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
         }
         let v = json!({
             "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
-            "choices": [{"index": 0, "message": msg, "finish_reason": reason}],
+            "choices": [{"index": 0, "message": msg, "finish_reason": openai_reason(reason)}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints},
+                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason},
             "timings": {"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s, "predicted_per_second": gen_tokens as f64 / decode_s},
         });
         let r = json_response(200, &v);
@@ -1204,9 +1229,9 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
                     cached,
                     checkpoints,
                 } => {
-                    let mut b = chunk(json!({}), json!(reason));
+                    let mut b = chunk(json!({}), json!(openai_reason(reason)));
                     let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints});
+                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason});
                     let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
                                          "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
                     let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
@@ -1368,10 +1393,32 @@ fn anthropic_effort(body: &Value, default: f32) -> (f32, bool) {
     }
 }
 
+/// finish_reason for OpenAI-style clients: a stop of the loop guard is reported as "length", the standard value
+/// for an answer cut short; usage.inkwell_stop_reason says "loop".
+fn openai_reason(reason: &str) -> &str {
+    if reason == "loop" { "length" } else { reason }
+}
+
+/// Loop guard of a request: inkwell_loop_guard as "ngram:repeats" / "off" / false / {"ngram", "repeats"}, else the
+/// server default (--loop-guard).
+fn request_loop_guard(ctx: &Ctx, body: &Value) -> Option<LoopConfig> {
+    match body.get("inkwell_loop_guard") {
+        Some(Value::Bool(false)) | Some(Value::Null) => None,
+        Some(Value::String(s)) => LoopConfig::parse(s).unwrap_or(ctx.loop_guard),
+        Some(o @ Value::Object(_)) => {
+            let d = ctx.loop_guard.unwrap_or_default();
+            let ngram = o.get("ngram").and_then(Value::as_u64).map_or(d.ngram, |v| v as usize);
+            let repeats = o.get("repeats").and_then(Value::as_u64).map_or(d.repeats, |v| v as u32);
+            (ngram >= 2 && repeats >= 2).then_some(LoopConfig { ngram, repeats })
+        }
+        _ => ctx.loop_guard,
+    }
+}
+
 fn anthropic_stop(reason: &str) -> &'static str {
     match reason {
         "tool_calls" => "tool_use",
-        "length" => "max_tokens",
+        "length" | "loop" => "max_tokens",
         _ => "end_turn",
     }
 }
@@ -1408,8 +1455,9 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
     let p = Params {
         prompt,
         marks,
+        loop_guard: request_loop_guard(ctx, body),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
-        max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_ctx, |v| v as usize),
+        max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_tokens_default, |v| v as usize),
         temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
         top_p: body.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
         seed: random_seed(),
@@ -1441,7 +1489,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     let v = json!({"id": id, "type": "message", "role": "assistant", "model": model, "content": blocks,
                         "stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null,
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints}});
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason}});
                     let data = serde_json::to_vec(&v)?;
                     return Ok(tiny_http::Response::new(
                         200.into(),
@@ -1531,7 +1579,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     out.extend(ev("message_delta", json!({"type": "message_delta",
                         "delta": {"stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null},
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints}})));
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason}})));
                     out.extend(ev("message_stop", json!({"type": "message_stop"})));
                 }
                 Ev::Error(msg) => {
@@ -1594,11 +1642,12 @@ fn ollama(
     let p = Params {
         prompt,
         marks,
+        loop_guard: request_loop_guard(ctx, body),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: if num_predict > 0 {
             num_predict as usize
         } else {
-            ctx.max_ctx
+            ctx.max_tokens_default
         },
         temp: opts
             .get("temperature")
@@ -1642,15 +1691,15 @@ fn ollama(
         }) = done
         {
             let ns = |s: f64| (s * 1e9) as u64;
-            v["done_reason"] = json!(if *reason == "tool_calls" {
-                "stop"
-            } else {
-                *reason
+            v["done_reason"] = json!(match *reason {
+                "tool_calls" => "stop",
+                r => openai_reason(r),
             });
             v["total_duration"] = json!(ns(prefill_s + decode_s));
             v["load_duration"] = json!(0);
             v["prompt_eval_count"] = json!(prompt_tokens);
             v["inkwell_checkpoints"] = json!(checkpoints);
+            v["inkwell_stop_reason"] = json!(reason);
             v["prompt_eval_duration"] = json!(ns(*prefill_s));
             v["eval_count"] = json!(gen_tokens);
             v["eval_duration"] = json!(ns(*decode_s));
@@ -1850,6 +1899,8 @@ pub fn serve(
     effort: f32,
     disk: Option<(std::path::PathBuf, u64, usize)>,
     profile_path: std::path::PathBuf,
+    max_tokens_default: usize,
+    loop_guard: Option<LoopConfig>,
 ) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
@@ -1873,6 +1924,8 @@ pub fn serve(
         jobs: Mutex::new(jtx),
         default_effort: effort,
         max_ctx: ctx_len,
+        max_tokens_default: max_tokens_default.min(ctx_len),
+        loop_guard,
         status,
         profile,
     });
