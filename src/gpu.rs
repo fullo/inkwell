@@ -626,6 +626,7 @@ impl Engine {
             "ctl_cat_b",
             "ctl_combine_b",
             "attn_split",
+            "attn_split_dq",
             "attn_combine",
             "logits_sample",
             "nll_rows",
@@ -2277,8 +2278,10 @@ impl Engine {
             // of 2 x 36 SMs (8 kv heads x 72 = 576 CTAs)
             let nsplit = if l.swa { std::env::var("INKWELL_SWA_SPLITS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(16).clamp(1, AS_SPLITS) } else { AS_SPLITS };
             let chunk = 0usize;
+            // quantized full-context layers: Q.K in integers (attn_split_dq) unless INKWELL_ATTN_FP32=1
+            let an = if !l.swa && s.kvd != 0 && !env_flag("INKWELL_ATTN_FP32") { "attn_split_dq" } else { "attn_split" };
             self.launch(
-                "attn_split",
+                an,
                 (c.n_head_kv as u32, nsplit as u32),
                 128,
                 0,

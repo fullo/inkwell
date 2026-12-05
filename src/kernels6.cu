@@ -12,6 +12,10 @@
 // 128 B in q8). A warp walks 16-key tiles (4 steps of 4 keys); all K and V loads of a tile are issued before use.
 // fp32 dot products and accumulators, online softmax per warp; warps merge at the end.
 #define DS_IT 4
+#ifndef AS_MINB
+#define AS_MINB 4  // attn_split_dq: CTAs per SM the register budget must allow (202 registers left 2; the fp32
+                   // attn_split stays uncapped: capped, its q8 path spills and runs 6x slower)
+#endif
 #define DS_TK (DS_IT * 4)  // keys per warp tile
 struct DsRaw { uint4 w; float s; int q4; };
 __device__ __forceinline__ DsRaw ds_load(const KVD* d, int isv, int j, int last, int h, int c) {
@@ -32,22 +36,34 @@ __device__ __forceinline__ DsRaw ds_load(const KVD* d, int isv, int j, int last,
 }
 // the 16 integers of a raw chunk as floats (q4: 0..15 without the -8 offset; q8: -128..127)
 __device__ __forceinline__ void ds_ints(const DsRaw& r, float* x) {
+    // integer -> float without the conversion unit (a quarter-rate pipe that bounded this kernel): the byte goes into
+    // the mantissa of 2^23 (one byte permute), then one subtraction. Exact, same values as (float)(int).
     if (r.q4) {
         u32 w[2] = {r.w.x, r.w.y};
         #pragma unroll
-        for (int i = 0; i < 8; ++i) {
-            u32 b = (w[i >> 2] >> (8 * (i & 3))) & 0xff;
-            x[2 * i] = (float)(b & 0xf);
-            x[2 * i + 1] = (float)(b >> 4);
+        for (int k = 0; k < 2; ++k) {
+            const u32 lo = w[k] & 0x0f0f0f0fu, hi = (w[k] >> 4) & 0x0f0f0f0fu;
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) {
+                x[8 * k + 2 * i] = __int_as_float((int)__byte_perm(lo, 0x4b000000u, 0x7440 + i)) - 8388608.0f;
+                x[8 * k + 2 * i + 1] = __int_as_float((int)__byte_perm(hi, 0x4b000000u, 0x7440 + i)) - 8388608.0f;
+            }
         }
     } else {
-        u32 w[4] = {r.w.x, r.w.y, r.w.z, r.w.w};
+        u32 w[4] = {r.w.x ^ 0x80808080u, r.w.y ^ 0x80808080u, r.w.z ^ 0x80808080u, r.w.w ^ 0x80808080u};
         #pragma unroll
-        for (int i = 0; i < 16; ++i) x[i] = (float)(signed char)((w[i >> 2] >> (8 * (i & 3))) & 0xff);
+        for (int k = 0; k < 4; ++k)
+            #pragma unroll
+            for (int i = 0; i < 4; ++i) x[4 * k + i] = __int_as_float((int)__byte_perm(w[k], 0x4b000000u, 0x7440 + i)) - 8388736.0f;
     }
 }
 
-extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, const float* r, const u16* kcache, const u16* vcache,
+// DQ (v0.6, quantized caches only): the Q.K products in integers with dp4a. Q is quantized to int8 per lane and
+// head (16 dims, one scale), the 4-bit keys go in as their nibbles (masked, no conversion) and the 8-bit keys as
+// they are; the -8 offset of q4 is applied through the sum of the quantized Q. Four dp4a per head replace sixteen
+// int->float conversions and sixteen FMAs. The P.V side is unchanged (fp32).
+template <bool DQ>
+__device__ __forceinline__ void attn_split_impl(const float* q, const float* r, const u16* kcache, const u16* vcache,
                                       const float* rel_bias, const int* d_pos, float* part_ml, float* part_acc,
                                       int nh, int nkv, int nrel, int extent, int window, int cache_len, float scale,
                                       int chunk_unused, int nsplit, const KVD* kvd) {
@@ -85,6 +101,31 @@ extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, con
             qsum[h] += qv[h][4 * i4] + qv[h][4 * i4 + 1] + qv[h][4 * i4 + 2] + qv[h][4 * i4 + 3];
         }
     }
+    // DQ: the lane's 16 dims of each head as int8 (scale qd): natural order (q8 keys) and even/odd dims (q4 nibbles)
+    float qd[AS_G];
+    int qn[AS_G][4], qe[AS_G][2], qo[AS_G][2], qis[AS_G];
+    if constexpr (DQ) {
+        #pragma unroll
+        for (int h = 0; h < AS_G; ++h) {
+            float am = 0.0f;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) am = fmaxf(am, fabsf(qv[h][i]));
+            qd[h] = am / 127.0f;
+            const float inv = am > 0.0f ? 127.0f / am : 0.0f;
+            int qi[16];
+            qis[h] = 0;
+            #pragma unroll
+            for (int i = 0; i < 16; ++i) { qi[i] = __float2int_rn(qv[h][i] * inv); qis[h] += qi[i]; }
+            auto pk = [](int a, int b, int c2, int d2) { return (int)((a & 0xff) | ((b & 0xff) << 8) | ((c2 & 0xff) << 16) | ((u32)(d2 & 0xff) << 24)); };
+            #pragma unroll
+            for (int k = 0; k < 4; ++k) qn[h][k] = pk(qi[4 * k], qi[4 * k + 1], qi[4 * k + 2], qi[4 * k + 3]);
+            #pragma unroll
+            for (int k = 0; k < 2; ++k) {
+                qe[h][k] = pk(qi[8 * k], qi[8 * k + 2], qi[8 * k + 4], qi[8 * k + 6]);
+                qo[h][k] = pk(qi[8 * k + 1], qi[8 * k + 3], qi[8 * k + 5], qi[8 * k + 7]);
+            }
+        }
+    }
     const long long kvs = (long long)nkv * AS_HD;
     float m[AS_G], l[AS_G], vsum[AS_G], acc[AS_G][16];
     #pragma unroll
@@ -107,6 +148,24 @@ extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, con
             }
             #pragma unroll
             for (int it = 0; it < DS_IT; ++it) {
+                if constexpr (DQ) {
+                    const uint4 w = kr[it].w;
+                    if (kr[it].q4) {
+                        const int lo0 = (int)(w.x & 0x0f0f0f0fu), hi0 = (int)((w.x >> 4) & 0x0f0f0f0fu);
+                        const int lo1 = (int)(w.y & 0x0f0f0f0fu), hi1 = (int)((w.y >> 4) & 0x0f0f0f0fu);
+                        #pragma unroll
+                        for (int h = 0; h < AS_G; ++h) {
+                            int dI = __dp4a(lo0, qe[h][0], __dp4a(hi0, qo[h][0], __dp4a(lo1, qe[h][1], __dp4a(hi1, qo[h][1], 0))));
+                            sc[it][h] = kr[it].s * qd[h] * (float)(dI - 8 * qis[h]);
+                        }
+                    } else {
+                        #pragma unroll
+                        for (int h = 0; h < AS_G; ++h) {
+                            int dI = __dp4a((int)w.x, qn[h][0], __dp4a((int)w.y, qn[h][1], __dp4a((int)w.z, qn[h][2], __dp4a((int)w.w, qn[h][3], 0))));
+                            sc[it][h] = kr[it].s * qd[h] * (float)dI;
+                        }
+                    }
+                } else {
                 float x[16];
                 ds_ints(kr[it], x);
                 #pragma unroll
@@ -116,8 +175,9 @@ extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, con
                     for (int i = 0; i < 16; ++i) d += qv[h][i] * x[i];
                     sc[it][h] = kr[it].s * (kr[it].q4 ? d - 8.0f * qsum[h] : d);
                 }
+                }
             }
-        } else {
+        } else if constexpr (!DQ) {
             #pragma unroll
             for (int it = 0; it < DS_IT; ++it) {
                 int jj = min(j0 + it * 4 + g, k1 - 1);
@@ -199,7 +259,7 @@ extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, con
                     for (int i = 0; i < 16; ++i) acc[h][i] += ps * x[i];
                 }
             }
-        } else {
+        } else if constexpr (!DQ) {
             #pragma unroll
             for (int it = 0; it < DS_IT; ++it) {
                 int jj = min(j0 + it * 4 + g, k1 - 1);
@@ -259,6 +319,21 @@ extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, con
             part_ml[((long long)(h0 + h) * nsplit + sp) * 2 + 1] = L;
         }
     }
+}
+
+extern "C" __global__ void __launch_bounds__(128) attn_split(const float* q, const float* r, const u16* kcache, const u16* vcache,
+                                      const float* rel_bias, const int* d_pos, float* part_ml, float* part_acc,
+                                      int nh, int nkv, int nrel, int extent, int window, int cache_len, float scale,
+                                      int chunk_unused, int nsplit, const KVD* kvd) {
+    attn_split_impl<false>(q, r, kcache, vcache, rel_bias, d_pos, part_ml, part_acc, nh, nkv, nrel, extent, window, cache_len,
+                           scale, chunk_unused, nsplit, kvd);
+}
+extern "C" __global__ void __launch_bounds__(128, AS_MINB) attn_split_dq(const float* q, const float* r, const u16* kcache, const u16* vcache,
+                                      const float* rel_bias, const int* d_pos, float* part_ml, float* part_acc,
+                                      int nh, int nkv, int nrel, int extent, int window, int cache_len, float scale,
+                                      int chunk_unused, int nsplit, const KVD* kvd) {
+    attn_split_impl<true>(q, r, kcache, vcache, rel_bias, d_pos, part_ml, part_acc, nh, nkv, nrel, extent, window, cache_len,
+                          scale, chunk_unused, nsplit, kvd);
 }
 
 // softcap the logits, then greedy (temp <= 0) or sample from softmax(logits / temp) with a counter-based RNG;
