@@ -135,9 +135,12 @@ Prompt / generazione in token/s. Inkwell v0.6.0: 32K e 128K token, `bench/bench.
 | contesto massimo con tutti i layer sulla GPU | 393.216 token a 4 bit (0,97 GiB di esperti in RAM) e a 8 bit (3,83 GiB) | 327.680 a 4 bit (393.216 rifiutato); a 8 bit lavora dalla RAM (5,9 token/s) |
 | **file preciso** (NVFP4 ufficiale), memoria a 8 bit, 32K token | 811 / 44,8 | 1.336 / 49,2 (`-ncmoe 2`) |
 
-(\*) Misurato con `llama-bench` il 2/12/2026: leggere 262.144 token a 60 token/s richiede più di un'ora per prova,
-quindi non è stato misurato di nuovo. (\*\*) Prima richiesta; llama-server ha letto i due prompt successivi da 256K a
-365 e 201 token/s ([dettagli](docs/benchmark.it.md#contesto-lungo-inkwell-e-llamacpp)). Per le altre velocità di
+(\*) Misurato con `llama-bench` il 2/12/2026, una sola prova; di quella prova sono rimaste solo le due medie. Leggere
+262.144 token a 60 token/s richiede più di un'ora per prova, quindi non è stato misurato di nuovo. (\*\*) Prima di tre
+richieste (non si usa la mediana perché llama-server rallentava da una richiesta all'altra): i due prompt successivi
+da 256K sono stati letti a 365 e 201 token/s, con la generazione a 30,7
+([dettagli](docs/benchmark.it.md#inkwell-e-llamacpp-a-pari-bit)). I dati grezzi di llama.cpp del 2-4/12/2026 sono in
+[docs/measurements/2026-12-04_llamacpp](docs/measurements/2026-12-04_llamacpp/README.md). Per le altre velocità di
 llama.cpp si usano i tempi del server e non `llama-bench`, perché a 128K con la memoria a 8 bit `llama-bench` ha
 dato 807 token/s contro i 1.051 del server (4/12/2026).
 
@@ -805,7 +808,7 @@ su una RTX 5060 Ti 16 GB con la memoria mista e 32K token di contesto:
 
 Il confronto con llama.cpp è in [Misurato contro llama.cpp](#misurato-contro-llamacpp). Quali tecniche di llama.cpp
 sono state provate, adottate o lasciate da parte è in
-[Cosa abbiamo provato da llama.cpp](docs/benchmark.it.md#cosa-abbiamo-provato-da-llamacpp).
+[Cosa abbiamo provato da llama.cpp](docs/storia.md#cosa-abbiamo-provato-da-llamacpp) (nell'appendice della storia).
 
 ## Verifiche
 

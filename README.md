@@ -138,7 +138,7 @@ Prompt / generation in tokens/s. Inkwell v0.6.0: 32K and 128K tokens, `bench/ben
 (\*) Measured with `llama-bench` on 2026-12-02, one run; only its two averages were kept. Reading 262,144 tokens at
 60 tokens/s takes over an hour per run, so it was not measured again. (\*\*) First of three requests (median not
 used, because llama-server slowed down from one request to the next): the following two 256K prompts were read at
-365 and 201 tokens/s, with generation at 30.7 ([details](docs/benchmark.md#long-context-inkwell-and-llamacpp)).
+365 and 201 tokens/s, with generation at 30.7 ([details](docs/benchmark.md#inkwell-and-llamacpp-same-bits)).
 The raw llama.cpp data of 2026-12-02/04 are in [docs/measurements/2026-12-04_llamacpp](docs/measurements/2026-12-04_llamacpp/README.md). For the other llama.cpp speeds the
 server's timings are used, not `llama-bench`, because at 128K with 8-bit memory `llama-bench` gave 807 tokens/s
 against the server's 1,051 (2026-12-04).
@@ -787,7 +787,7 @@ an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context:
   `INKWELL_PT` forces it. A larger chunk takes more VRAM, which is why the VRAM column is close to 16 GiB.
 
 Against llama.cpp, see [Measured against llama.cpp](#measured-against-llamacpp). Which llama.cpp techniques were
-tried, adopted or set aside is in [What we tried from llama.cpp](docs/benchmark.md#what-we-tried-from-llamacpp).
+tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md#what-we-tried-from-llamacpp) (in the appendix of the history).
 
 ## Validation
 
