@@ -1,0 +1,8 @@
+kernels compiled in 644.97ms
+uploaded 10.61 GiB of weights in 4.81s
+KV cache of the global-attention layers: Q8
+VRAM: 0.56 GiB free of 15.90 GiB
+disk KV cache: F:/claude/perf/samebit/kvcache_q8 (0 usable files)
+Fast mode ready in 5.6s (context 140000)
+inkwell listening on http://127.0.0.1:8095  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 130676 tokens, 3 checkpoints, 8.9s

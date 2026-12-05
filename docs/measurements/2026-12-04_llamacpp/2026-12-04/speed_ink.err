@@ -1,0 +1,62 @@
+kernels compiled in 673.26ms
+uploaded 10.61 GiB of weights in 4.26s
+KV cache of the global-attention layers: Q8
+VRAM: 1.45 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 613.88ms
+uploaded 10.61 GiB of weights in 4.19s
+KV cache of the global-attention layers: Q8
+VRAM: 1.45 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 680.07ms
+uploaded 10.61 GiB of weights in 4.30s
+KV cache of the global-attention layers: Q8
+VRAM: 0.75 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 657.34ms
+uploaded 10.61 GiB of weights in 4.15s
+KV cache of the global-attention layers: Q8
+VRAM: 0.84 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 598.76ms
+weights in RAM (PCIe): 8 expert tensors, 1.82 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+uploaded 10.61 GiB of weights in 4.30s
+KV cache of the global-attention layers: Q8
+VRAM: 0.46 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 609.67ms
+weights in RAM (PCIe): 8 expert tensors, 1.82 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+uploaded 10.61 GiB of weights in 4.31s
+KV cache of the global-attention layers: Q8
+VRAM: 0.02 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 718.44ms
+uploaded 10.61 GiB of weights in 4.35s
+KV cache of the global-attention layers: Q4
+VRAM: 1.70 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 613.62ms
+uploaded 10.61 GiB of weights in 4.30s
+KV cache of the global-attention layers: Q4
+VRAM: 1.11 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 654.34ms
+uploaded 10.61 GiB of weights in 4.41s
+KV cache of the global-attention layers: Q4
+VRAM: 0.88 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 668.94ms
+uploaded 10.61 GiB of weights in 4.19s
+KV cache of the global-attention layers: Q4
+VRAM: 0.65 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 625.40ms
+uploaded 10.61 GiB of weights in 4.32s
+KV cache of the global-attention layers: Q4
+VRAM: 0.52 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 604.55ms
+uploaded 10.61 GiB of weights in 4.13s
+KV cache of the global-attention layers: Q4
+VRAM: 0.54 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free

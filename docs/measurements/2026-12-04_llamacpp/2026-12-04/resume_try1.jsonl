@@ -1,0 +1,12 @@
+{"engine":"inkwell","kv":"q8","step":"first","r":{"seconds": 151.51, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"engine":"inkwell","kv":"q8","step":"after_restart","start_s":6.25,"cache_bytes":3041807274,"r":{"seconds": 3.04, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"engine":"inkwell","kv":"q4","step":"first","r":{"seconds": 144.59, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"engine":"inkwell","kv":"q4","step":"after_restart","start_s":5.75,"cache_bytes":1971309466,"r":{"seconds": 2.45, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"engine":"llama.cpp","kv":"q8_0","step":"first","r":}
+{"engine":"llama.cpp","kv":"q8_0","step":"save","seconds":0.07,"bytes":null,"reply":{"error":{"message":"Loading model","type":"unavailable_error","code":503}}}
+{"engine":"llama.cpp","kv":"q8_0","step":"restart_restore","start_s":0.59,"restore_s":0.07,"restore_reply":{"error":{"message":"Loading model","type":"unavailable_error","code":503}},"r":}
+{"engine":"llama.cpp","kv":"q8_0","step":"restart_reread","start_s":0.60,"r":}
+{"engine":"llama.cpp","kv":"q4_0","step":"first","r":}
+{"engine":"llama.cpp","kv":"q4_0","step":"save","seconds":0.08,"bytes":null,"reply":{"error":{"message":"Loading model","type":"unavailable_error","code":503}}}
+{"engine":"llama.cpp","kv":"q4_0","step":"restart_restore","start_s":0.59,"restore_s":0.08,"restore_reply":{"error":{"message":"Loading model","type":"unavailable_error","code":503}},"r":}
+{"engine":"llama.cpp","kv":"q4_0","step":"restart_reread","start_s":0.60,"r":}
