@@ -1,0 +1,57 @@
+kernels compiled in 686.44ms
+weights in RAM (PCIe): 8 expert tensors, 1.82 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+uploaded 10.61 GiB of weights in 4.24s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.62 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 685.23ms
+weights in RAM (PCIe): 8 expert tensors, 1.82 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+uploaded 10.61 GiB of weights in 4.01s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.80 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 684.27ms
+weights in RAM (PCIe): 8 expert tensors, 1.82 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+uploaded 10.61 GiB of weights in 4.01s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.80 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 691.50ms
+uploaded 10.61 GiB of weights in 3.95s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.86 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 670.20ms
+uploaded 10.61 GiB of weights in 3.85s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.86 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 679.92ms
+uploaded 10.61 GiB of weights in 3.92s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.86 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 664.02ms
+uploaded 10.61 GiB of weights in 3.85s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 1.02 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 667.84ms
+uploaded 10.61 GiB of weights in 3.83s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 1.02 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 666.75ms
+uploaded 10.61 GiB of weights in 3.85s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 1.02 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free

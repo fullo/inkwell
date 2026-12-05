@@ -1,0 +1,9 @@
+{"ctx":262144,"decode_tok_s":29.897271806211673,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"iq3_q8","prefill_tok_s":405.84511446935966,"vram_gib":15.278034210205078,"run":1}
+{"ctx":262144,"decode_tok_s":29.89663495388899,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"iq3_q8","prefill_tok_s":409.2733711367479,"vram_gib":15.103870391845703,"run":2}
+{"ctx":262144,"decode_tok_s":29.888929934277044,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"iq3_q8","prefill_tok_s":409.1173663524255,"vram_gib":15.103870391845703,"run":3}
+{"ctx":262144,"decode_tok_s":48.76534527312174,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"iq3_mix","prefill_tok_s":921.5531268561183,"vram_gib":15.041370391845703,"run":1}
+{"ctx":262144,"decode_tok_s":48.77616784245176,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"iq3_mix","prefill_tok_s":921.3009697094412,"vram_gib":15.041370391845703,"run":2}
+{"ctx":262144,"decode_tok_s":48.76916718760139,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"iq3_mix","prefill_tok_s":921.2029631421877,"vram_gib":15.041370391845703,"run":3}
+{"ctx":262144,"decode_tok_s":50.54107178739329,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"iq3_q4","prefill_tok_s":923.0704308960795,"vram_gib":14.885120391845703,"run":1}
+{"ctx":262144,"decode_tok_s":50.53369703382595,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"iq3_q4","prefill_tok_s":919.3299412745771,"vram_gib":14.885120391845703,"run":2}
+{"ctx":262144,"decode_tok_s":50.5453866968886,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"iq3_q4","prefill_tok_s":923.1659593849764,"vram_gib":14.885120391845703,"run":3}
