@@ -1,0 +1,10 @@
+kernels compiled in 705.58ms
+weights in RAM (PCIe): 5 expert tensors, 1.78 GiB (free VRAM 14.81 GiB, KV+buffers 2.30 GiB)
+uploaded 14.05 GiB of weights in 6.21s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.85 GiB free of 15.90 GiB
+disk KV cache: kvcache (0 usable files)
+Precise mode ready in 7.1s (context 65536)
+inkwell listening on http://127.0.0.1:8085  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 18339 tokens, 1 checkpoints, 1.4s

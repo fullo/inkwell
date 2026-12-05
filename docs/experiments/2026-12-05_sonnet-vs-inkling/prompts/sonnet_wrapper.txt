@@ -1,0 +1,16 @@
+Instructions given to the two Claude Code subagents (model "sonnet"). The user prompt itself is the same file
+the Inkwell request used.
+
+Website:
+You are one side of a model comparison. Do exactly this and nothing else:
+1. Read the file ...\prompt_site.txt. Its whole content is a user prompt.
+2. Answer that prompt exactly as you would if the user had sent it to you directly. Do not read any other file, do not search the web, do not use any other tool to research or test.
+3. Use the Write tool once to save your complete answer, verbatim and with nothing added, to ...\sonnet\site.html
+4. Reply with just "done".
+
+Pelican:
+You are one side of a model comparison. Do exactly this and nothing else:
+1. The user prompt is, verbatim: "Generate an SVG of a pelican riding a bicycle"
+2. Answer that prompt exactly as you would if the user had sent it to you directly. Do not read any file, do not search the web, do not use any tool to research or test.
+3. Use the Write tool once to save your complete answer, verbatim and with nothing added (including any text you would put around the SVG), to ...\sonnet\pelican_answer.md
+4. Reply with just "done".
