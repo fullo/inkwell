@@ -1,88 +1,88 @@
 {
  "machine": "RTX 5060 Ti 16 GB, Ryzen 5 3600, 48 GB RAM",
  "units": "tokens/s, GiB",
- "measured_with": "Inkwell 0.5.0, 2026-12-04 (inkwell matrix; speeds only, the quality figures are from 0.4 on the previous corpus)",
+ "measured_with": "Inkwell 0.6.0 (main 20d3f0e), 2026-12-05 (bench.ps1 median of 3 for fast 32K/128K, inkwell matrix for the rest; speeds only, the quality figures are from 0.4 on the previous corpus)",
  "fast": {
   "weights": "UD-IQ3_XXS",
   "runs": [
    {
     "ctx": 32768,
     "kv": "q8",
-    "prefill": 1097,
-    "decode": 60.4,
-    "vram_gib": 14.45,
+    "prefill": 1861,
+    "decode": 68.5,
+    "vram_gib": 14.42,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 1099,
-    "decode": 56.3,
-    "vram_gib": 13.99,
+    "prefill": 1864,
+    "decode": 70.8,
+    "vram_gib": 14.29,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 32768,
     "kv": "q4",
-    "prefill": 1094,
-    "decode": 63.0,
-    "vram_gib": 14.5,
+    "prefill": 1869,
+    "decode": 71.5,
+    "vram_gib": 14.17,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 65536,
     "kv": "mix",
-    "prefill": 930,
-    "decode": 52.8,
-    "vram_gib": 15.41,
+    "prefill": 1707,
+    "decode": 66.6,
+    "vram_gib": 14.66,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 131072,
     "kv": "q8",
-    "prefill": 907,
-    "decode": 45.2,
-    "vram_gib": 15.1,
+    "prefill": 1321,
+    "decode": 52.7,
+    "vram_gib": 15.17,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 867,
-    "decode": 50.6,
-    "vram_gib": 14.71,
+    "prefill": 1458,
+    "decode": 59.0,
+    "vram_gib": 15.14,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 131072,
     "kv": "q4",
-    "prefill": 941,
-    "decode": 52.1,
-    "vram_gib": 15.14,
+    "prefill": 1461,
+    "decode": 60.3,
+    "vram_gib": 15.01,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 262144,
     "kv": "q8",
-    "prefill": 202,
-    "decode": 26.4,
-    "vram_gib": 15.67,
+    "prefill": 412,
+    "decode": 30.1,
+    "vram_gib": 15.16,
     "weights_in_ram_gib": 2.06
    },
    {
     "ctx": 262144,
     "kv": "mix",
-    "prefill": 785,
-    "decode": 38.8,
-    "vram_gib": 15.48,
+    "prefill": 928,
+    "decode": 49.0,
+    "vram_gib": 15.1,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 262144,
     "kv": "q4",
-    "prefill": 789,
-    "decode": 42.7,
-    "vram_gib": 15.37,
+    "prefill": 929,
+    "decode": 50.7,
+    "vram_gib": 14.94,
     "weights_in_ram_gib": 0.24
    }
   ]
@@ -93,49 +93,49 @@
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 1017,
-    "decode": 64.9,
-    "vram_gib": 9.84,
+    "prefill": 1567,
+    "decode": 72.9,
+    "vram_gib": 11.12,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 32768,
     "kv": "q4",
-    "prefill": 1034,
-    "decode": 66.3,
-    "vram_gib": 9.71,
+    "prefill": 1568,
+    "decode": 73.5,
+    "vram_gib": 11.0,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 878,
-    "decode": 52.4,
-    "vram_gib": 10.68,
+    "prefill": 1269,
+    "decode": 60.3,
+    "vram_gib": 11.97,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 131072,
     "kv": "q4",
-    "prefill": 876,
-    "decode": 53.3,
-    "vram_gib": 10.56,
+    "prefill": 1270,
+    "decode": 61.7,
+    "vram_gib": 11.84,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 262144,
     "kv": "mix",
-    "prefill": 727,
-    "decode": 43.1,
-    "vram_gib": 13.77,
+    "prefill": 992,
+    "decode": 49.9,
+    "vram_gib": 13.44,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 262144,
     "kv": "q4",
-    "prefill": 730,
-    "decode": 42.5,
-    "vram_gib": 13.24,
+    "prefill": 995,
+    "decode": 51.7,
+    "vram_gib": 13.31,
     "weights_in_ram_gib": 0.23
    }
   ]
@@ -146,25 +146,25 @@
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 535,
-    "decode": 39.3,
-    "vram_gib": 15.58,
+    "prefill": 820,
+    "decode": 46.0,
+    "vram_gib": 15.16,
     "weights_in_ram_gib": 1.88
    },
    {
     "ctx": 65536,
     "kv": "mix",
-    "prefill": 481,
-    "decode": 37.6,
-    "vram_gib": 15.56,
+    "prefill": 711,
+    "decode": 41.0,
+    "vram_gib": 15.1,
     "weights_in_ram_gib": 2.24
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 407,
-    "decode": 32.6,
-    "vram_gib": 15.9,
+    "prefill": 613,
+    "decode": 35.5,
+    "vram_gib": 15.31,
     "weights_in_ram_gib": 2.59
    }
   ]
@@ -268,7 +268,7 @@
   }
  ],
  "short_context": {
-  "decode": 64.2,
-  "prefill_1k": 1171
+  "decode": 77.0,
+  "prefill_1k": 1947
  }
 }
