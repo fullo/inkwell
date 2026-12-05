@@ -1,0 +1,494 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Inkwell</title>
+<style>
+  :root {
+    --bg: #fbfaf7;
+    --ink: #1c1b22;
+    --muted: #5d5b68;
+    --line: #e2dfd6;
+    --accent: #2b3a8c;
+    --accent-soft: #eceefb;
+    --panel: #ffffff;
+    --good: #1e6b46;
+    --warn: #8a5300;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: Georgia, "Times New Roman", serif;
+    line-height: 1.65;
+    font-size: 18px;
+  }
+  a { color: var(--accent); }
+  .wrap { max-width: 960px; margin: 0 auto; padding: 0 24px; }
+  header.top {
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+    position: sticky;
+    top: 0;
+    z-index: 10;
+  }
+  header.top .wrap {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    padding-top: 12px;
+    padding-bottom: 12px;
+    flex-wrap: wrap;
+  }
+  .brand { font-weight: bold; font-size: 1.2rem; letter-spacing: 0.02em; }
+  nav a {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 0.85rem;
+    margin-left: 16px;
+    text-decoration: none;
+    color: var(--muted);
+  }
+  nav a:hover { color: var(--accent); }
+  .hero { padding: 72px 0 48px; }
+  .hero h1 {
+    font-size: 3.4rem;
+    margin: 0 0 12px;
+    letter-spacing: -0.01em;
+    line-height: 1.1;
+  }
+  .hero p.lead {
+    font-size: 1.35rem;
+    max-width: 760px;
+    margin: 0 0 28px;
+  }
+  .buttons a {
+    display: inline-block;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 0.95rem;
+    padding: 10px 20px;
+    border-radius: 6px;
+    text-decoration: none;
+    margin: 0 10px 10px 0;
+    border: 1px solid var(--accent);
+  }
+  .buttons a.primary { background: var(--accent); color: #fff; }
+  .buttons a.secondary { color: var(--accent); }
+  section { padding: 44px 0; border-top: 1px solid var(--line); }
+  h2 { font-size: 2rem; margin: 0 0 16px; line-height: 1.2; }
+  h3 { font-size: 1.2rem; margin: 28px 0 8px; }
+  p { margin: 0 0 14px; }
+  .muted { color: var(--muted); }
+  .stats {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 16px;
+    margin: 24px 0 8px;
+  }
+  .stat {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 18px;
+  }
+  .stat .num {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 1.9rem;
+    font-weight: 700;
+    color: var(--accent);
+    line-height: 1.15;
+  }
+  .stat .lbl { font-size: 0.95rem; margin-top: 6px; }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 16px;
+    margin-top: 16px;
+  }
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 18px 20px;
+  }
+  .card h3 { margin-top: 0; }
+  .card p { margin-bottom: 0; font-size: 0.97rem; }
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 0.88rem;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    margin: 16px 0;
+  }
+  th, td { text-align: left; padding: 9px 12px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { background: var(--accent-soft); font-weight: 600; }
+  .tablewrap { overflow-x: auto; }
+  ul { padding-left: 22px; margin: 0 0 14px; }
+  li { margin-bottom: 8px; }
+  code, pre {
+    font-family: Consolas, "Courier New", monospace;
+    font-size: 0.88rem;
+  }
+  code { background: #f0eee7; padding: 1px 5px; border-radius: 3px; }
+  pre {
+    background: #1c1b22;
+    color: #f3f1ea;
+    padding: 16px 18px;
+    border-radius: 8px;
+    overflow-x: auto;
+    line-height: 1.5;
+  }
+  pre code { background: none; padding: 0; }
+  .note {
+    border-left: 4px solid var(--accent);
+    background: var(--accent-soft);
+    padding: 12px 16px;
+    border-radius: 0 6px 6px 0;
+    font-size: 0.95rem;
+    margin: 18px 0;
+  }
+  .tag {
+    font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+    font-size: 0.75rem;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--muted);
+  }
+  footer {
+    border-top: 1px solid var(--line);
+    padding: 36px 0 56px;
+    font-size: 0.9rem;
+    color: var(--muted);
+  }
+  @media (max-width: 600px) {
+    body { font-size: 16px; }
+    .hero h1 { font-size: 2.5rem; }
+    nav a { margin-left: 10px; }
+  }
+</style>
+</head>
+<body>
+
+<header class="top">
+  <div class="wrap">
+    <div class="brand">Inkwell</div>
+    <nav>
+      <a href="#why">Why</a>
+      <a href="#llamacpp">Versus llama.cpp</a>
+      <a href="#modes">Modes</a>
+      <a href="#apps">Apps</a>
+      <a href="#start">Start</a>
+      <a href="#limits">Limitations</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <div class="wrap">
+
+    <div class="hero">
+      <p class="tag">Inference engine for Inkling-2-Mini</p>
+      <h1>Inkwell</h1>
+      <p class="lead">Read a whole book or a whole codebase with a local model, on a 16 GB graphics card, keeping as much of the model's quality as the card allows.</p>
+      <div class="buttons">
+        <a class="primary" href="https://github.com/fullo/inkwell/releases">Download a release</a>
+        <a class="secondary" href="#start">Quick start</a>
+      </div>
+      <p class="muted" style="font-size:0.95rem;">Every number about Inkwell on this page was measured with Inkwell v0.6.0 on one machine: AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB (Blackwell, sm_120, driver 621.47), Windows 11, unless the sentence says otherwise.</p>
+    </div>
+
+    <section id="glance" style="padding-top:36px;">
+      <h2>At a glance</h2>
+      <div class="stats">
+        <div class="stat">
+          <div class="num">7.9 s</div>
+          <div class="lbl">to resume a 128K-token conversation after a restart, by itself and with any client (llama.cpp: 139.9 s, or 16.1 s with a slot saved and restored by hand)</div>
+        </div>
+        <div class="stat">
+          <div class="num">262,144</div>
+          <div class="lbl">tokens kept on the card with 4-bit or mixed memory; it starts with 393,216 (0.97 GiB of experts in system memory with 4-bit memory)</div>
+        </div>
+        <div class="stat">
+          <div class="num">21 of 21</div>
+          <div class="lbl">needle-in-a-haystack tests found, from 32K to 256K tokens (as did llama.cpp)</div>
+        </div>
+        <div class="stat">
+          <div class="num">97.28%</div>
+          <div class="lbl">same top-1 token as the 8-bit reference in precise mode, with +0.0011 nats per token (16-bit memory)</div>
+        </div>
+      </div>
+      <ul style="margin-top:20px;">
+        <li>In fast mode it reads prompts 24-36% faster and generates 19-40% faster than llama.cpp at 32K and 128K tokens, with the memory at the same number of bits; in precise mode llama.cpp is faster (1,336 / 49.2 against 811 / 44.8 tokens/s).</li>
+        <li>It has an ultra-fast mode that uses 11.1 GiB of VRAM with 32K tokens, meant for 12 GB cards (not tested on one).</li>
+        <li>It speaks the OpenAI, Ollama and Anthropic APIs, so it works with chat apps, coding agents and Claude Code.</li>
+      </ul>
+    </section>
+
+    <section id="why">
+      <h2>Why Inkwell exists</h2>
+      <p>Local models are good enough to work on real material: a 300-page book for a course, the sources of an application, a long specification. The hard part is not the model, it is the memory. To answer about a book the model has to keep all of it in its context at once, and on a consumer card there is not enough room for both the model and that much text.</p>
+      <p>The usual way out is to shrink something: a more compressed model, a shorter window, or chunks of the document fed one at a time. A more compressed model agrees less often with the original, and a shorter window or chunks mean that the model never sees the whole text at once.</p>
+      <p>Inkwell is an inference engine built for this one job, for one model (<a href="https://huggingface.co/thinkingmachines/Inkling-2-Mini">Inkling-2-Mini</a>) on one class of card (NVIDIA RTX 50, 16 GB). Its rule is to spend memory where it costs the least quality.</p>
+      <div class="cards">
+        <div class="card">
+          <h3>Keep the experts as released</h3>
+          <p>The experts stay in the format the model was released in (NVFP4) while the conversation fits the precise mode (65,536 tokens by default). The official checkpoint ships the experts of layers 20-23 in MXFP8; Inkwell's precise file converts them to NVFP4 so that more of the model fits on the card.</p>
+        </div>
+        <div class="card">
+          <h3>Compress the conversation first</h3>
+          <p>The KV cache is compressed before the weights: at 49,152 tokens, 8-bit and mixed memory cost nothing measurable against 16-bit memory, and 4-bit memory costs +0.0007 nats per token. Only the 8 of 48 layer visits that look at the whole text keep it.</p>
+        </div>
+        <div class="card">
+          <h3>Do not read the same text twice</h3>
+          <p>The state after a long prompt is saved to disk; after a restart, a 128K-token conversation is restored from disk in 0.7 s.</p>
+        </div>
+        <div class="card">
+          <h3>Switch weights automatically</h3>
+          <p>Weights change only when a conversation no longer fits the precise mode, and harnesses are told how to keep their prompts reusable.</p>
+        </div>
+      </div>
+    </section>
+
+    <section id="llamacpp">
+      <h2>Measured against llama.cpp</h2>
+      <p>Same card, same GGUF file, llama-server build b12858, with the memory at the same number of bits for both engines: Inkwell's <code>q8</code> against llama.cpp's <code>q8_0</code>, <code>q4</code> against <code>q4_0</code>, which are the same format (groups of 32 values with a 16-bit scale), so the same quality.</p>
+      <ul>
+        <li><strong>Fast mode (UD-IQ3_XXS): Inkwell is faster.</strong> It reads prompts 34% / 31% faster at 32K tokens (8 / 4-bit memory) and 24% / 36% faster at 128K; it generates 19% / 22% faster at 32K and 24% / 40% faster at 128K. At 256K tokens with 4-bit memory it generates at 50.5 tokens/s against 30.1 (+68%; llama.cpp measured on 2026-12-04, first request).</li>
+        <li><strong>Precise mode (official NVFP4): llama.cpp is faster.</strong> Neither engine fits this file on a 16 GB card. With its fastest setting on this card (<code>-ncmoe 2</code>, the experts of 2 layers in system memory) llama.cpp reads 1,336 tokens/s and generates 49.2 with 32K tokens in memory; Inkwell reads 811 and generates 44.8.</li>
+        <li><strong>Resuming after a restart: Inkwell needs no action from the client.</strong> A 128K-token conversation is answered 7.9 s after the server starts, with 8-bit or 4-bit memory. llama.cpp read it again in 139.9 / 139.6 s, or took 16.1 / 16.5 s when the slot was saved and restored by hand (2026-12-04).</li>
+        <li><strong>Long context:</strong> with 4-bit memory Inkwell starts with 393,216 tokens (0.97 GiB of experts in system memory); llama.cpp with 4-bit memory starts with 327,680 and refuses 393,216 (2026-12-03).</li>
+        <li><strong>Finding a fact in a long text:</strong> 21 of 21 needle-in-a-haystack tests for both engines (2026-12-04 for llama.cpp).</li>
+      </ul>
+
+      <h3>The comparison table</h3>
+      <p class="muted" style="font-size:0.95rem;">Prompt / generation in tokens/s. Inkwell v0.6.0: 32K and 128K tokens, <code>bench/bench.ps1 speed</code>, median of 3 runs; 256K, <code>inkwell matrix</code>, median of 3 runs. llama.cpp: llama-server's own timings, median of 3 requests (32K and 128K on 2026-12-05, 256K on 2026-12-04).</p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>one RTX 5060 Ti 16 GB, same UD-IQ3_XXS file</th><th>Inkwell 0.6</th><th>llama.cpp</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>8-bit memory</strong>, 32K tokens</td><td>1,861 / 68.5</td><td>1,389 / 57.6</td></tr>
+            <tr><td>8-bit memory, 128K tokens</td><td>1,321 / 52.7</td><td>1,068 / 42.6</td></tr>
+            <tr><td>8-bit memory, 256K tokens</td><td>409 / 29.9 (1.82 GiB of experts in system memory)</td><td>60 / 3.8: does not fit on the card (*)</td></tr>
+            <tr><td><strong>4-bit memory</strong>, 32K tokens</td><td>1,869 / 71.5</td><td>1,428 / 58.4</td></tr>
+            <tr><td>4-bit memory, 128K tokens</td><td>1,461 / 60.3</td><td>1,075 / 43.0</td></tr>
+            <tr><td>4-bit memory, 256K tokens</td><td>923 / 50.5</td><td>693 / 30.1 (**)</td></tr>
+            <tr><td>mixed memory (Inkwell only), 32K / 128K / 256K</td><td>1,864 / 70.8, 1,458 / 59.0, 921 / 48.8</td><td>does not have this format</td></tr>
+            <tr><td>a 128K-token conversation after a restart, server start included</td><td>7.9 s at 8 and 4 bits, automatic</td><td>16.1 s and 16.5 s with the slot saved and restored by hand; 139.9 and 139.6 s otherwise</td></tr>
+            <tr><td>needle in a haystack, 32K to 256K, depths 10/50/90%</td><td>21 of 21</td><td>21 of 21</td></tr>
+            <tr><td>largest context with every layer on the GPU</td><td>393,216 tokens at 4 bits (0.97 GiB of experts in system memory) and at 8 bits (3.83 GiB)</td><td>327,680 at 4 bits (393,216 refused); at 8 bits it runs from system memory (5.9 tokens/s)</td></tr>
+            <tr><td><strong>precise file</strong> (official NVFP4), 8-bit memory, 32K tokens</td><td>811 / 44.8</td><td>1,336 / 49.2 (<code>-ncmoe 2</code>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="font-size:0.9rem;">(*) Measured with <code>llama-bench</code> on 2026-12-02, one run; only its two averages were kept. Reading 262,144 tokens at 60 tokens/s takes over an hour per run, so it was not measured again. (**) First of three requests (median not used, because llama-server slowed down from one request to the next): the following two 256K prompts were read at 365 and 201 tokens/s, with generation at 30.7.</p>
+
+      <h3>Resuming a Claude Code session on a large codebase</h3>
+      <p>Claude Code reads files and runs commands, and the conversation grows to 128K tokens. Then the server is restarted, or the PC is turned off, or the next morning you pick up with <code>claude --resume</code>. Claude Code sends the whole conversation again. Measured with a 130,676-token conversation, server start included:</p>
+      <ul>
+        <li>Inkwell finds it in its disk cache and answers in <strong>7.9 s</strong> with either 8-bit or 4-bit memory;</li>
+        <li>llama.cpp reads it again from the start: <strong>139.9 s</strong> (8 bits). It took 16.1 s when the slot had been saved by hand before the shutdown (<code>/slots/0?action=save</code>, 6.4 s) and restored after the start. A client written for the OpenAI or Anthropic API does not make those calls.</li>
+      </ul>
+      <p>Over a day, under these assumptions: the conversation is 131,072 tokens long all day, the model writes 24,000 tokens in all, and the session is resumed 3 times. Time = 131,072 / prompt speed + 24,000 / generation speed + 3 × resume time.</p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>waiting in one day</th><th>Inkwell, 8-bit</th><th>llama.cpp, 8-bit</th><th>Inkwell, 4-bit</th><th>llama.cpp, 4-bit</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>reading the code once</td><td>131,072 / 1,321 = 99 s</td><td>131,072 / 1,068 = 123 s</td><td>131,072 / 1,461 = 90 s</td><td>131,072 / 1,075 = 122 s</td></tr>
+            <tr><td>writing the answers</td><td>24,000 / 52.7 = 455 s</td><td>24,000 / 42.6 = 563 s</td><td>24,000 / 60.3 = 398 s</td><td>24,000 / 43.0 = 558 s</td></tr>
+            <tr><td>3 resumes</td><td>3 × 7.9 = 24 s</td><td>3 × 139.9 = 420 s (3 × 22.5 = 68 s with the slot by hand)</td><td>3 × 7.9 = 24 s</td><td>3 × 139.6 = 419 s (3 × 20.1 = 60 s with the slot by hand)</td></tr>
+            <tr><td><strong>total</strong></td><td><strong>578 s (9.6 min)</strong></td><td><strong>1,106 s (18.4 min)</strong>; 754 s (12.6 min) with the slot by hand</td><td><strong>511 s (8.5 min)</strong></td><td><strong>1,099 s (18.3 min)</strong>; 740 s (12.3 min) with the slot by hand</td></tr>
+          </tbody>
+        </table>
+      </div>
+
+      <h3>The same codebase with 256K tokens in memory</h3>
+      <ul>
+        <li>Quality, at 49,152 tokens against 16-bit memory with the same weights: 8-bit and mixed memory, no measurable difference; 4-bit memory, +0.0007 nats per token (between +0.0001 and +0.0015 in three runs), and about 2.2% of the predicted tokens differ from the 16-bit run (1.5-1.7% for 8-bit and mixed).</li>
+        <li>Speed at 262,144 tokens, prompt / generation in tokens/s: Inkwell 8-bit 409 / 29.9 (1.82 GiB of experts in system memory), mixed 921 / 48.8, 4-bit 923 / 50.5 (all on the card). llama.cpp 4-bit 693 / 30.1 (first request); llama.cpp 8-bit does not fit on the card and runs from system memory at 60 / 3.8 (2026-12-02, llama-bench, one run).</li>
+      </ul>
+      <p>The <strong>mixed memory</strong> (the latest 8,192 tokens at 8 bits, older ones at 4 bits) exists only in Inkwell.</p>
+
+      <h3>A project beyond 300K tokens</h3>
+      <p>With every layer on the GPU, Inkwell starts with 327,680 and 393,216 tokens: with 4-bit memory 0.24 and 0.97 GiB of experts go to system memory and a short prompt generates at 73.9 and 58.6 tokens/s; with 8-bit memory 2.76 and 3.83 GiB (38.5 and 32.0 tokens/s). llama.cpp with 4-bit memory starts with 327,680 tokens and refuses 393,216; with 8-bit memory it starts with 262,144 and 327,680 only by running from system memory, at 5.9 tokens/s (2026-12-03/04).</p>
+
+      <div class="note">To measure your own machine the same way, run <code>bench/bench.ps1</code> (Windows) or <code>bench/bench.sh</code>.</div>
+    </section>
+
+    <section id="modes">
+      <h2>Modes: precise, fast and ultra-fast</h2>
+      <p>Only one set of weights fits in VRAM at a time. With the model name <code>inkling-2-mini</code> the server chooses the mode automatically. The KV cache is compressed before the weights lose precision: the precise mode always uses the compressed KV, and only a request whose prompt plus <code>max_tokens</code> (counted up to 8,192) does not fit the precise context (65,536 tokens by default) moves to the fast weights.</p>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th>mode</th><th>weights</th><th>VRAM</th><th>prompt</th><th>generation</th><th>same top-1 token</th><th>&Delta;NLL</th></tr>
+          </thead>
+          <tbody>
+            <tr><td>precise</td><td>official NVFP4</td><td>15.1 GiB (1.42 GiB of experts in system memory)</td><td>813 tokens/s</td><td>45.7 tokens/s</td><td>97.24%</td><td>+0.0019</td></tr>
+            <tr><td>fast</td><td>UD-IQ3_XXS</td><td>14.3 GiB</td><td>1,864 tokens/s</td><td>70.8 tokens/s</td><td>95.92%</td><td>+0.0059</td></tr>
+            <tr><td>ultra-fast</td><td>UD-IQ2_XXS</td><td>11.1 GiB</td><td>1,554 tokens/s</td><td>72.4 tokens/s</td><td>92.24%</td><td>+0.0267</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p class="muted" style="font-size:0.9rem;">RTX 5060 Ti 16 GB, mixed memory, 32K tokens of context. Speeds and VRAM: median of 3 runs. Quality: one run per row against UD-Q8_K_XL with 16-bit memory. Differences smaller than about 0.001 are noise.</p>
+      <div class="cards">
+        <div class="card">
+          <h3>Precise</h3>
+          <p>Official NVFP4 file, 15.6 GB. The closest to the 8-bit reference. Part of the experts live in system memory.</p>
+        </div>
+        <div class="card">
+          <h3>Fast</h3>
+          <p>UD-IQ3_XXS, 11.7 GB. Fits entirely in the card, with a context of 204,800 tokens by default.</p>
+        </div>
+        <div class="card">
+          <h3>Ultra-fast</h3>
+          <p>UD-IQ2_XXS, 8.5 GB, meant for 12 GB cards. It is only used when asked for or when nothing else fits. It has not been tested on a 12 GB card.</p>
+        </div>
+      </div>
+
+      <h3>Long context: KV cache compression and the disk cache</h3>
+      <div class="tablewrap">
+        <table>
+          <thead>
+            <tr><th><code>--kv</code></th><th>bytes per token</th><th>at 49,152 tokens, against <code>f16</code> with the same weights</th></tr>
+          </thead>
+          <tbody>
+            <tr><td><code>f16</code></td><td>32 KB</td><td>reference</td></tr>
+            <tr><td><code>q8</code></td><td>17 KB</td><td>no measurable difference (98.5% same top-1 token)</td></tr>
+            <tr><td><code>mix[:N]</code></td><td>9 KB + a fixed ring</td><td>no measurable difference (98.3% same top-1 token): the latest N tokens (default 8,192) in 8 bit, older ones in 4 bit</td></tr>
+            <tr><td><code>q4</code></td><td>9 KB</td><td>&Delta;NLL +0.0007 (+0.0001 to +0.0015 in 3 runs), 97.9% same top-1 token</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>After every long prompt the server saves its state. A later prompt that starts the same way reloads the longest saved prefix instead of reading it again. Measured after a restart: 130,657 tokens restored in 0.71 s, where reading them had taken 125 s; the files take 3.04 GB with 8-bit memory and 2.73 GB with 4-bit memory.</p>
+    </section>
+
+    <section id="console">
+      <h2>Teaching console</h2>
+      <p>Open <code>http://127.0.0.1:8085/console</code> to watch how the engine works while it answers. It is meant for learning how a mixture-of-experts model runs, not only for monitoring.</p>
+      <ul>
+        <li><strong>The path of a token.</strong> Each token goes through 48 visits: layers 0-5, layers 6-17 three times (the loop), then 18-23.</li>
+        <li><strong>Routing map.</strong> One row per visit, one column per expert (128): how often the router chose each expert.</li>
+        <li><strong>Token by token.</strong> Generation is slowed down on purpose so that a person can follow it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with their probabilities.</li>
+        <li><strong>Prefill and generation</strong>, with tokens/s and an estimate of the memory bandwidth used.</li>
+        <li><strong>Memory and GPU</strong>: VRAM split into weights, KV cache and other programs; load, power, temperature, clocks and PCIe.</li>
+      </ul>
+      <p>With the console closed nothing changes. Measured with a 929-token prompt and 256 generated tokens, median of 3 requests: console closed 76.8 tokens/s, open in cumulative mode 76.1 (&minus;0.9%), open in token-by-token mode with no pause 73.6 (&minus;4.2%).</p>
+    </section>
+
+    <section id="apps">
+      <h2>Connect your apps</h2>
+      <p>Inkwell needs no API key: when an app asks for one, any value works.</p>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>app</th><th>how to connect</th></tr></thead>
+          <tbody>
+            <tr><td>your browser</td><td><code>http://127.0.0.1:8085</code>: chat with streaming, reasoning in a collapsible box, speed statistics</td></tr>
+            <tr><td>OpenAI-compatible apps (Open WebUI, Continue, the <code>openai</code> SDK, ...)</td><td>base URL <code>http://127.0.0.1:8085/v1</code>, model <code>inkling-2-mini</code></td></tr>
+            <tr><td>Ollama-compatible apps</td><td>host <code>http://127.0.0.1:8085</code></td></tr>
+            <tr><td>Claude Code</td><td>Anthropic API, see below</td></tr>
+            <tr><td>pi, Unsloth Studio</td><td>supported; see the README</td></tr>
+          </tbody>
+        </table>
+      </div>
+      <p>Claude Code uses the Anthropic Messages API, which Inkwell also exposes (<code>POST /v1/messages</code> with streaming, thinking and tool use, plus <code>/v1/messages/count_tokens</code>). In PowerShell:</p>
+<pre><code>$env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8085"
+$env:ANTHROPIC_AUTH_TOKEN = "inkwell"   # any value
+$env:ANTHROPIC_API_KEY = ""
+claude</code></pre>
+      <p>The first turn reads Claude Code's system prompt and tool definitions; later turns reuse the cache. Text only: images and documents in the messages are ignored.</p>
+    </section>
+
+    <section id="start">
+      <h2>Quick start</h2>
+      <p><strong>You need:</strong> Windows 11 (the tested system), an NVIDIA RTX 50-series card with 16 GB (for example the RTX 5060 Ti 16 GB) with a driver for CUDA 13, 12 GB of free disk for the fast model plus up to 40 GB for the disk cache, about 65 GB while you build the precise model, and a browser. The CUDA Toolkit is not needed.</p>
+      <ol>
+        <li>Download the archive for your system from <a href="https://github.com/fullo/inkwell/releases">Releases</a> and unpack it.</li>
+        <li>Get NVRTC 13, NVIDIA's runtime compiler, which Inkwell uses to compile its kernels at startup.</li>
+        <li>Download the fast model into a <code>models</code> folder:
+<pre><code>hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ3_XXS.gguf --local-dir models</code></pre></li>
+        <li>Optionally, build the precise model (recommended) from the official weights.</li>
+        <li>Close games, video players and browser tabs with videos: they take graphics memory that Inkwell needs.</li>
+        <li>Start the server and wait for <code>inkwell listening on ...</code>:
+<pre><code>.\inkwell.exe serve</code></pre></li>
+        <li>Open <code>http://127.0.0.1:8085</code> in your browser and start chatting. To stop it, press <code>Ctrl+C</code>.</li>
+      </ol>
+
+      <h3>Recommended settings (all defaults)</h3>
+      <div class="tablewrap">
+        <table>
+          <thead><tr><th>setting</th><th>recommended</th></tr></thead>
+          <tbody>
+            <tr><td>fast model</td><td><code>Inkling-2-Mini-UD-IQ3_XXS.gguf</code> (11.7 GB)</td></tr>
+            <tr><td>on a 12 GB card</td><td><code>Inkling-2-Mini-UD-IQ2_XXS.gguf</code> (8.5 GB) instead</td></tr>
+            <tr><td>precise model</td><td><code>Inkling-2-Mini-official-NVFP4.gguf</code> (15.6 GB); 97.28% same top-1 token, against 95.92% for the fast model</td></tr>
+            <tr><td>mode</td><td>automatic</td></tr>
+            <tr><td>memory compression (<code>--kv</code>)</td><td><code>mix</code></td></tr>
+            <tr><td>reasoning effort</td><td><code>medium</code></td></tr>
+            <tr><td>address</td><td><code>http://127.0.0.1:8085</code></td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <section id="model">
+      <h2>The model</h2>
+      <p>Inkling-2-Mini is a 26.4B-parameter mixture-of-experts model (3.4B active, 128 experts, top-8) with an unusual architecture: 24 layers of which layers 6-17 run three times per token (48 layer visits), no RoPE (a learned relative-position bias instead), short causal convolutions on K, V and the block outputs, attention sinks, "attention residuals" and a low-rank controller that feeds the previous loop pass into the next one. Inkwell implements exactly this model, and nothing else, so every kernel is specialized for it.</p>
+      <p>Inkwell runs the Unsloth GGUFs of Inkling-2-Mini from <a href="https://huggingface.co/unsloth/Inkling-2-Mini-GGUF">unsloth/Inkling-2-Mini-GGUF</a>.</p>
+    </section>
+
+    <section id="how">
+      <h2>Why it is accurate and fast</h2>
+      <div class="cards">
+        <div class="card">
+          <h3>Read less</h3>
+          <p>The weights are stored in compact formats (2-4 bits per value) and expanded only inside the chip, right where they are used. The memory of the conversation is compressed too.</p>
+        </div>
+        <div class="card">
+          <h3>Read once</h3>
+          <p>Several steps that would each read and write memory are merged into a single step (a fused kernel).</p>
+        </div>
+        <div class="card">
+          <h3>Do not wait</h3>
+          <p>The whole computation of a token is recorded once as a CUDA graph and replayed; the next token is picked on the card and stays there, so the card does not wait for the processor between tokens.</p>
+        </div>
+        <div class="card">
+          <h3>32-bit sums</h3>
+          <p>Sums are accumulated in 32-bit floating point. Every kernel is checked against a plain CPU implementation of the model: on a 25-token test prompt the median KL divergence between the two is 0.0012 per token when generating, and 0.014 at the end of a batched prompt read.</p>
+        </div>
+      </div>
+      <p style="margin-top:20px;">Only 8 visits keep the whole conversation, so 262,144 tokens with 4-bit memory take 262,144 × 9,216 bytes = 2.4 GB.</p>
+    </section>
+
+    <section id="limits">
+      <h2>Limitations</h2>
+      <ul>
+        <li>Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.</li>
+        <li>One request at a time (requests queue).</li>
+        <li>Text only: no images.</li>
+        <li>Every measurement was taken on Windows 11. Linux binaries are published, but no measurement was taken on Linux.</li>
+        <li>The ultra-fast mode is meant for 12 GB cards but has not been tested on one.</li>
+      </ul>
+    </section>
+
+  </div>
+</main>
+
+<footer>
+  <div class="wrap">
+    <p>Inkwell is an independent project. It is not affiliated with or endorsed by Thinking Machines (who built Inkling) or Unsloth (who publish the GGUF quantizations it runs).</p>
+    <p>Inkling-2-Mini by <a href="https://thinkingmachines.ai/news/inkling-2-mini/">Thinking Machines</a>. GGUF quantizations by <a href="https://unsloth.ai/docs/models/inkling-2-mini">Unsloth</a>. The architecture was ported from Unsloth's llama.cpp implementation; the quantization lookup tables come from ggml (MIT license, the ggml authors).</p>
+    <p>MIT license. The model weights are not part of this repository and keep their own licenses.</p>
+  </div>
+</footer>
+
+</body>
+</html>
