@@ -101,7 +101,7 @@ llama.cpp does not have this format.
 
 ![Inkwell and llama.cpp on the same files](speed_vs_llamacpp.png)
 
-Measured with Inkwell v0.4 on 2026-12-02; v0.5 reads prompts faster, see [Long context](#long-context-inkwell-and-llamacpp) for the numbers at the same bit depth. Same files, same card, tokens/s. Both with KV q8 (Inkwell's default mixed KV is slightly faster). For the files that do not fit in 16 GB, llama.cpp keeps the experts of some layers on the CPU (`-ncmoe N`, the best of the values tried is shown) and Inkwell reads part of the experts from RAM over PCIe.
+Measured with Inkwell v0.4 on 2026-12-02; v0.5 and v0.6 read prompts faster: the numbers at the same bit depth are in [Inkwell 0.6 and llama.cpp](#inkwell-06-and-llamacpp-same-bits) and [Long context](#long-context-inkwell-and-llamacpp). Same files, same card, tokens/s. Both with KV q8 (Inkwell's default mixed KV is slightly faster). For the files that do not fit in 16 GB, llama.cpp keeps the experts of some layers on the CPU (`-ncmoe N`, the best of the values tried is shown) and Inkwell reads part of the experts from RAM over PCIe.
 
 | weights | prompt (512 tokens): llama.cpp | Inkwell | generation, empty context: llama.cpp | Inkwell | generation, 32K in memory: llama.cpp | Inkwell |
 |---|---|---|---|---|---|---|
@@ -115,6 +115,37 @@ Measured with Inkwell v0.4 on 2026-12-02; v0.5 reads prompts faster, see [Long c
 - **Reading prompts on the small files: llama.cpp is about 1.7 times faster** (1,927 against 1,068 tokens/s on IQ3_XXS). Since v0.4 Inkwell also multiplies 8-bit numbers on the tensor cores, which doubled its prompt speed; llama.cpp's kernels are more refined (asynchronous loading of the weights into the chip, tile shapes tuned per type). The disk cache hides the difference for prompts read more than once (a book, a codebase, a long system prompt).
 
 Versions before 0.4 read prompts at about half the speed shown here. An earlier version of this page said that Inkwell read prompts 6 times faster than llama.cpp: that comparison (78 tokens/s for llama.cpp) was not measured with `llama-bench` on the GPU and was wrong.
+
+## Inkwell 0.6 and llama.cpp, same bits
+
+Same file (UD-IQ3_XXS), same card, measured on 2026-12-05 with nothing else on the GPU (1.1-1.2 GB of VRAM used by
+Windows during the runs), one engine at a time.
+- **Inkwell 0.6** (commit 20d3f0e): `bench/bench.ps1 speed`, median of 3 runs, prompt from the llama.cpp v1.1.0
+  source corpus, 128 generated tokens.
+- **llama.cpp**: llama-server b12858 (CUDA, flash attention on, `-ngl 999`, `-np 1`). Median of 3 requests, timings
+  from the server itself. The prompt is the same source tree as token ids, with prompt caching off and 128 generated
+  tokens.
+
+Memory at the same number of bits: Inkwell's `q8` against `q8_0`, `q4` against `q4_0` (the same format: groups of 32
+values with a 16-bit scale). Tokens/s.
+
+| memory | context | prompt: Inkwell 0.6 | prompt: llama.cpp | generation: Inkwell 0.6 | generation: llama.cpp |
+|---|---|---|---|---|---|
+| 8 bits | 32K | **1,861** (+34%) | 1,389 | **68.5** (+19%) | 57.6 |
+| 8 bits | 128K | **1,321** (+24%) | 1,068 | **52.7** (+24%) | 42.6 |
+| 4 bits | 32K | **1,869** (+31%) | 1,428 | **71.5** (+22%) | 58.4 |
+| 4 bits | 128K | **1,461** (+36%) | 1,075 | **60.3** (+40%) | 43.0 |
+| mixed (Inkwell only) | 32K | 1,864 | — | 70.8 | — |
+| mixed (Inkwell only) | 128K | 1,458 | — | 59.0 | — |
+
+Quality of this build:
+- ppl ΔNLL against UD-Q8_K_XL with 8-bit / mixed / 4-bit memory: +0.0058 / +0.0056 / +0.0056. The noise band of
+  repeated runs is +0.0057 to +0.0067.
+- Needle in a haystack at 128K: 3 of 3.
+
+What changed in v0.6, and what was tried and dropped, is in
+[the history, chapter 7](history.md#7-v06-every-part-of-the-token-and-what-did-not-work). The longer contexts below
+(256K, 393K) and the restart times were measured with v0.5.
 
 ## Long context: Inkwell and llama.cpp
 

@@ -104,7 +104,7 @@ Inkwell sposta 2 GB di esperti nella RAM e scrive a 26,4 token/s. Inkwell ha anc
 
 ![Inkwell e llama.cpp sugli stessi file](speed_vs_llamacpp.png)
 
-Misurato con Inkwell 0.4 il 2026-12-02; la 0.5 legge i prompt più in fretta, i numeri a pari bit sono in [Contesto lungo](#contesto-lungo-inkwell-e-llamacpp). Stessi file, stessa scheda, token/s. Tutti e due con KV q8 (la KV mista predefinita di Inkwell è un po' più veloce). Per i file che non stanno in 16 GB llama.cpp tiene sulla CPU gli esperti di alcuni layer (`-ncmoe N`, è mostrato il migliore dei valori provati) e Inkwell legge parte degli esperti dalla RAM via PCIe.
+Misurato con Inkwell 0.4 il 2026-12-02; la 0.5 e la 0.6 leggono i prompt più in fretta: i numeri a pari bit sono in [Inkwell 0.6 e llama.cpp](#inkwell-06-e-llamacpp-a-pari-bit) e in [Contesto lungo](#contesto-lungo-inkwell-e-llamacpp). Stessi file, stessa scheda, token/s. Tutti e due con KV q8 (la KV mista predefinita di Inkwell è un po' più veloce). Per i file che non stanno in 16 GB llama.cpp tiene sulla CPU gli esperti di alcuni layer (`-ncmoe N`, è mostrato il migliore dei valori provati) e Inkwell legge parte degli esperti dalla RAM via PCIe.
 
 | pesi | prompt (512 token): llama.cpp | Inkwell | generazione, contesto vuoto: llama.cpp | Inkwell | generazione, 32K in memoria: llama.cpp | Inkwell |
 |---|---|---|---|---|---|---|
@@ -118,6 +118,37 @@ Misurato con Inkwell 0.4 il 2026-12-02; la 0.5 legge i prompt più in fretta, i 
 - **Lettura dei prompt sui file piccoli: llama.cpp è circa 1,7 volte più veloce** (1.927 contro 1.068 token/s su IQ3_XXS). Dalla 0.4 anche Inkwell moltiplica numeri a 8 bit sui tensor core, e questo ha raddoppiato la velocità dei suoi prompt; i kernel di llama.cpp sono più rifiniti (caricamento asincrono dei pesi nel chip, tile tarate per ogni tipo). La cache su disco nasconde la differenza per i prompt letti più di una volta (un libro, un codice, un system prompt lungo).
 
 Le versioni prima della 0.4 leggevano i prompt a circa metà della velocità mostrata qui. Una versione precedente di questa pagina diceva che Inkwell leggeva i prompt 6 volte più in fretta di llama.cpp: quel confronto (78 token/s per llama.cpp) non era misurato con `llama-bench` sulla GPU ed era sbagliato.
+
+## Inkwell 0.6 e llama.cpp, a pari bit
+
+Stesso file (UD-IQ3_XXS), stessa scheda, misurato il 2026-12-05 senza nient'altro sulla GPU (1,1-1,2 GB di VRAM usati
+da Windows durante le prove), un motore alla volta.
+- **Inkwell 0.6** (commit 20d3f0e): `bench/bench.ps1 speed`, mediana di 3 prove, prompt preso dal corpus dei sorgenti
+  di llama.cpp v1.1.0, 128 token generati.
+- **llama.cpp**: llama-server b12858 (CUDA, flash attention attiva, `-ngl 999`, `-np 1`). Mediana di 3 richieste,
+  tempi dati dal server stesso. Il prompt è lo stesso albero di sorgenti come id di token, con la cache dei prompt
+  spenta e 128 token generati.
+
+Memoria allo stesso numero di bit: `q8` di Inkwell contro `q8_0`, `q4` contro `q4_0` (lo stesso formato: gruppi di 32
+valori con una scala a 16 bit). Token/s.
+
+| memoria | contesto | prompt: Inkwell 0.6 | prompt: llama.cpp | generazione: Inkwell 0.6 | generazione: llama.cpp |
+|---|---|---|---|---|---|
+| 8 bit | 32K | **1.861** (+34%) | 1.389 | **68,5** (+19%) | 57,6 |
+| 8 bit | 128K | **1.321** (+24%) | 1.068 | **52,7** (+24%) | 42,6 |
+| 4 bit | 32K | **1.869** (+31%) | 1.428 | **71,5** (+22%) | 58,4 |
+| 4 bit | 128K | **1.461** (+36%) | 1.075 | **60,3** (+40%) | 43,0 |
+| mista (solo Inkwell) | 32K | 1.864 | — | 70,8 | — |
+| mista (solo Inkwell) | 128K | 1.458 | — | 59,0 | — |
+
+Qualità di questa versione:
+- ppl ΔNLL rispetto a UD-Q8_K_XL con memoria a 8 bit / mista / a 4 bit: +0,0058 / +0,0056 / +0,0056. La banda di
+  rumore delle prove ripetute va da +0,0057 a +0,0067.
+- Test dell'ago a 128K: 3 su 3.
+
+Che cosa è cambiato nella 0.6, e che cosa è stato provato e scartato, è nella
+[storia, capitolo 7](storia.md#7-la-06-ogni-parte-del-token-e-cosa-non-ha-funzionato). I contesti più lunghi qui sotto
+(256K, 393K) e i tempi dopo un riavvio sono misurati con la 0.5.
 
 ## Contesto lungo: Inkwell e llama.cpp
 

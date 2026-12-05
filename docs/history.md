@@ -14,6 +14,7 @@ questions, and the answers are hidden in blocks you can open.
 - how a long conversation can be resumed in seconds after a restart;
 - why "the same kernel, written better" gave Inkwell 0.5 about 1.5 times faster prompts and 1.35 times faster
   generation at 128K tokens;
+- how v0.6 overtook llama.cpp in prompt reading too, which changes did not work, and why two targets were missed;
 - how to check that a faster engine did not get worse.
 
 **What you need to know first:** what a neural network layer is (weights multiplied by numbers), that a graphics
@@ -28,7 +29,9 @@ they appear and collected in the [glossary](#glossary).
    strategies, in the order they were adopted.
 3. [Chapter 6](#6-v05-the-same-kernels-written-for-the-hardware): what a kernel profiler found, and how the
    kernels were rewritten.
-4. [Chapter 7](#7-how-we-check-that-faster-did-not-become-worse) and [Try it yourself](#try-it-yourself): how to
+4. [Chapter 7](#7-v06-every-part-of-the-token-and-what-did-not-work): the v0.6 changes, the ones that failed and
+   the targets that were missed.
+5. [Chapter 8](#8-how-we-check-that-faster-did-not-become-worse) and [Try it yourself](#try-it-yourself): how to
    measure, on your own PC.
 
 All numbers come from measurements on one machine: AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB, Windows
@@ -50,6 +53,8 @@ timeline
                         : checkpoints on request (cache_control)
     v0.5.0 (2026-12-04) : attention and matrix kernels rewritten after profiling
                         : reproducible benchmarks
+    v0.6.0 (2026-12-05) : faster than llama.cpp at the same bits, prompt and generation
+                        : integer attention, new expert kernel, loop guard
 ```
 
 ![Inkwell's speed by version, and llama.cpp](history_speed.png)
@@ -122,7 +127,7 @@ in the 8 global passes, so at 128K tokens about 1.2 GB more is read per token (c
 ceiling at 128K becomes about 420 / (2.8 + 1.2) ≈ 105 tokens/s (computed); v0.5 measures 52.
 
 **What can go wrong for quality:** nothing in the idea itself. Fused kernels must compute the same thing as the
-separate steps; that is checked against a plain CPU implementation of the model (chapter 7).
+separate steps; that is checked against a plain CPU implementation of the model (chapter 8).
 
 <details><summary><b>Question 1.1</b> Your card has 448 GB/s and the model reads 2.8 GB per token. What is the
 highest possible speed, and why will you never reach it?</summary>
@@ -181,7 +186,7 @@ tensor cores, read a 512-token prompt at 1,068 tokens/s; at 32K tokens prompt re
 **What can go wrong for quality:** the activations (the numbers flowing between layers) are rounded to 8 bits with
 one scale every 32 values before the multiplication. The check: perplexity (how surprised the model is by a real
 text; lower is better) against the 8-bit reference model stayed
-the same within noise (chapter 7).
+the same within noise (chapter 8).
 
 <details><summary><b>Question 2.1</b> Why does prefill take 512 tokens at a time and not the whole prompt at
 once?</summary>
@@ -390,7 +395,7 @@ and the NVFP4 and Q8_0 ones became 2.2 times faster.
 ![Inkwell 0.5 and llama.cpp at the same KV bit depth](history_vs_llamacpp.png)
 
 **What can go wrong for quality:** a split or a reordered sum changes the rounding. The engine is not bit-for-bit
-deterministic anyway (chapter 7), so the check is statistical: perplexity over many runs and the needle test.
+deterministic anyway (chapter 8), so the check is statistical: perplexity over many runs and the needle test.
 
 <details><summary><b>Question 6.1</b> Why does reading 16 bytes per thread help, if the total number of bytes is the
 same?</summary>
@@ -414,7 +419,194 @@ Writing is limited by memory: Inkwell reads fewer bytes per token and wastes les
 Reading a prompt is limited by arithmetic: llama.cpp's matrix kernels keep the tensor cores busier.
 </details>
 
-## 7. How we check that faster did not become worse
+## 7. v0.6: every part of the token, and what did not work
+
+**The problem in one sentence:** after v0.5 llama.cpp still read new prompts about 26% faster, and no single
+kernel was left that took most of the time. The rest was spread over many small pieces.
+
+**The plan.** Profile first, then fix the largest piece, measure, keep it only if the quality checks pass, and repeat.
+The plan had three targets, written down before starting:
+- prompt reading at 32K tokens: at least 1,800 tokens/s;
+- generation at 32K tokens: at least 75 tokens/s;
+- generation at 128K tokens with 8-bit memory: at least 55 tokens/s.
+
+Two ideas came from studying two other open-source engines for the same model:
+- [InklingEngine](https://github.com/ManyGlue0/InklingEngine) (MIT): the shape of the expert multiplication and the
+  idea of one large kernel for the whole MoE step. The first one stayed; the second one did not survive the
+  measurements (below).
+- [octoling](https://github.com/mikan-919/octoling) (MIT).
+
+### Reading the prompt: four fixes, 1,307 → 1,844 tokens/s
+
+A profile of one 2,048-token chunk at about 30K tokens of context showed where the 1.5 seconds went:
+- the experts took a third of the time;
+- the attention took a fifth;
+- one tiny operation took 142 ms, almost a tenth.
+
+| change | why it helps | prompt at 32K, 4-bit memory |
+|---|---|---|
+| chunks of 2,048 tokens instead of 512 (chosen at startup from the free memory) | each weight read from memory serves four times as many tokens | 1,307 |
+| a new expert kernel: 64 weight rows × 64 tokens per block, each thread decodes a whole group of 32 weights | the decoding work (block header, scale, signs) is done once per 32 values instead of four times | 1,533 |
+| the short convolution parallel over time | it walked the 2,048 tokens one after the other with 8-18 blocks of threads on a 36-processor card: 142 → 20 ms | 1,681 |
+| the dense 8-bit projections on the same new kernel | same results to the last bit, 143 → 105 ms | 1,740 |
+| fewer registers per thread for the expert kernel, and a new kernel for the small f32 matrices | 4 blocks per processor instead of 3; the 64-row matrices no longer filled half of a 128-row tile | **1,844** |
+
+**An analogy for the convolution.** A short convolution adds each value to the three before it, with fixed weights.
+The old kernel had one worker per column of a spreadsheet, and each worker went down its column from row 1 to row
+2,048. But row 1,000 only needs rows 997-999, which are already written in the input, so 128 workers can each take
+16 rows of the same column at the same time. The answer is the same, and the sums are computed in the same order.
+The analogy stops where a real convolution *feeds back* its own outputs: then the rows really do depend on each
+other. This one does not.
+
+**Fewer registers, more workers.** Each processor has a fixed number of *registers*, the fastest memory, shared by
+all the threads running on it. A kernel that asks for 168 registers per thread leaves room for only 3 blocks per
+processor, so when a block waits for memory there are few others to switch to. Capping the kernel at 128 registers
+lets 4 blocks run. The compiler then keeps fewer values at hand, which is a loss, but the extra block hides more of
+the waiting.
+
+### Generating tokens: many small pieces
+
+Writing one token at 32K tokens of context took 15.8 ms and read **4.1 GB** of memory (measured with Nsight
+Compute). At 448 GB/s that is at least 9.2 ms, so the floor was about 109 tokens/s (computed from the two measured
+numbers). The time was spread like this:
+
+```mermaid
+pie showData
+    title One token at 32K, before v0.6 (ms, measured by removing one kind of kernel at a time)
+    "experts (8 of 128)" : 4.6
+    "attention projections" : 2.6
+    "attention" : 2.1
+    "~15 small kernels per layer" : 4.0
+    "output head and the rest" : 2.5
+```
+
+The numbers come from an **ablation**: the same build is run with one kind of kernel switched off
+(`INKWELL_SKIP=name`), and the time it saves is that kernel's cost inside the real token, with its waiting included. The
+answers are wrong during such a run, so it measures time only.
+
+What was changed, in order (generation at 32K tokens, 4-bit memory, fastest of 24 blocks of 32 tokens):
+
+| change | why it helps | tokens/s |
+|---|---|---|
+| (start) | | 63.4 |
+| the loop controller's small matrix: one block per output row | it ran as 192 workers for 3.5 MB of weights, at a quarter of the memory speed | ~66 |
+| two kernels merged into their neighbours (the router also quantizes the experts' input; the depth mix also runs the short convolution) | every kernel boundary costs about 5 µs while the GPU empties and refills | ~66 |
+| the window layers' attention split into 16 slices instead of 8 | 64 blocks left half of the 36 processors idle | ~67 |
+| the experts: 4 rows per block instead of 16 | more, smaller blocks keep more reads in flight | ~69 |
+| the depth mix on 9 blocks with a barrier instead of one block | one block of 1,024 threads cannot use 36 processors | ~70 |
+| **the attention on 4- and 8-bit memory with integer dot products** (below) | | **71.9** |
+
+**The attention: the real limit was the registers.** At 128K tokens with 8-bit memory, the attention of the global
+layers is the largest piece of a token. The old kernel turned every stored byte into a floating-point number and
+multiplied it by the query in floating point. Nsight Compute showed why it was slow, and it was not the arithmetic
+itself:
+- it used 168 registers per thread;
+- so only 4-6 groups of threads (*warps*) fit on each processor;
+- with so few of them, there were not enough memory reads in flight, and the memory ran at about 40% of its speed.
+
+The fix does the dot products **in integers**, with `dp4a`, an instruction that multiplies four pairs of 8-bit
+integers and adds them in one step:
+- the query is rounded to 8 bits, with one scale for every 16 numbers;
+- a 4-bit key is used as it is stored: two numbers per byte, separated with a mask, with no conversion at all;
+- an 8-bit key is used as its bytes.
+
+Four `dp4a` per head replace sixteen conversions and sixteen multiplications. With fewer values to keep, the kernel
+fits in 128 registers, so twice as many warps run. Results:
+- 32K tokens, 4-bit memory: 68.6 → 71.9 tokens/s;
+- 128K tokens, 8-bit memory: 48.1 → 53.2 tokens/s.
+
+**The simple calculation.** Take a stored 4-bit key value q (0 to 15, meaning q − 8), a group scale s for the key,
+and a query x rounded to x ≈ d·x̂ with x̂ an integer from −127 to 127:
+
+```
+key · query ≈ s·d · ( Σ q·x̂  −  8·Σ x̂ )
+```
+
+The first sum is what `dp4a` computes from the raw nibbles. The second does not depend on the key, so it is computed
+once per query. Only one multiplication by s·d is done in floating point.
+
+**What can go wrong for quality:** rounding the query to 8 bits adds an error of up to half a step out of 127, much
+smaller than the 4-bit rounding already in the stored key. It was checked like every other change (chapter 8):
+- ppl ΔNLL with 8-bit / mixed / 4-bit memory: +0.0058 / +0.0056 / +0.0056, inside the noise band of +0.0057 to
+  +0.0067;
+- needle test at 128K tokens: 3 of 3;
+- GPU against CPU: the same average gap as before.
+
+### What did not work
+
+These attempts were measured, did not pay off, and were removed. They are kept here because they teach as much as
+the ones that worked. The code of each one is saved as a patch.
+
+| attempt | the idea | what happened | why |
+|---|---|---|---|
+| **one kernel for the whole MoE step** (router, experts' gate/up, activation, down, sum) | five kernel boundaries per layer become one; the GPU never empties | 15.1 ms per token against 14.7 | inside one kernel the steps meet at a barrier, and a barrier only works if every block is on the card at once: at most 144 blocks. The separate kernels launch about 4,600 small ones and keep more reads in flight. The saved boundaries did not make up for it |
+| **tensor-core attention for generation** (keys and values turned into 16-bit floats in shared memory, then the matrix units) | the tensor cores do 16×8×16 multiplications in one instruction | on the window layers +0.3% in the real token. On the 4-bit global layers it ran 2× slower | converting the 4-bit memory to 16-bit floats and storing it costs more than the multiplications it saves, and the step runs one block at a time |
+| **loading the next weights into the cache early** (while the previous kernel finishes) | the memory idles during the small kernels | no change | |
+| **more or fewer rows per block** in the projections | | no change | they already ran at ~88% of the memory speed |
+
+**An analogy for the fused MoE.** A kitchen with five stations (cut, cook, season, plate, serve). With one order slip
+per station, every station starts as soon as it has work, and hundreds of small orders keep everyone busy. With a
+single slip for the whole meal, every cook must wait at the pass until all the cooks have finished the step, and only
+as many cooks as the kitchen can hold at once may work. On this card that limit cost more than the passing of slips
+it saved. The analogy stops where on a bigger GPU, or with heavier experts, the balance could tip the other way.
+
+### Against llama.cpp, at the same number of bits
+
+Same file (UD-IQ3_XXS), same card, measured on 2026-12-05 with nothing else on the GPU (1.1-1.2 GB of video memory
+used by Windows). Inkwell 0.6: `bench.ps1`, median of 3. llama.cpp: llama-server b12858 (flash attention on), the
+server's own timings, median of 3. Tokens/s, prompt / generation:
+
+| memory | context | Inkwell 0.6 | llama.cpp | Inkwell is faster by |
+|---|---|---|---|---|
+| 8-bit | 32K | 1,861 / 68.5 | 1,389 / 57.6 | 34% / 19% |
+| 8-bit | 128K | 1,321 / 52.7 | 1,068 / 42.6 | 24% / 24% |
+| 4-bit | 32K | 1,869 / 71.5 | 1,428 / 58.4 | 31% / 22% |
+| 4-bit | 128K | 1,461 / 60.3 | 1,075 / 43.0 | 36% / 40% |
+
+Inkwell 0.5 read prompts 21-26% slower than llama.cpp at 32K. Inkwell 0.6 reads them 31-34% faster.
+
+### The targets, honestly
+
+| target | result | |
+|---|---|---|
+| prompt at 32K ≥ 1,800 tokens/s | 1,861-1,869 | met |
+| generation at 32K ≥ 75 tokens/s | 68.5 (8-bit), 71.5 (4-bit) | missed |
+| generation at 128K, 8-bit memory, ≥ 55 tokens/s | 52.7 | missed (4-bit: 60.3) |
+
+The generation targets were missed because the remaining time has no single owner:
+- the experts already run at about 75% of the memory speed;
+- the projections at about 88%;
+- what is left is many kernels of a few microseconds each, and the two ideas that would have merged them were slower
+  on this card.
+
+The floor computed from the bytes read is about 9-10 ms per token (100-109 tokens/s). Getting closer needs fewer
+kernel boundaries without the barrier problem, for example with CUDA's *programmatic dependent launch* used more
+aggressively.
+
+<details><summary><b>Question 7.1</b> The convolution was made parallel over time and gave the same result to the
+last bit. Under which condition would that not be possible?</summary>
+
+When each output depends on the previous *outputs* (a recurrence), not only on the previous inputs. Then step t
+cannot start before step t−1 is finished, and the work has to be organized differently (for example with a parallel
+scan).
+</details>
+
+<details><summary><b>Question 7.2</b> The integer attention does more work per key in one sense (it rounds the query
+first) and is faster. Where does the time go away?</summary>
+
+Into the registers. The old kernel kept 48 floating-point query values per thread and converted every key value. The
+new one keeps 24 packed integer words and converts nothing. Fewer registers means more warps per processor, so more
+memory reads are in flight while others wait.
+</details>
+
+<details><summary><b>Question 7.3</b> Why can a kernel that does strictly less work (the fused MoE step) be
+slower?</summary>
+
+Because it can use fewer blocks at once: a barrier needs every block to be on the card together. Memory speed depends
+on how many reads are in flight, and fewer blocks means fewer reads waiting at the same time.
+</details>
+
+## 8. How we check that faster did not become worse
 
 **The problem in one sentence:** every speed-up can introduce an error, and a small error is invisible in one answer.
 
@@ -435,14 +627,14 @@ Reading a prompt is limited by arithmetic: llama.cpp's matrix kernels keep the t
 old and new builds gave +0.0051 to +0.0056 for the old one and +0.0049 to +0.0059 for the new one. The ranges
 overlap: it was noise.
 
-<details><summary><b>Question 7.1</b> One run says the new build is 0.0006 worse. What do you do before believing
+<details><summary><b>Question 8.1</b> One run says the new build is 0.0006 worse. What do you do before believing
 it?</summary>
 
 Run both builds several times, alternating them, on a GPU with nothing else running. Compare the ranges, not single
 values.
 </details>
 
-<details><summary><b>Question 7.2</b> Why is the needle test not enough on its own?</summary>
+<details><summary><b>Question 8.2</b> Why is the needle test not enough on its own?</summary>
 
 It checks that a fact can be found, not how sure the model is of every word. A small loss in perplexity can leave the
 needle test perfect.

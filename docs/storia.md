@@ -15,6 +15,8 @@ ogni capitolo finisce con qualche domanda, e le risposte sono nascoste in blocch
 - come si riprende una conversazione lunga in pochi secondi dopo un riavvio;
 - perché "gli stessi kernel, scritti meglio" hanno dato a Inkwell 0.5 prompt circa 1,5 volte più veloci e una
   generazione circa 1,35 volte più veloce a 128K token;
+- come la 0.6 ha superato llama.cpp anche nella lettura del prompt, quali modifiche non hanno funzionato e perché
+  due obiettivi sono stati mancati;
 - come si verifica che un motore più veloce non sia diventato peggiore.
 
 **Cosa serve sapere prima:** che cos'è uno strato (*layer*) di una rete neurale, cioè dei pesi moltiplicati per dei
@@ -29,7 +31,9 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
    strategie, nell'ordine in cui sono state adottate.
 3. Il [capitolo 6](#6-la-05-gli-stessi-kernel-scritti-per-lhardware): che cosa ha trovato un profiler dei kernel, e
    come sono stati riscritti.
-4. Il [capitolo 7](#7-come-si-controlla-che-più-veloce-non-voglia-dire-peggiore) e [Prova tu](#prova-tu): come
+4. Il [capitolo 7](#7-la-06-ogni-parte-del-token-e-cosa-non-ha-funzionato): i cambiamenti della 0.6, quelli che non
+   hanno funzionato e gli obiettivi mancati.
+5. Il [capitolo 8](#8-come-si-controlla-che-più-veloce-non-voglia-dire-peggiore) e [Prova tu](#prova-tu): come
    misurare, sul proprio PC.
 
 Tutti i numeri vengono da misure fatte su una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti
@@ -51,6 +55,8 @@ timeline
                         : checkpoint su richiesta (cache_control)
     v0.5.0 (2026-12-04) : kernel di attenzione e di moltiplicazione riscritti dopo la profilazione
                         : benchmark riproducibili
+    v0.6.0 (2026-12-05) : più veloce di llama.cpp a parità di bit, nel prompt e nella generazione
+                        : attenzione con gli interi, nuovo kernel degli esperti, guardia contro i loop
 ```
 
 ![La velocità di Inkwell versione per versione, e llama.cpp](history_speed.png)
@@ -128,7 +134,7 @@ della GPU, che moltiplica quattro coppie di numeri a 8 bit in un colpo solo) a 6
 
 **Che cosa può andare storto per la qualità:** nell'idea in sé, niente. I kernel fusi devono calcolare esattamente
 quello che calcolavano i passaggi separati; lo si verifica confrontandoli con un'implementazione semplice del modello
-su CPU (capitolo 7).
+su CPU (capitolo 8).
 
 <details><summary><b>Domanda 1.1</b> La tua scheda ha 448 GB/s e il modello legge 2,8 GB per token. Qual è la
 velocità massima possibile, e perché non la raggiungerai mai?</summary>
@@ -191,7 +197,7 @@ passata da 471 a 906 token/s (KV a 4 bit), circa il doppio.
 **Che cosa può andare storto per la qualità:** le attivazioni (i numeri che passano da uno strato all'altro) vengono
 arrotondate a 8 bit con una scala ogni 32 valori prima della moltiplicazione. La verifica: la perplessità (quanto il
 modello è sorpreso da un testo vero; più bassa è, meglio è) rispetto al
-modello di riferimento a 8 bit è rimasta la stessa entro il rumore (capitolo 7).
+modello di riferimento a 8 bit è rimasta la stessa entro il rumore (capitolo 8).
 
 <details><summary><b>Domanda 2.1</b> Perché il prefill prende 512 token alla volta e non tutto il prompt in un colpo
 solo?</summary>
@@ -409,7 +415,7 @@ due passi prima, e quelle in NVFP4 e Q8_0 sono diventate 2,2 volte più veloci.
 ![Inkwell 0.5 e llama.cpp con la KV allo stesso numero di bit](history_vs_llamacpp.png)
 
 **Che cosa può andare storto per la qualità:** una divisione in parti o una somma in un ordine diverso cambiano gli
-arrotondamenti. Il motore comunque non è deterministico bit per bit (capitolo 7), quindi la verifica è statistica:
+arrotondamenti. Il motore comunque non è deterministico bit per bit (capitolo 8), quindi la verifica è statistica:
 perplessità su più giri e test dell'ago.
 
 <details><summary><b>Domanda 6.1</b> Perché leggere 16 byte per thread aiuta, se il numero totale di byte è lo
@@ -436,7 +442,201 @@ lettura di un prompt è limitata dal calcolo: i kernel di moltiplicazione di lla
 occupati.
 </details>
 
-## 7. Come si controlla che "più veloce" non voglia dire "peggiore"
+## 7. La 0.6: ogni parte del token, e cosa non ha funzionato
+
+**Il problema in una frase:** dopo la 0.5 llama.cpp leggeva ancora i prompt nuovi circa il 26% più in fretta, e non
+c'era più un singolo kernel che prendesse la maggior parte del tempo. Il resto era sparso in tanti pezzi piccoli.
+
+**Il piano.** Prima si misura, poi si sistema il pezzo più grande, si misura di nuovo e si tiene la modifica solo se
+passa i controlli di qualità; poi si ricomincia. Il piano aveva tre obiettivi, scritti prima di cominciare:
+- lettura del prompt a 32K token: almeno 1.800 token/s;
+- generazione a 32K token: almeno 75 token/s;
+- generazione a 128K token con la memoria a 8 bit: almeno 55 token/s.
+
+Due idee sono venute dallo studio di altri due motori open source per lo stesso modello:
+- [InklingEngine](https://github.com/ManyGlue0/InklingEngine) (MIT): la forma della moltiplicazione degli esperti e
+  l'idea di un unico grande kernel per tutto il passo MoE. La prima è rimasta; la seconda non ha superato le misure
+  (più sotto).
+- [octoling](https://github.com/mikan-919/octoling) (MIT).
+
+### Leggere il prompt: quattro correzioni, da 1.307 a 1.844 token/s
+
+Il profilo di un blocco di 2.048 token, con circa 30K token di contesto, ha mostrato dove andava il secondo e mezzo:
+- gli esperti prendevano un terzo del tempo;
+- l'attenzione un quinto;
+- una sola operazione minuscola prendeva 142 ms, quasi un decimo.
+
+| modifica | perché aiuta | prompt a 32K, memoria a 4 bit |
+|---|---|---|
+| blocchi da 2.048 token invece di 512 (scelti all'avvio in base alla memoria libera) | ogni peso letto dalla memoria serve il quadruplo dei token | 1.307 |
+| un nuovo kernel per gli esperti: 64 righe di pesi × 64 token per blocco, ogni thread decodifica un intero gruppo di 32 pesi | il lavoro di decodifica (intestazione del blocco, scala, segni) si fa una volta ogni 32 valori invece di quattro | 1.533 |
+| la convoluzione corta resa parallela nel tempo | scorreva i 2.048 token uno dopo l'altro con 8-18 blocchi di thread su una scheda da 36 processori: da 142 a 20 ms | 1.681 |
+| le proiezioni dense a 8 bit sullo stesso kernel nuovo | risultati identici fino all'ultimo bit, da 143 a 105 ms | 1.740 |
+| meno registri per thread nel kernel degli esperti, e un kernel nuovo per le piccole matrici f32 | 4 blocchi per processore invece di 3; le matrici da 64 righe non riempiono più metà di un riquadro da 128 | **1.844** |
+
+**Un paragone per la convoluzione.** Una convoluzione corta somma a ogni valore i tre precedenti, con dei pesi
+fissi. Il vecchio kernel aveva un lavoratore per ogni colonna di un foglio di calcolo, e ognuno scendeva lungo la sua
+colonna dalla riga 1 alla riga 2.048. Ma la riga 1.000 ha bisogno solo delle righe 997-999, che sono già scritte
+nell'input: così 128 lavoratori possono prendere 16 righe ciascuno della stessa colonna, tutti insieme. Il risultato
+è lo stesso, e le somme si fanno nello stesso ordine. Il paragone smette di funzionare quando una convoluzione vera
+*riprende* i propri risultati: allora le righe dipendono davvero l'una dall'altra. Questa no.
+
+**Meno registri, più lavoratori.** Ogni processore ha un numero fisso di *registri*, la memoria più veloce, divisa fra
+tutti i thread che ci girano. Un kernel che chiede 168 registri per thread lascia posto per soli 3 blocchi per
+processore: quando un blocco aspetta la memoria, ce ne sono pochi altri a cui passare. Limitando il kernel a 128
+registri girano 4 blocchi. Il compilatore tiene a portata di mano meno valori, e questo è un costo, ma il blocco in
+più nasconde una parte maggiore delle attese.
+
+### Generare i token: tanti pezzi piccoli
+
+Scrivere un token con 32K token di contesto richiedeva 15,8 ms e leggeva **4,1 GB** di memoria (misurato con Nsight
+Compute). A 448 GB/s servono almeno 9,2 ms, quindi il limite era di circa 109 token/s (calcolato dai due numeri
+misurati). Il tempo era diviso così:
+
+```mermaid
+pie showData
+    title Un token a 32K, prima della 0.6 (ms, misurati togliendo un tipo di kernel alla volta)
+    "esperti (8 su 128)" : 4.6
+    "proiezioni dell'attenzione" : 2.6
+    "attenzione" : 2.1
+    "~15 kernel piccoli per layer" : 4.0
+    "testa di uscita e il resto" : 2.5
+```
+
+I numeri vengono da una **ablazione**: si fa girare la stessa versione con un tipo di kernel spento
+(`INKWELL_SKIP=nome`), e il tempo risparmiato è il costo di quel kernel dentro il token vero, attese comprese. Durante
+una prova così le risposte sono sbagliate, quindi serve solo a misurare il tempo.
+
+Che cosa è cambiato, nell'ordine (generazione a 32K token, memoria a 4 bit, il più veloce di 24 blocchi da 32
+token):
+
+| modifica | perché aiuta | token/s |
+|---|---|---|
+| (partenza) | | 63,4 |
+| la piccola matrice del controllore del loop: un blocco per ogni riga del risultato | girava con 192 lavoratori per 3,5 MB di pesi, a un quarto della velocità della memoria | ~66 |
+| due kernel fusi con i vicini (il router quantizza anche l'ingresso degli esperti; il mix in profondità fa anche la convoluzione corta) | ogni confine fra kernel costa circa 5 µs, mentre la GPU si svuota e si riempie di nuovo | ~66 |
+| l'attenzione dei layer a finestra divisa in 16 parti invece di 8 | 64 blocchi lasciavano fermi metà dei 36 processori | ~67 |
+| gli esperti: 4 righe per blocco invece di 16 | blocchi più piccoli e più numerosi tengono in volo più letture | ~69 |
+| il mix in profondità su 9 blocchi con una barriera invece di uno solo | un solo blocco da 1.024 thread non può usare 36 processori | ~70 |
+| **l'attenzione sulla memoria a 4 e 8 bit con prodotti scalari interi** (più sotto) | | **71,9** |
+
+**L'attenzione: il vero limite erano i registri.** A 128K token con la memoria a 8 bit, l'attenzione dei layer
+globali è il pezzo più grande di un token. Il vecchio kernel trasformava ogni byte salvato in un numero in virgola
+mobile e lo moltiplicava per la query in virgola mobile. Nsight Compute ha mostrato perché era lento, e non erano i
+calcoli in sé:
+- usava 168 registri per thread;
+- quindi su ogni processore entravano solo 4-6 gruppi di thread (*warp*);
+- con così pochi warp le letture dalla memoria in volo non bastavano, e la memoria lavorava a circa il 40% della sua
+  velocità.
+
+La correzione fa i prodotti scalari **con gli interi**, con `dp4a`, un'istruzione che moltiplica quattro coppie di
+interi a 8 bit e le somma in un colpo solo:
+- la query si arrotonda a 8 bit, con una scala ogni 16 numeri;
+- una chiave a 4 bit si usa così come è salvata: due numeri per byte, separati con una maschera, senza nessuna
+  conversione;
+- una chiave a 8 bit si usa come i suoi byte.
+
+Quattro `dp4a` per testa sostituiscono sedici conversioni e sedici moltiplicazioni. Con meno valori da tenere, il
+kernel sta in 128 registri e girano il doppio dei warp. Risultati:
+- 32K token, memoria a 4 bit: da 68,6 a 71,9 token/s;
+- 128K token, memoria a 8 bit: da 48,1 a 53,2 token/s.
+
+**Il calcolo semplice.** Prendiamo un valore di chiave a 4 bit salvato, q (da 0 a 15, che vuol dire q − 8), una scala
+di gruppo s per la chiave, e una query arrotondata a x ≈ d·x̂, con x̂ un intero da −127 a 127:
+
+```
+chiave · query ≈ s·d · ( Σ q·x̂  −  8·Σ x̂ )
+```
+
+La prima somma è quella che `dp4a` calcola dai mezzi byte grezzi. La seconda non dipende dalla chiave, quindi si
+calcola una volta per query. In virgola mobile resta una sola moltiplicazione per s·d.
+
+**Che cosa può andare storto per la qualità:** arrotondare la query a 8 bit aggiunge un errore di al più mezzo passo
+su 127, molto più piccolo dell'arrotondamento a 4 bit che la chiave salvata ha già. È stato controllato come ogni
+altra modifica (capitolo 8):
+- ppl ΔNLL con memoria a 8 bit / mista / a 4 bit: +0,0058 / +0,0056 / +0,0056, dentro la banda di rumore da +0,0057 a
+  +0,0067;
+- test dell'ago a 128K token: 3 su 3;
+- GPU contro CPU: lo stesso scarto medio di prima.
+
+### Cosa non ha funzionato
+
+Questi tentativi sono stati misurati, non hanno reso, e sono stati tolti. Restano qui perché insegnano quanto quelli
+riusciti. Il codice di ognuno è conservato come patch.
+
+| tentativo | l'idea | che cosa è successo | perché |
+|---|---|---|---|
+| **un solo kernel per tutto il passo MoE** (router, gate/up degli esperti, attivazione, down, somma) | cinque confini fra kernel per layer diventano uno; la GPU non si svuota mai | 15,1 ms per token contro 14,7 | dentro un kernel unico i passi si incontrano a una barriera, e una barriera funziona solo se tutti i blocchi sono sulla scheda insieme: al massimo 144 blocchi. I kernel separati ne lanciano circa 4.600 piccoli e tengono in volo più letture. I confini risparmiati non compensavano |
+| **attenzione sui tensor core per la generazione** (chiavi e valori trasformati in float a 16 bit nella memoria condivisa, poi le unità per le matrici) | i tensor core fanno 16×8×16 moltiplicazioni in un'istruzione | sui layer a finestra +0,3% nel token vero. Sui layer globali a 4 bit 2 volte più lenta | convertire la memoria a 4 bit in float a 16 bit e salvarla costa più delle moltiplicazioni che risparmia, e quel passo gira un blocco alla volta |
+| **caricare in anticipo i pesi successivi nella cache** (mentre finisce il kernel precedente) | la memoria è ferma durante i kernel piccoli | nessun cambiamento | |
+| **più o meno righe per blocco** nelle proiezioni | | nessun cambiamento | giravano già a ~88% della velocità della memoria |
+
+**Un paragone per il MoE fuso.** Una cucina con cinque postazioni (taglio, cottura, condimento, impiattamento,
+servizio). Con un foglietto d'ordine per ogni postazione, ognuna parte appena ha lavoro, e centinaia di ordini piccoli
+tengono tutti occupati. Con un foglietto unico per tutto il pasto, ogni cuoco deve aspettare al passe finché tutti i
+cuochi hanno finito quel passo, e possono lavorare solo tanti cuochi quanti la cucina ne contiene insieme. Su questa
+scheda quel limite è costato più del passaggio di foglietti che faceva risparmiare. Il paragone si ferma qui: su una GPU
+più grande, o con esperti più pesanti, il bilancio potrebbe pendere dall'altra parte.
+
+### Contro llama.cpp, a parità di bit
+
+Stesso file (UD-IQ3_XXS), stessa scheda, misurato il 2026-12-05 senza nient'altro sulla GPU (1,1-1,2 GB di memoria
+video usati da Windows). Inkwell 0.6: `bench.ps1`, mediana di 3. llama.cpp: llama-server b12858 (flash attention
+attiva), i tempi del server stesso, mediana di 3. Token/s, prompt / generazione:
+
+| memoria | contesto | Inkwell 0.6 | llama.cpp | Inkwell è più veloce del |
+|---|---|---|---|---|
+| 8 bit | 32K | 1.861 / 68,5 | 1.389 / 57,6 | 34% / 19% |
+| 8 bit | 128K | 1.321 / 52,7 | 1.068 / 42,6 | 24% / 24% |
+| 4 bit | 32K | 1.869 / 71,5 | 1.428 / 58,4 | 31% / 22% |
+| 4 bit | 128K | 1.461 / 60,3 | 1.075 / 43,0 | 36% / 40% |
+
+Inkwell 0.5 leggeva i prompt il 21-26% più lentamente di llama.cpp a 32K. Inkwell 0.6 li legge il 31-34% più in
+fretta.
+
+### Gli obiettivi, onestamente
+
+| obiettivo | risultato | |
+|---|---|---|
+| prompt a 32K ≥ 1.800 token/s | 1.861-1.869 | raggiunto |
+| generazione a 32K ≥ 75 token/s | 68,5 (8 bit), 71,5 (4 bit) | mancato |
+| generazione a 128K, memoria a 8 bit, ≥ 55 token/s | 52,7 | mancato (4 bit: 60,3) |
+
+Gli obiettivi della generazione sono stati mancati perché il tempo che resta non ha un unico responsabile:
+- gli esperti girano già a circa il 75% della velocità della memoria;
+- le proiezioni a circa l'88%;
+- quello che rimane sono tanti kernel da pochi microsecondi l'uno, e le due idee che li avrebbero fusi erano più lente
+  su questa scheda.
+
+Il limite calcolato dai byte letti è di circa 9-10 ms per token (100-109 token/s). Per avvicinarsi servono meno
+confini fra kernel senza il problema della barriera, per esempio usando in modo più deciso il *programmatic dependent
+launch* di CUDA.
+
+<details><summary><b>Domanda 7.1</b> La convoluzione è stata resa parallela nel tempo e dà lo stesso risultato fino
+all'ultimo bit. In quale caso non sarebbe stato possibile?</summary>
+
+Quando ogni risultato dipende dai *risultati* precedenti (una ricorrenza), e non solo dagli ingressi precedenti.
+Allora il passo t non può cominciare prima che sia finito il passo t−1, e il lavoro va organizzato in un altro modo
+(per esempio con una scansione parallela).
+</details>
+
+<details><summary><b>Domanda 7.2</b> In un certo senso l'attenzione con gli interi fa più lavoro per chiave
+(arrotonda prima la query), eppure è più veloce. Dove sparisce il tempo?</summary>
+
+Nei registri. Il vecchio kernel teneva 48 valori della query in virgola mobile per thread e convertiva ogni valore
+della chiave. Il nuovo tiene 24 parole di interi impacchettati e non converte niente. Meno registri vuol dire più warp
+per processore, quindi più letture dalla memoria in volo mentre le altre aspettano.
+</details>
+
+<details><summary><b>Domanda 7.3</b> Perché un kernel che fa strettamente meno lavoro (il passo MoE fuso) può essere
+più lento?</summary>
+
+Perché può usare meno blocchi alla volta: una barriera ha bisogno che tutti i blocchi siano sulla scheda insieme. La
+velocità della memoria dipende da quante letture sono in volo, e meno blocchi vuol dire meno letture in attesa nello
+stesso momento.
+</details>
+
+## 8. Come si controlla che "più veloce" non voglia dire "peggiore"
 
 **Il problema in una frase:** ogni accelerazione può introdurre un errore, e un errore piccolo non si vede in una
 singola risposta.
@@ -458,14 +658,14 @@ singola risposta.
 i giri della versione vecchia e di quella nuova si è visto +0,0051 … +0,0056 per la vecchia e +0,0049 … +0,0059 per la
 nuova. Gli intervalli si sovrappongono: era rumore.
 
-<details><summary><b>Domanda 7.1</b> Un giro dice che la nuova versione è peggiore di 0,0006. Che cosa fai prima di
+<details><summary><b>Domanda 8.1</b> Un giro dice che la nuova versione è peggiore di 0,0006. Che cosa fai prima di
 crederci?</summary>
 
 Fai girare più volte entrambe le versioni, alternandole, su una GPU senza altri programmi. Confronti gli intervalli,
 non i singoli valori.
 </details>
 
-<details><summary><b>Domanda 7.2</b> Perché il test dell'ago da solo non basta?</summary>
+<details><summary><b>Domanda 8.2</b> Perché il test dell'ago da solo non basta?</summary>
 
 Verifica che un'informazione si possa ritrovare, non quanto il modello è sicuro di ogni parola. Una piccola perdita di
 perplessità può lasciare perfetto il test dell'ago.
