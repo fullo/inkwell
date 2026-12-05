@@ -1,0 +1,7 @@
+{"engine":"llama.cpp","kv":"q8_0","ctx":32768,"prefill_tok_s":1442.204872,"decode_tok_s":56.151263,"peak_mib":null,"peak_mib_tg":null}
+{"engine":"llama.cpp","kv":"q8_0","ctx":131072,"prefill_tok_s":1039.547430,"decode_tok_s":41.914275,"peak_mib":null,"peak_mib_tg":null}
+{"engine":"llama.cpp","kv":"q8_0","ctx":262144,"prefill_tok_s":59.838309,"decode_tok_s":3.753408,"peak_mib":null,"peak_mib_tg":null}
+{"engine":"llama.cpp","kv":"q4_0","ctx":32768,"prefill_tok_s":1514.942181,"decode_tok_s":59.389862,"peak_mib":null,"peak_mib_tg":null}
+{"engine":"llama.cpp","kv":"q4_0","ctx":131072,"prefill_tok_s":1126.818522,"decode_tok_s":43.188470,"peak_mib":null,"peak_mib_tg":null}
+{"engine":"llama.cpp","kv":"q4_0","ctx":262144,"prefill_tok_s":836.057498,"decode_tok_s":31.651702,"peak_mib":null,"peak_mib_tg":null}
+DONE

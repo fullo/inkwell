@@ -1,0 +1,26 @@
+[10:24:59] speed: inkwell
+[11:33:28] speed: llama.cpp
+[12:18:45] niah: inkwell q8 (32768,65536,131072)
+[12:33:13] niah: inkwell q4 (32768,65536,131072,262144)
+[13:03:19] niah: llama.cpp q8_0 (32768,65536,131072)
+[13:03:25] niah: llama.cpp q4_0 (32768,65536,131072,262144)
+[13:03:31] resume: inkwell q8 first request
+[13:06:50] resume: inkwell q4 first request
+[13:10:00] resume: llama.cpp q8_0 first request + save
+[13:10:20] resume: llama.cpp q4_0 first request + save
+[13:10:39] maxctx: inkwell q4 327680
+[13:10:52] maxctx: inkwell q4 393216
+[13:11:05] maxctx: inkwell q8 327680
+[13:11:20] maxctx: inkwell q8 393216
+[13:11:37] maxctx: llama.cpp q8_0 262144
+[13:11:43] maxctx: llama.cpp q8_0 327680
+[13:11:49] done all
+[13:12:12] niah: llama.cpp q8_0 (32768,65536,131072)
+[13:23:19] niah: llama.cpp q4_0 (32768,65536,131072,262144)
+[14:15:13] done2 niah
+[14:15:13] resume: llama.cpp q8_0 first request + save
+[14:20:35] resume: llama.cpp q4_0 first request + save
+[14:25:53] done2 resume
+[14:25:54] maxctx: llama.cpp q8_0 262144
+[14:26:24] maxctx: llama.cpp q8_0 327680
+[14:26:55] done2 maxctx

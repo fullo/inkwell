@@ -1,0 +1,18 @@
+0.00.139.581 I srv  llama_server: initializing ...
+0.00.139.606 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.139.834 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.154.198 I srv    load_model: loading model 'F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e'
+0.09.270.234 I cmn          init: llama threadpool init, n_threads = 6
+0.09.915.303 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 140032, kv_unified = 'false'
+0.09.922.005 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.09.922.051 I srv  server_run_i: model loaded
+0.09.922.194 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.12.604.210 I slot load_slot_ch: id  0 | task -1 | restored 4 context checkpoint(s) from 'F:/claude/perf/samebit/slots_q4_0/\hay.bin'
+0.14.392.160 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.999
+0.14.392.299 I slot launch_slot_: id  0 | task 1 | processing task, is_child = 0
+0.16.689.001 I slot print_timing: id  0 | task 1 | prompt eval time =     695.55 ms /    15 tokens (   46.37 ms per token,    21.57 tokens per second)
+0.16.689.011 I slot print_timing: id  0 | task 1 |        eval time =    1601.11 ms /    64 tokens (   25.41 ms per token,    39.35 tokens per second)
+0.16.689.012 I slot print_timing: id  0 | task 1 |       total time =    2296.66 ms /    79 tokens
+0.16.689.013 I slot print_timing: id  0 | task 1 |    graphs reused =         62
+0.16.689.015 I slot print_timing: id  0 | task 1 |   graph reallocs =          0    /     2        (same size) / (changed size)
+0.16.693.992 I slot      release: id  0 | task 1 | stop processing: n_tokens = 130735, truncated = 0

@@ -1,0 +1,12 @@
+{"ctx":32768,"decode_tok_s":60.09645010738719,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8","prefill_tok_s":1095.2363782014322,"vram_gib":14.449241638183594,"run":1,"other":0}
+{"ctx":32768,"decode_tok_s":60.66649443069733,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8","prefill_tok_s":1098.531485537309,"vram_gib":14.449974060058594,"run":2,"other":0}
+{"ctx":131072,"decode_tok_s":44.91666519868711,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8","prefill_tok_s":914.2230438369071,"vram_gib":15.151786804199219,"run":1,"other":0}
+{"ctx":131072,"decode_tok_s":45.478167939007236,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8","prefill_tok_s":899.3270862884228,"vram_gib":15.06048583984375,"run":2,"other":0}
+{"ctx":262144,"decode_tok_s":26.860019637192483,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"ink_q8","prefill_tok_s":203.73639774869062,"vram_gib":15.446048736572266,"run":1,"other":0}
+{"ctx":262144,"decode_tok_s":26.024784337390184,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"ink_q8","prefill_tok_s":200.22848666981108,"vram_gib":15.885574340820312,"run":2,"other":0}
+{"ctx":32768,"decode_tok_s":62.87623196888962,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":1098.9895336574014,"vram_gib":14.203479766845703,"run":1,"other":0}
+{"ctx":32768,"decode_tok_s":63.085151746404,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":1088.9903701686242,"vram_gib":14.793087005615234,"run":2,"other":0}
+{"ctx":131072,"decode_tok_s":51.585365376926404,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":934.6277683581693,"vram_gib":15.025379180908203,"run":1,"other":0}
+{"ctx":131072,"decode_tok_s":52.520870480907355,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":947.944632170586,"vram_gib":15.250877380371094,"run":2,"other":0}
+{"ctx":262144,"decode_tok_s":43.51236871375024,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":789.2242830901259,"vram_gib":15.380355834960938,"run":1,"other":0}
+{"ctx":262144,"decode_tok_s":41.87724979799135,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4","prefill_tok_s":788.080164376283,"vram_gib":15.363811492919922,"run":2,"other":0}
