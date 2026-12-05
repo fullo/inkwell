@@ -574,6 +574,36 @@ fn main() -> Result<()> {
             );
             Ok(())
         }
+        Some("dbench") => {
+            // dbench <model> <kv> <ctx>: prefill `ctx` corpus tokens, then 24 blocks of 32 decode steps; prints the
+            // fastest and the median block (ms per token). The fastest block is robust to a desktop in use.
+            gpu::setup_cuda_path();
+            // SAFETY: before any other thread starts
+            unsafe { std::env::set_var("INKWELL_KV", &args[3]) };
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let n: usize = args[4].parse()?;
+            let text = eval::corpus(&tok, &PathBuf::from(default_corpus()), n)?;
+            let toks = tok.encode(&text);
+            let toks = &toks[..toks.len().min(n)];
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, n + 1024)?;
+            eng.set_sampling(0.0, 1)?;
+            eng.capture()?;
+            eng.prefill(toks)?;
+            let _ = eng.next_token()?;
+            let mut v = Vec::new();
+            for _ in 0..24 {
+                let t = std::time::Instant::now();
+                for _ in 0..32 {
+                    eng.step_next()?;
+                }
+                let _ = eng.next_token()?;
+                v.push(t.elapsed().as_secs_f64() * 1e3 / 32.0);
+            }
+            v.sort_by(|a, b| a.partial_cmp(b).unwrap());
+            println!("decode ms/token: min {:.3} median {:.3}  ({:.1} / {:.1} tok/s)", v[0], v[12], 1e3 / v[0], 1e3 / v[12]);
+            Ok(())
+        }
         Some("vbench") => {
             // vbench <model> <tokens>: cost of verifying T tokens in one batched pass vs one decode step
             gpu::setup_cuda_path();
@@ -629,9 +659,9 @@ fn main() -> Result<()> {
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
             let tok = tokenizer::Tokenizer::load(g)?;
             let before: usize = args.get(3).map(|s| s.parse()).transpose()?.unwrap_or(0);
-            let text = eval::corpus(&tok, &PathBuf::from(default_corpus()), before + 1024)?;
+            let text = eval::corpus(&tok, &PathBuf::from(default_corpus()), before + 4096)?;
             let toks = tok.encode(&text);
-            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, before + 2048)?;
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, before + 4096)?;
             eng.capture()?;
             if before > 0 && std::env::var_os("INKWELL_FAKE_CTX").is_some() {
                 // timing only: jump to the position without filling the KV cache (its contents are garbage)
@@ -639,8 +669,8 @@ fn main() -> Result<()> {
             } else if before > 0 {
                 eng.prefill(&toks[..before])?;
             }
-            eng.profile_chunk(&toks[before..before + 512])?; // warm-up
-            eng.profile_chunk(&toks[before..before + 512])?;
+            eng.profile_chunk(&toks[before..before + eng.pt])?; // warm-up
+            eng.profile_chunk(&toks[before..before + eng.pt])?;
             Ok(())
         }
         Some("profile") => {

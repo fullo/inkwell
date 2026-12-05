@@ -28,12 +28,13 @@ const KERNELS10: &str = include_str!("kernels10.cu");
 const KERNELS11: &str = include_str!("kernels11.cu");
 const KERNELS12: &str = include_str!("kernels12.cu");
 const KERNELS13: &str = include_str!("kernels13.cu");
+const KERNELS14: &str = include_str!("kernels14.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
 #[path = "kvdisk.rs"]
 pub mod kvdisk;
-pub use prefill::PT;
+pub use prefill::{PT, PT_MAX};
 const POOL: usize = 16;
 /// splits of the decode attention over the full-context layers (attn_split grid: kv heads x AS_SPLITS)
 const AS_SPLITS: usize = 72;
@@ -359,6 +360,9 @@ struct Bufs {
     xda: u64,
     xsa: u64,
     counter: u64,
+    /// mix3: grid barrier (2 words) and partial sums
+    mixbar: u64,
+    mixpart: u64,
     part_ml: u64,
     part_acc: u64,
     rng: u64,
@@ -389,6 +393,8 @@ pub struct Engine {
     slots: Vec<GSlot>,
     b: Bufs,
     pb: prefill::PBufs,
+    /// tokens per prefill chunk, chosen at startup (PT..=PT_MAX)
+    pub pt: usize,
     n_vocab_pad: usize,
     pub max_ctx: usize,
     graph: Option<CudaGraph>,
@@ -450,7 +456,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -464,7 +470,8 @@ impl Engine {
             KERNELS10,
             KERNELS11,
             KERNELS12,
-            KERNELS13
+            KERNELS13,
+            KERNELS14
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -508,7 +515,9 @@ impl Engine {
             "copy_f32",
             "logits_argmax",
             "mix2",
+            "mix3",
             "ctl_down",
+            "ctl_down2",
             "ctl_up",
             "gemv_multi",
             "qkv_conv_post",
@@ -547,6 +556,7 @@ impl Engine {
             "ctl_down_b",
             "ctl_up_b",
             "gemm_f32",
+            "gemm_f32b",
             "gemm_bf16",
             "gemm_q8_0",
             "gemm_q4_k",
@@ -585,6 +595,18 @@ impl Engine {
             "gemmq_nvfp4_32",
             "gemmq_nvfp4_64",
             "gemmq_nvfp4_128",
+            "gemmq2_iq3_xxs",
+            "gemmq2_iq3_xxs_n128",
+            "gemmq2_iq2_xxs",
+            "gemmq2_iq2_xxs_n128",
+            "gemmq2_iq2_xs",
+            "gemmq2_iq2_xs_n128",
+            "gemmq2_iq2_s",
+            "gemmq2_iq2_s_n128",
+            "gemmq2_nvfp4",
+            "gemmq2_nvfp4_n128",
+            "gemmq2_q8_0",
+            "gemmq2_q8_0_n128",
             "gemmq_q2_0_32",
             "gemmq_q2_0_64",
             "gemmq_q2_0_128",
@@ -592,6 +614,8 @@ impl Engine {
             "gemm_iq1_s",
             "gemm_iq4_xs",
             "conv_b",
+            "conv_b2",
+            "conv_b_hist",
             "qkvr_post_b",
             "attn_b",
             "moe_route_b",
@@ -602,6 +626,7 @@ impl Engine {
             "ctl_cat_b",
             "ctl_combine_b",
             "attn_split",
+            "attn_split_dq",
             "attn_combine",
             "logits_sample",
             "nll_rows",
@@ -703,6 +728,7 @@ impl Engine {
         // kernels over PCIe. Prefill reads each weight once per chunk, so it barely notices.
         let kv_reserve: usize;
         let kv_per_tok: usize;
+        let pt: usize;
         let host_set: std::collections::HashSet<String> = {
             let kv_mode = KvMode::from_env();
             let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
@@ -711,13 +737,25 @@ impl Engine {
                 KvMode::Q8 => 2176,
                 KvMode::Q4 | KvMode::Mix(_) => 1152,
             } * n_full;
-            let ring = if let KvMode::Mix(r) = kv_mode { r.max(PT).min(max_ctx) * 2176 * n_full } else { 0 };
-            let swa_kv = (cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2)) * (cfg.n_swa + PT) * 4096;
-            let reserve = per_tok * max_ctx + ring + swa_kv + (1400 << 20);
-            kv_reserve = per_tok * max_ctx + ring + swa_kv;
-            kv_per_tok = per_tok;
             let (free, _) = ctx.mem_get_info()?;
             let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
+            let n_swa_slots = cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2);
+            // KV + buffers for a prefill chunk of `p` tokens: the prefill buffers grow by about 0.67 MB per token
+            // of chunk (measured: +1.28 GB from 512 to 2048, SWA rings included)
+            let reserve_for = |p: usize| {
+                let ring = if let KvMode::Mix(r) = kv_mode { r.max(p).min(max_ctx) * 2176 * n_full } else { 0 };
+                let swa_kv = n_swa_slots * (cfg.n_swa + p) * 4096;
+                let bufs = (1400usize << 20) + (p - PT) * (p > PT) as usize * 700_000;
+                (per_tok * max_ctx + ring + swa_kv, per_tok * max_ctx + ring + swa_kv + bufs)
+            };
+            // the largest chunk that keeps every weight in VRAM; INKWELL_PT forces one
+            pt = match std::env::var("INKWELL_PT").ok().and_then(|v| v.parse::<usize>().ok()) {
+                Some(p) => p.clamp(PT, PT_MAX) / 256 * 256,
+                None => [PT_MAX, 1024, PT].into_iter().find(|&p| total + reserve_for(p).1 <= free).unwrap_or(PT),
+            };
+            let (kv_r, reserve) = reserve_for(pt);
+            kv_reserve = kv_r;
+            kv_per_tok = per_tok;
             let mut set = std::collections::HashSet::new();
             let forced: Option<f64> = std::env::var("INKWELL_HOST_GB").ok().and_then(|v| v.parse().ok());
             let mut need = total + reserve;
@@ -954,7 +992,7 @@ impl Engine {
                 cfg.core_start + (s - cfg.n_phys) % n_core
             };
             let cache_len = if layers[phys].swa {
-                cfg.n_swa + PT
+                cfg.n_swa + pt
             } else {
                 max_ctx
             };
@@ -963,7 +1001,7 @@ impl Engine {
                 KvMode::F16 => (0, 0),
                 KvMode::Q8 => (max_ctx, 0),
                 KvMode::Q4 => (0, max_ctx),
-                KvMode::Mix(r) => (r.max(PT).min(max_ctx), max_ctx),
+                KvMode::Mix(r) => (r.max(pt).min(max_ctx), max_ctx),
             };
             let quantized = !layers[phys].swa && (r8 > 0 || c4 > 0);
             let mut rows: Vec<(u64, usize)> = Vec::new();
@@ -1050,6 +1088,8 @@ impl Engine {
             xda: f(3 * nh.max(d) / 32)?,
             xsa: f(3 * nh.max(d) / 32)?,
             counter: alloc(4)?,
+            mixbar: alloc(8)?,
+            mixpart: f(64 * 40)?,
             part_ml: f(cfg.n_head * AS_SPLITS * 2)?,
             part_acc: f(cfg.n_head * AS_SPLITS * 128)?,
             rng: alloc(8)?,
@@ -1172,7 +1212,8 @@ impl Engine {
             l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
         }
         let qjob_lm = make_qjobs(vec![(output, b.xqa, b.xda, b.xsa, b.logits)])?;
-        let pb = prefill::PBufs::new(&stream, &cfg)?;
+        let pb = prefill::PBufs::new(&stream, &cfg, pt)?;
+        eprintln!("prefill chunk: {pt} tokens");
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
         eprintln!(
@@ -1201,6 +1242,7 @@ impl Engine {
             b,
             pb,
             max_ctx,
+            pt,
             graph: None,
             temp: 0.0,
             pdl: std::env::var_os("INKWELL_NO_PDL").is_none(),
@@ -1343,7 +1385,7 @@ impl Engine {
             self.stream.synchronize()?;
             let dt = t.elapsed().as_secs_f64();
             let mut p = self.prof.borrow_mut();
-            let e = p.as_mut().unwrap().entry(name.to_string()).or_insert((0, 0.0));
+            let e = p.as_mut().unwrap().entry(if std::env::var_os("INKWELL_PROF_GRID").is_some() { format!("{name} {grid:?}") } else { name.to_string() }).or_insert((0, 0.0));
             e.0 += 1;
             e.1 += dt;
             return Ok(());
@@ -1933,9 +1975,28 @@ impl Engine {
         w: [u64; 3],
         outn: u64,
     ) -> Result<()> {
+        self.mix2c(blocks, cur, queries, nq, out, w, outn, None)
+    }
+
+    /// mix2 with the short convolution that writes `cur` done first in the same kernel:
+    /// conv = (x, weights, hist, residual or 0)
+    #[allow(clippy::too_many_arguments)]
+    fn mix2c(
+        &self,
+        blocks: &[usize],
+        cur: u64,
+        queries: u64,
+        nq: usize,
+        out: u64,
+        w: [u64; 3],
+        outn: u64,
+        conv: Option<(u64, u64, u64, u64)>,
+    ) -> Result<()> {
         if blocks.len() > 5 {
             bail!("too many blocks for mix");
         }
+        let (cx, cw, ch, cr) = conv.unwrap_or((0, 0, 0, 0));
+        let cdiv = ((self.cfg.n_conv + 1) as f32).sqrt();
         let mut idx = [0i32; 6];
         for (i, &b) in blocks.iter().enumerate() {
             idx[i] = b as i32;
@@ -1954,7 +2015,18 @@ impl Engine {
             A::P(w[2]),
             A::F(self.cfg.eps),
             A::P(outn),
+            A::P(cx),
+            A::P(cw),
+            A::P(ch),
+            A::P(cr),
+            A::F(cdiv),
         ]);
+        // spread over several CTAs (mix3, grid barrier) unless INKWELL_MIX_CTAS=1
+        let nc: usize = std::env::var("INKWELL_MIX_CTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(9).clamp(1, 36);
+        if nc > 1 {
+            args.extend([A::P(self.b.mixpart), A::P(self.b.mixbar)]);
+            return self.launch("mix3", (nc as u32, 1), 256, 0, &args);
+        }
         self.launch("mix2", (1, 1), 1024, 0, &args)
     }
 
@@ -1966,10 +2038,11 @@ impl Engine {
         let pick = |v: &[u64], i: usize| v[i.min(n - 1)];
         let msg = |i: usize| self.b.msg + (j0 + i.min(n - 1)) as u64 * fd;
         let rank = lp.down[0].rows;
+        let v2 = d % 4 == 0 && !env_flag("INKWELL_CTL1");
         self.launch(
-            "ctl_down",
-            (rank.div_ceil(4) as u32, n as u32),
-            128,
+            if v2 { "ctl_down2" } else { "ctl_down" },
+            if v2 { (rank as u32, n as u32) } else { (rank.div_ceil(4) as u32, n as u32) },
+            if v2 { 256 } else { 128 },
             0,
             &[
                 A::P(pick(inp, 0)),
@@ -2200,12 +2273,15 @@ impl Engine {
                 ],
             )?;
         } else {
-            // the kernel divides the keys visible now among the splits; full layers use 72 splits = whole waves
+            // the kernel divides the keys visible now among the splits; window layers 16 (8 left the GPU half idle:
+            // 64 CTAs), full layers 72 splits = whole waves
             // of 2 x 36 SMs (8 kv heads x 72 = 576 CTAs)
-            let nsplit = if l.swa { 8 } else { AS_SPLITS };
+            let nsplit = if l.swa { std::env::var("INKWELL_SWA_SPLITS").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(16).clamp(1, AS_SPLITS) } else { AS_SPLITS };
             let chunk = 0usize;
+            // quantized full-context layers: Q.K in integers (attn_split_dq) unless INKWELL_ATTN_FP32=1
+            let an = if !l.swa && s.kvd != 0 && !env_flag("INKWELL_ATTN_FP32") { "attn_split_dq" } else { "attn_split" };
             self.launch(
-                "attn_split",
+                an,
                 (c.n_head_kv as u32, nsplit as u32),
                 128,
                 0,
@@ -2252,26 +2328,25 @@ impl Engine {
         } else {
             self.mv(&l.wo, b.att, b.ao)?;
         }
-        // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds
-        if ip % c.block == 0 {
+        // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds;
+        // the convolution runs inside mix2 (INKWELL_CONV_SEP=1: its own kernel)
+        let resid = if ip % c.block == 0 {
             let p = *pool_next;
             *pool_next += 1;
             self.copy(b.cur, self.pool(p), d)?;
             blocks.push(p);
-            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, 0, b.ffn_inp, d)?;
+            0
         } else {
-            self.conv(
-                b.ao,
-                l.attn_post_conv,
-                None,
-                s.hist_attn,
-                b.cur,
-                b.ffn_inp,
-                d,
-            )?;
-        }
+            b.cur
+        };
+        let cv = if env_flag("INKWELL_CONV_SEP") {
+            self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, resid, b.ffn_inp, d)?;
+            None
+        } else {
+            Some((b.ao, l.attn_post_conv, s.hist_attn, resid))
+        };
         match msgs {
-            None => self.mix2(
+            None => self.mix2c(
                 blocks,
                 b.ffn_inp,
                 l.ffn_res_query,
@@ -2279,9 +2354,10 @@ impl Engine {
                 b.x,
                 [l.ffn_norm, 0, 0],
                 b.xn,
+                cv,
             )?,
             Some(lp) => {
-                self.mix2(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0)?;
+                self.mix2c(blocks, b.ffn_inp, l.ffn_res_query, 1, b.x, [0; 3], 0, cv)?;
                 self.control2(lp, 3, &[b.x], &[b.ctlout])?;
                 self.rmsnorm(b.ctlout, l.ffn_norm, b.xn, d, 1)?;
             }
@@ -2305,6 +2381,8 @@ impl Engine {
                 A::F(c.expert_w_scale),
                 A::I(d as i32),
                 A::P(b.counter),
+                A::P(b.xq),
+                A::P(b.xd),
             ],
         )?;
         self.trace_route(slot)?;
@@ -2312,7 +2390,9 @@ impl Engine {
         let rpc: usize = std::env::var("INKWELL_RPC")
             .ok()
             .and_then(|v| v.parse().ok())
-            .unwrap_or(if stage { 16 } else { 32 });
+            .unwrap_or(if stage { 4 } else { 32 });
+        // threads per expert CTA: one warp per staged row (INKWELL_MOE_THREADS overrides)
+        let mt: u32 = std::env::var("INKWELL_MOE_THREADS").ok().and_then(|v| v.parse().ok()).unwrap_or(256);
         let smem = |w: &GT| {
             if stage {
                 (rpc * w.row_bytes + 32) as u32
@@ -2344,13 +2424,7 @@ impl Engine {
         // experts of other types (e.g. a fine-tuned GGUF exported as Q4_K_M): the float GEMV path
         let gu_int = !q8_name(l.gate_up.ty)?.is_empty();
         let dn_int = !q8_name(l.down.ty)?.is_empty();
-        self.launch(
-            "quant_q8",
-            (1, 1),
-            256,
-            0,
-            &[A::P(b.xn), A::P(b.xq), A::P(b.xd), A::I(d as i32)],
-        )?;
+        // (xn quantized into xq by router_topk)
         let gt = &l.gate_up;
         if !gu_int {
             self.gemv(gt, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
@@ -2358,7 +2432,7 @@ impl Engine {
             self.launch(
                 &kname(q8_name(gt.ty)?),
                 (gt.rows.div_ceil(rpc) as u32, k as u32),
-                256,
+                mt,
                 smem(gt),
                 &[
                     A::P(gt.ptr),
@@ -2413,7 +2487,7 @@ impl Engine {
             self.launch(
                 &kname(q8_name(dt.ty)?),
                 (dt.rows.div_ceil(rpc) as u32, k as u32),
-                256,
+                mt,
                 smem(dt),
                 &[
                     A::P(dt.ptr),

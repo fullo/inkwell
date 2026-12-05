@@ -472,7 +472,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let mut restore = None;
         for i in [1usize, 0] {
             let p = sess.snap_at[i];
-            if p > 0 && p <= lcp && p <= cap && p < toks.len() && sess.cached.len() - p <= gpu::PT && p > start {
+            if p > 0 && p <= lcp && p <= cap && p < toks.len() && sess.cached.len() - p <= eng.pt && p > start {
                 start = p;
                 restore = Some(i);
             }

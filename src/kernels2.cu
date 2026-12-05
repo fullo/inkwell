@@ -8,8 +8,23 @@
 #define MIXS 6
 extern "C" __global__ void mix2(const float* pool, int i0, int i1, int i2, int i3, int i4, int i5, int nb,
                                 const float* cur, const float* queries, int nq, float* out, int n,
-                                const float* w0, const float* w1, const float* w2, float eps, float* outn) {
+                                const float* w0, const float* w1, const float* w2, float eps, float* outn,
+                                const float* cv_x, const float* cv_w, float* cv_hist, const float* cv_resid, float cv_div) {
     __shared__ float red[MIXS * (MIXQ + 1)][32];
+    if (cv_x) {
+        // the short convolution that produces cur (as the conv kernel, no input-dependent taps), done here to save
+        // a launch: each thread writes the elements it reads below
+        for (int c = threadIdx.x; c < n; c += blockDim.x) {
+            float x0 = cv_hist[c], x1 = cv_hist[n + c], x2 = cv_hist[2 * n + c], x3 = cv_x[c];
+            const float* wc = cv_w + c * 4;
+            float s = x0 * wc[0] + x1 * wc[1] + x2 * wc[2] + x3 * wc[3];
+            float r = (x3 + s) / cv_div;
+            cv_hist[c] = x1;
+            cv_hist[n + c] = x2;
+            cv_hist[2 * n + c] = x3;
+            ((float*)cur)[c] = (cv_resid ? cv_resid[c] : 0.0f) + r;
+        }
+    }
     __shared__ float tot[MIXS * (MIXQ + 1)];
     __shared__ float p[MIXQ][MIXS];
     __shared__ float qn[MIXQ];

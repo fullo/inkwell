@@ -4,8 +4,13 @@
 
 use super::*;
 
-/// Maximum tokens per prefill chunk (the SWA ring buffers hold n_swa + PT positions).
+/// Smallest prefill chunk: the engine picks its chunk (`Engine::pt`) at startup between PT and PT_MAX, the largest
+/// that fits next to the weights and the KV cache. The SWA ring buffers hold n_swa + pt positions.
 pub const PT: usize = 512;
+/// Largest prefill chunk: more tokens per chunk means each expert's weights are expanded for more tokens
+/// (about 1.17x faster prompts at 2048 than at 512, for about 1.3 GB more VRAM). InklingEngine reads prompts in
+/// 2048-token chunks too (crates/inkling-engine/src/prefill.rs, MIT).
+pub const PT_MAX: usize = 2048;
 
 pub struct PBufs {
     tok: u64,
@@ -63,15 +68,15 @@ pub struct PBufs {
 pub const ATTN_SPLITS: usize = 9;
 
 impl PBufs {
-    pub fn new(stream: &Arc<CudaStream>, c: &Config) -> Result<Self> {
+    pub fn new(stream: &Arc<CudaStream>, c: &Config, pt: usize) -> Result<Self> {
         let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
-        let f = |n: usize| alloc(4 * n * PT);
+        let f = |n: usize| alloc(4 * n * pt);
         let d = c.n_embd;
         let kvd = c.n_head_kv * c.head_dim;
         let nh = c.n_head * c.head_dim;
         let k = c.n_expert_used;
         Ok(PBufs {
-            tok: alloc(4 * PT)?,
+            tok: alloc(4 * pt)?,
             cur: f(d)?,
             pool: f(POOL * d)?,
             inbuf: f(3 * d)?,
@@ -109,9 +114,9 @@ impl PBufs {
             sxq: alloc(16 * 8 * 4608)?,
             // the largest GEMM input of a chunk: the expert down projections (k rows per token of n_ff_exp)
             // or the attention output (n_head * head_dim) or the controller input (2 * n_embd)
-            qx: alloc(PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
-            qxd: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
-            qxs: alloc(4 * PT * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
+            qx: alloc(pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
+            qxd: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
+            qxs: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
             sxd: alloc(4 * 16 * 8 * 144)?,
             sxs: alloc(4 * 16 * 8 * 144)?,
             cat: f(2 * d)?,
@@ -127,7 +132,6 @@ impl PBufs {
 impl Engine {
     fn pool_b(&self, i: usize, t: usize) -> u64 {
         self.pb.pool
-            + (i * PT * self.cfg.n_embd * 4) as u64 * 0
             + (i * t * self.cfg.n_embd * 4) as u64
     }
 
@@ -219,6 +223,97 @@ impl Engine {
             let ny = if grouped { n / self.cfg.n_expert_used } else { n };
             // activation rows per CTA: every CTA expands its weight tile once, so wide tiles for the dense
             // matrices (all the chunk's tokens) and narrower ones for the experts (about 32 tokens each)
+            // experts on the v0.6 kernel: 64 weight rows x 64 tokens, whole 32-value groups per thread (kernels14.cu)
+            let g2 = match w.ty {
+                GgmlType::IQ3_XXS => "gemmq2_iq3_xxs",
+                GgmlType::IQ2_XXS => "gemmq2_iq2_xxs",
+                GgmlType::IQ2_XS => "gemmq2_iq2_xs",
+                GgmlType::IQ2_S => "gemmq2_iq2_s",
+                GgmlType::NVFP4 => "gemmq2_nvfp4",
+                _ => "",
+            };
+            // dense q8_0 projections on the same kernel: grid of 64x64 tiles over all the chunk's tokens
+            if !grouped && w.ty == GgmlType::Q8_0 && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1D") {
+                let args = |out: u64| {
+                    vec![A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                         A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(out), A::I(n as i32), A::P(0), A::P(0),
+                         A::I(self.cfg.n_expert as i32)]
+                };
+                if env_flag("INKWELL_G2CHECK") {
+                    let tmp = self.stream.alloc_zeros::<f32>(n * w.rows)?.leak();
+                    self.launch3(&format!("{tc}_128"), (w.rows.div_ceil(128) as u32, n.div_ceil(128) as u32, 1), 256, &args(tmp))?;
+                    self.launch3("gemmq2_q8_0", (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1), 128, &args(y))?;
+                    let mut a = vec![0f32; n * w.rows];
+                    let mut b = vec![0f32; n * w.rows];
+                    unsafe { result::memcpy_dtoh_async(&mut a, tmp, self.stream.cu_stream()) }?;
+                    unsafe { result::memcpy_dtoh_async(&mut b, y, self.stream.cu_stream()) }?;
+                    self.stream.synchronize()?;
+                    let nd = a.iter().zip(&b).filter(|(u, v)| u.to_bits() != v.to_bits()).count();
+                    eprintln!("g2check dense q8_0 {}x{}: {nd} of {} values differ", w.rows, w.cols, a.len());
+                    return Ok(());
+                }
+                return self.launch3("gemmq2_q8_0", (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1), 128, &args(y));
+            }
+            if grouped && !g2.is_empty() && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1") {
+                // IQ2_S (the costliest to expand) on 128-token tiles: each expanded weight serves twice the tokens
+                let g2bn: usize = std::env::var("INKWELL_G2BN").ok().and_then(|v| v.parse().ok()).unwrap_or(if w.ty == GgmlType::IQ2_S { 128 } else { 64 });
+                let g2s = if g2bn == 128 { format!("{g2}_n128") } else { g2.to_string() };
+                let g2 = g2s.as_str();
+                if env_flag("INKWELL_G2CHECK") {
+                    // dev: run the old kernel into a scratch buffer and compare with the new one
+                    let tmp = self.stream.alloc_zeros::<f32>(n * w.rows)?.leak();
+                    self.launch3(
+                        &format!("{tc}_32"),
+                        (w.rows.div_ceil(128) as u32, (n.div_ceil(32) + self.cfg.n_expert.min(n)) as u32, 1),
+                        256,
+                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                          A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(tmp), A::I(n as i32), A::P(alist), A::P(off),
+                          A::I(self.cfg.n_expert as i32)],
+                    )?;
+                    self.launch3(
+                        g2,
+                        (w.rows.div_ceil(64) as u32, (n.div_ceil(g2bn) + self.cfg.n_expert.min(n)) as u32, 1),
+                        128,
+                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                          A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(y), A::I(n as i32), A::P(alist), A::P(off),
+                          A::I(self.cfg.n_expert as i32)],
+                    )?;
+                    let mut a = vec![0f32; n * w.rows];
+                    let mut b = vec![0f32; n * w.rows];
+                    unsafe { result::memcpy_dtoh_async(&mut a, tmp, self.stream.cu_stream()) }?;
+                    unsafe { result::memcpy_dtoh_async(&mut b, y, self.stream.cu_stream()) }?;
+                    self.stream.synchronize()?;
+                    let (mut diff, mut nd) = (0f32, 0usize);
+                    for (u, v) in a.iter().zip(&b) {
+                        if u.to_bits() != v.to_bits() {
+                            nd += 1;
+                            diff = diff.max((u - v).abs());
+                        }
+                    }
+                    eprintln!("g2check {g2}: {nd} of {} values differ, max |diff| {diff}", a.len());
+                    return Ok(());
+                }
+                return self.launch3(
+                    g2,
+                    (w.rows.div_ceil(64) as u32, (n.div_ceil(g2bn) + self.cfg.n_expert.min(n)) as u32, 1),
+                    128,
+                    &[
+                        A::P(w.ptr),
+                        A::L(w.mat_stride as i64),
+                        A::I(w.row_bytes as i32),
+                        A::I(w.rows as i32),
+                        A::I(w.cols as i32),
+                        A::P(p.qx),
+                        A::P(p.qxd),
+                        A::I(x_div as i32),
+                        A::P(y),
+                        A::I(n as i32),
+                        A::P(alist),
+                        A::P(off),
+                        A::I(self.cfg.n_expert as i32),
+                    ],
+                );
+            }
             let qbn = |k: &str, d: usize| std::env::var(k).ok().and_then(|v| v.parse().ok()).unwrap_or(d);
             let bn: usize = if grouped { qbn("INKWELL_QBN_E", 32) } else { qbn("INKWELL_QBN_D", 128) };
             let bn = [32usize, 64, 128].into_iter().find(|&b| b >= bn.min(ny.next_power_of_two())).unwrap_or(128);
@@ -247,6 +342,20 @@ impl Engine {
                 ],
             );
         }
+        // small f32 matrices on 64x64 tiles (kernels14.cu), same sums as gemm_f32
+        if !grouped && w.ty == GgmlType::F32 && w.cols % 32 == 0 && w.row_bytes == 4 * w.cols && !env_flag("INKWELL_GEMM_F32A") {
+            let ctas = w.rows.div_ceil(64) * n.div_ceil(64);
+            let s = if env_flag("INKWELL_NO_SPLITK") { 1 } else { (288 / ctas.max(1)).clamp(1, (w.cols / 32).max(1)) };
+            if s > 1 {
+                unsafe { cudarc::driver::result::memset_d8_async(y, 0, 4 * w.rows * n, self.stream.cu_stream()) }?;
+            }
+            return self.launch3(
+                "gemm_f32b",
+                (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, s as u32),
+                256,
+                &[A::P(w.ptr), A::I(w.rows as i32), A::I(w.cols as i32), A::P(x), A::I(x_div as i32), A::P(y), A::I(n as i32)],
+            );
+        }
         let (name, bn) = match w.ty {
             GgmlType::F32 => ("gemm_f32", 64),
             GgmlType::BF16 => ("gemm_bf16", 64),
@@ -273,7 +382,7 @@ impl Engine {
         // small dense matrices (router, loop controller): split the columns so that every SM has work
         if !grouped && !env_flag("INKWELL_NO_SPLITK") {
             let ctas = w.rows.div_ceil(128) * n.div_ceil(bn);
-            let s = (144 / ctas.max(1)).clamp(1, (w.cols / 32).max(1));
+            let s = (std::env::var("INKWELL_SPLITK").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(144) / ctas.max(1)).clamp(1, (w.cols / 32).max(1));
             if s > 1 {
                 gz = s as u32;
                 unsafe { cudarc::driver::result::memset_d8_async(y, 0, 4 * w.rows * n, self.stream.cu_stream()) }?;
@@ -392,6 +501,28 @@ impl Engine {
     ) -> Result<()> {
         let nc = self.cfg.n_conv;
         let div = ((if dynamic.is_some() { 2 } else { 1 } * nc + 1) as f32).sqrt();
+        if !self.spec_on.get() && t > 32 && !env_flag("INKWELL_CONV_SERIAL") {
+            // parallel in time (kernels14.cu): same outputs, many more blocks for a long chunk
+            self.launch(
+                "conv_b2",
+                (c.div_ceil(128) as u32, t.div_ceil(16) as u32),
+                128,
+                0,
+                &[
+                    A::P(x),
+                    A::P(w),
+                    A::P(dynamic.unwrap_or(0)),
+                    A::I(self.cfg.n_head_kv as i32),
+                    A::P(hist),
+                    A::P(resid),
+                    A::P(out),
+                    A::I(c as i32),
+                    A::F(div),
+                    A::I(t as i32),
+                ],
+            )?;
+            return self.launch("conv_b_hist", (c.div_ceil(128) as u32, 1), 128, 0, &[A::P(x), A::P(hist), A::I(c as i32), A::I(t as i32)]);
+        }
         self.launch(
             "conv_b",
             (c.div_ceil(128) as u32, 1),
@@ -760,7 +891,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Run one chunk of t <= PT tokens at the current position. With `last`, finish with the logits and
+    /// Run one chunk of t <= pt tokens at the current position. With `last`, finish with the logits and
     /// the argmax of the last token (d_tok = next token, d_pos += t); otherwise d_pos += t.
     pub fn prefill_chunk(&self, toks: &[u32], last: bool) -> Result<()> {
         self.prefill_chunk_ex(toks, last, None)
@@ -770,7 +901,7 @@ impl Engine {
     /// for this chunk: every position gets its next-token NLL instead of sampling.
     pub fn prefill_chunk_ex(&self, toks: &[u32], last: bool, eval: Option<(u64, u64, u64, u64)>) -> Result<()> {
         let t = toks.len();
-        if t == 0 || t > PT {
+        if t == 0 || t > self.pt {
             bail!("bad chunk size {t}");
         }
         let c = &self.cfg;
@@ -1035,7 +1166,7 @@ impl Engine {
         unsafe { result::memcpy_htod_async(tgt, &targets, self.stream.cu_stream()) }?;
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             let off = (4 * i) as u64;
             self.prefill_chunk_ex(&toks[i..e], false, Some((lbuf, tgt + off, nll + off, am + off)))?;
             i = e;
@@ -1056,7 +1187,7 @@ impl Engine {
         let n = toks.len();
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             self.prefill_chunk(&toks[i..e], last && e == n)?;
             i = e;
         }
@@ -1068,7 +1199,7 @@ impl Engine {
         let n = toks.len();
         let mut i = 0;
         while i < n {
-            let e = (i + PT).min(n);
+            let e = (i + self.pt).min(n);
             self.prefill_chunk(&toks[i..e], e == n)?;
             i = e;
         }
