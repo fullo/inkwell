@@ -15,3 +15,4 @@ Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with
 | 3 | speed at 256K tokens (IQ3_XXS, q8/mix/q4) | [3-speed256k](3-speed256k/results.md) |
 | 4 | speed of the precise (NVFP4) and ultra-fast (IQ2_XXS) modes, 32K and 128K | [4-speed-modes](4-speed-modes/results.md) |
 | 5 | precise mode against llama.cpp at the same bits (NVFP4, q8, 32K) | [5-llama-nvfp4](5-llama-nvfp4/results.md) |
+| 6 | resume after a restart at 128K (q8, q4) | [6-resume](6-resume/results.md) |

@@ -1,0 +1,9 @@
+kernels compiled in 668.74ms
+uploaded 10.61 GiB of weights in 3.93s
+KV cache of the global-attention layers: Q4
+prefill chunk: 2048 tokens
+VRAM: 0.78 GiB free of 15.90 GiB
+disk KV cache: F:/claude/v06doc/6-resume/kvcache_q4 (1 usable files)
+Fast mode ready in 4.7s (context 140000)
+inkwell listening on http://127.0.0.1:8095  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV from disk: 130657 tokens in 0.55s (F:/claude/v06doc/6-resume/kvcache_q4\02609c6f6b1b47d8-130676.inkv)
