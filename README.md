@@ -544,6 +544,8 @@ Options of `serve`:
 | `--ctx-ultra-fast` | what fits, at most 262144 | context of the ultra-fast mode |
 | `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
+| `--max-tokens` | `32768` | answer length of a request that sets no `max_tokens` (before: the whole context) |
+| `--loop-guard` | `30:20` | stops the generation when a run of 30 tokens has come back 20 times in the thinking, or 40 times in the answer (`off` disables it); per request: `inkwell_loop_guard` |
 | `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
 | `--kv-cache-gb` | `40` | disk space of the cache (least recently used files go first); `0` disables it |
 | `--kv-cache-min` | `8192` | prompts shorter than this are not saved |

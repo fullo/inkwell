@@ -2,6 +2,7 @@ mod chat;
 mod eval;
 mod gguf;
 mod gpu;
+mod loopguard;
 mod model;
 mod quant;
 mod server;
@@ -99,7 +100,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800] [--ctx-precise 65536] [--ctx-ultra-fast N] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800] [--ctx-precise 65536] [--ctx-ultra-fast N] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -268,6 +269,9 @@ fn main() -> Result<()> {
             effort,
             disk,
             PathBuf::from(get("profile", "inkwell-profile.json")),
+            get("max-tokens", "32768").parse()?,
+            loopguard::LoopConfig::parse(&get("loop-guard", "30:20"))
+                .ok_or_else(|| anyhow::anyhow!("--loop-guard: use NGRAM:REPEATS (for example 30:20) or off"))?,
         );
     }
     if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {
