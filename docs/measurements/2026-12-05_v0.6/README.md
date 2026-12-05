@@ -17,3 +17,4 @@ Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with
 | 5 | precise mode against llama.cpp at the same bits (NVFP4, q8, 32K) | [5-llama-nvfp4](5-llama-nvfp4/results.md) |
 | 6 | resume after a restart at 128K (q8, q4) | [6-resume](6-resume/results.md) |
 | 7 | needle in a haystack, 32K-256K (21 tests) | [7-niah](7-niah/results.md) |
+| 8 | largest context with every layer on the GPU (327,680 and 393,216 tokens) | [8-maxctx](8-maxctx/results.md) |
