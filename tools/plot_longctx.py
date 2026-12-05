@@ -1,7 +1,8 @@
 """Draw docs/longctx.png: Inkwell and llama.cpp with a long context, same file (UD-IQ3_XXS), same card.
 
 Usage: python -I tools/plot_longctx.py docs/longctx.png
-Numbers from docs/benchmark.md ("Long context"), measured on 2026-12-04. The engines are compared with the memory
+Inkwell: v0.6.0, docs/measurements/2026-12-05_v0.6 (0-same-bit-iq3 for 32K/128K, 3-speed256k, 6-resume, 2-kvcost).
+llama.cpp b12858: 32K/128K on 2026-12-05 (0-same-bit-iq3), 256K and restart on 2026-12-04 (docs/benchmark.md). The engines are compared with the memory
 (KV) at the same number of bits; the mixed memory exists only in Inkwell and is drawn as its own line.
 """
 import sys
@@ -10,28 +11,28 @@ matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 
 K8, K4, MIX = "#eba000", "#e8683a", "#2a78d6"
-# Inkwell 0.5 (inkwell matrix) and llama.cpp b12858 (llama-server log). llama.cpp 8-bit at 256K is the llama-bench
+# Inkwell 0.6.0 and llama.cpp b12858 (llama-server log). llama.cpp 8-bit at 256K is the llama-bench
 # run of 2026-12-02: it does not fit on the card.
 GEN = [  # label, contexts (K tokens), generation tokens/s, colour, linestyle, marker
-    ("llama.cpp, 8-bit memory", [32, 128, 256], [57.3, 41.8, 3.8], K8, "--", "s"),
-    ("Inkwell, 8-bit memory (256K: 2 GB of weights in RAM)", [32, 128, 256], [60.4, 45.2, 26.4], K8, "-", "o"),
-    ("llama.cpp, 4-bit memory", [32, 128, 256], [57.5, 40.8, 30.7], K4, "--", "s"),
-    ("Inkwell, 4-bit memory", [32, 128, 256], [63.0, 52.1, 42.7], K4, "-", "o"),
-    ("Inkwell, mixed 8/4-bit memory (Inkwell only)", [32, 128, 256], [56.3, 50.6, 38.8], MIX, "-", "o"),
+    ("llama.cpp, 8-bit memory", [32, 128, 256], [57.6, 42.6, 3.8], K8, "--", "s"),
+    ("Inkwell, 8-bit memory (256K: 1.82 GiB of experts in RAM)", [32, 128, 256], [68.5, 52.7, 29.9], K8, "-", "o"),
+    ("llama.cpp, 4-bit memory", [32, 128, 256], [58.4, 43.0, 30.1], K4, "--", "s"),
+    ("Inkwell, 4-bit memory", [32, 128, 256], [71.5, 60.3, 50.5], K4, "-", "o"),
+    ("Inkwell, mixed 8/4-bit memory (Inkwell only)", [32, 128, 256], [70.8, 59.0, 48.8], MIX, "-", "o"),
 ]
 # A 128K-token conversation after a restart: seconds until the answer, server start included.
 RESTART = [  # label, seconds, colour, hatch (hatched: only if the slot was saved by hand before the shutdown)
-    ("Inkwell\n8-bit\n(automatic)", 9.3, K8, None),
+    ("Inkwell\n8-bit\n(automatic)", 7.9, K8, None),
     ("llama.cpp\n8-bit\nslot saved\nby hand", 16.1, K8, "//"),
     ("llama.cpp\n8-bit\nreads again", 139.9, "#9aa5b1", None),
-    ("Inkwell\n4-bit\n(automatic)", 8.2, K4, None),
+    ("Inkwell\n4-bit\n(automatic)", 7.9, K4, None),
     ("llama.cpp\n4-bit\nslot saved\nby hand", 16.5, K4, "//"),
     ("llama.cpp\n4-bit\nreads again", 139.6, "#9aa5b1", None),
 ]
 GB = 262144 / 1e9
-SIZES = [("16-bit", 32768 * GB, "reference", "#1bb07a"), ("8-bit\n(both engines)", 17408 * GB, "ΔNLL +0.0004", K8),
-         ("4-bit\n(both engines)", 9216 * GB, "ΔNLL +0.0017", K4),
-         ("mixed 8/4-bit\n(Inkwell only)", 9216 * GB + 0.1, "ΔNLL +0.0005", MIX)]
+SIZES = [("16-bit", 32768 * GB, "reference", "#1bb07a"), ("8-bit\n(both engines)", 17408 * GB, "no measurable cost", K8),
+         ("4-bit\n(both engines)", 9216 * GB, "ΔNLL +0.0007", K4),
+         ("mixed 8/4-bit\n(Inkwell only)", 9216 * GB + 0.1, "no measurable cost", MIX)]
 
 plt.rcParams.update({"font.size": 11, "axes.spines.top": False, "axes.spines.right": False})
 fig, (a, b, c) = plt.subplots(1, 3, figsize=(16, 5.2))
@@ -56,7 +57,7 @@ b.bar(xs, [s[1] for s in SIZES], color=[s[3] for s in SIZES], width=0.62)
 for i, (lab, v, note, _) in enumerate(SIZES):
     b.text(i, v + 0.15, note, ha="center", fontsize=9.5)
 b.set_xticks(list(xs), [s[0] for s in SIZES], fontsize=9.5)
-b.set_title("Memory of 256K tokens (GB) and its cost in quality\n(the same formats give the same quality in both engines)",
+b.set_title("Memory of 256K tokens (GB) and its cost in quality\n(cost measured in Inkwell at 49K tokens, against 16-bit memory)",
             loc="left", fontsize=11)
 
 xs = range(len(RESTART))

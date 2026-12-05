@@ -1,0 +1,14 @@
+{"ctx":65536,"decode_tok_s":66.62599357964858,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"fast","prefill_tok_s":1707.03190925971,"vram_gib":14.658828735351562}
+{"ctx":262144,"decode_tok_s":30.051448314291008,"host_weights_gib":2.0619707107543945,"kv":"q8","label":"fast","prefill_tok_s":412.1860089713808,"vram_gib":15.158828735351562}
+{"ctx":262144,"decode_tok_s":48.959913573512566,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"fast","prefill_tok_s":927.5681505154942,"vram_gib":15.096328735351562}
+{"ctx":262144,"decode_tok_s":50.71818334441011,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"fast","prefill_tok_s":928.8340887484927,"vram_gib":14.940078735351562}
+{"ctx":32768,"decode_tok_s":72.86883700425281,"host_weights_gib":0.2291550636291504,"kv":"mix","label":"ultra_fast","prefill_tok_s":1566.5908513761997,"vram_gib":11.122802734375}
+{"ctx":131072,"decode_tok_s":60.312801033912194,"host_weights_gib":0.2291550636291504,"kv":"mix","label":"ultra_fast","prefill_tok_s":1269.1498089931572,"vram_gib":11.966552734375}
+{"ctx":262144,"decode_tok_s":49.86599682088687,"host_weights_gib":0.2291550636291504,"kv":"mix","label":"ultra_fast","prefill_tok_s":991.6993391317178,"vram_gib":13.439041137695312}
+{"ctx":32768,"decode_tok_s":73.49245444931931,"host_weights_gib":0.2291550636291504,"kv":"q4","label":"ultra_fast","prefill_tok_s":1567.873446277511,"vram_gib":10.997802734375}
+{"ctx":131072,"decode_tok_s":61.70108840237902,"host_weights_gib":0.2291550636291504,"kv":"q4","label":"ultra_fast","prefill_tok_s":1270.3096586225965,"vram_gib":11.841552734375}
+{"ctx":262144,"decode_tok_s":51.706116009457695,"host_weights_gib":0.2291550636291504,"kv":"q4","label":"ultra_fast","prefill_tok_s":994.7526652709109,"vram_gib":13.314041137695312}
+{"ctx":32768,"decode_tok_s":45.952091067854084,"host_weights_gib":1.8821382522583008,"kv":"mix","label":"precise","prefill_tok_s":820.1419863805871,"vram_gib":15.157791137695312}
+{"ctx":65536,"decode_tok_s":40.98577710282172,"host_weights_gib":2.238095283508301,"kv":"mix","label":"precise","prefill_tok_s":711.3879225261733,"vram_gib":15.095291137695312}
+{"ctx":131072,"decode_tok_s":35.5307945396275,"host_weights_gib":2.594052314758301,"kv":"mix","label":"precise","prefill_tok_s":613.0174164191475,"vram_gib":15.314041137695312}
+{"ctx":1024,"decode_tok_s":77.04093473766117,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"fast_short","prefill_tok_s":1947.3059763466981,"vram_gib":14.032791137695312}
