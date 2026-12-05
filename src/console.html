@@ -149,7 +149,7 @@
   <h2>Prefill e generazione</h2>
   <details class="why"><summary>Cosa stai guardando</summary>
     <p><b>Prefill</b>: il modello legge il prompt a blocchi di molti token. Ogni peso letto dalla memoria serve a molti token insieme, quindi conta la potenza di calcolo: centinaia di token al secondo.</p>
-    <p><b>Generazione</b>: un token alla volta. Per ogni token bisogna rileggere tutti i pesi usati (circa 2-3 GB), quindi conta la <b>banda</b> della memoria: qualche decina di token al secondo.
+    <p><b>Generazione</b>: un token alla volta. Per ogni token bisogna rileggere tutti i pesi usati (circa 3,3 GB nella modalità veloce, più la cache KV che cresce con il contesto: a 32K token sono circa 4 GB in tutto), quindi conta la <b>banda</b> della memoria: qualche decina di token al secondo.
     La stima della banda sotto divide i byte letti per token per il tempo di un token, e la confronta con i ~420 GB/s misurati su questa scheda.</p>
   </details>
   <div class="kv" id="timing"></div>
