@@ -32,9 +32,11 @@ Inkwell è un motore di inferenza costruito per questo solo lavoro, per un solo 
 ### Quando la velocità pura non è quello che conta
 
 Misurato a pari bit con llama.cpp sulla stessa scheda e con lo stesso file (UD-IQ3_XXS, memoria a 8 bit contro 8, a 4
-contro 4), Inkwell 0.5:
+contro 4), Inkwell 0.6:
 
-- **scrive più in fretta quando il testo è lungo**: dall'8 al 28% più veloce a 128K token, il 39% più veloce a 256K;
+- **legge e scrive più in fretta**: i prompt il 31-34% più veloci a 32K token e il 24-36% a 128K, la generazione il
+  19-22% più veloce a 32K e il 24-40% a 128K (misurato con la 0.6); a 256K, misurato con la 0.5, scrive il 39% più in
+  fretta;
 - **tiene 256K e perfino 384K token nella scheda**, dove llama.cpp con la memoria a 8 bit non ci sta più (3,8
   token/s) e con quella a 4 bit rifiuta i 384K;
 - **dopo un riavvio è di nuovo pronto in metà tempo, da solo**: 8-9 s per una conversazione da 128K token, contro
@@ -42,8 +44,10 @@ contro 4), Inkwell 0.5:
 - **trova un'informazione nascosta nel testo con la stessa affidabilità**: 21 test dell'ago su 21 per entrambi i
   motori, da 32K a 256K.
 
-**llama.cpp legge i prompt nuovi più in fretta** fino a 128K token: circa il 26% a 32K, il 9-16% a 128K. A 256K legge
-più in fretta Inkwell (789 contro 693 token/s alla prima richiesta, e llama-server rallenta in quelle successive).
+Fino alla 0.5 **llama.cpp leggeva i prompt nuovi più in fretta** fino a 128K token (circa il 26% a 32K). Dalla 0.6
+li legge più in fretta Inkwell, a tutte le lunghezze misurate: 1.861 contro 1.389 token/s a 32K con la memoria a 8
+bit, 1.461 contro 1.075 a 128K con quella a 4 bit. Come, e che cosa non ha funzionato, è nella
+[storia](docs/storia.md#7-la-06-ogni-parte-del-token-e-cosa-non-ha-funzionato).
 
 Chi lavora su un codice grande non passa la giornata a contare token al secondo: aspetta che il modello rilegga il
 progetto, e deve potersi fidare di quello che risponde. Seguono tre casi concreti; i numeri vengono solo dalle misure
@@ -105,7 +109,8 @@ Inkwell con la memoria a 4 bit parte a 327K e 393K spostando nella RAM 0,24 e 0,
 token/s).
 
 **Quando la velocità conta davvero.** Una conversazione breve, una sola domanda su un testo che non si rileggerà, un
-prompt ogni volta nuovo: lì llama.cpp legge il prompt più in fretta (1.386 contro 1.097 token/s a 32K). Sui pesi
+prompt ogni volta nuovo: fino alla 0.5 lì llama.cpp leggeva il prompt più in fretta; dalla 0.6 lo legge più in
+fretta Inkwell (1.861 contro 1.389 token/s a 32K con la memoria a 8 bit). Sui pesi
 precisi (NVFP4 ufficiali), che Inkwell usa da solo finché la conversazione sta in 64K token, è Inkwell il più veloce:
 43,1 token/s con 32K token in memoria (memoria mista) contro i 31,7 di llama.cpp (memoria a 8 bit, misurati il
 2026-12-02).
@@ -114,19 +119,20 @@ precisi (NVFP4 ufficiali), che Inkwell usa da solo finché la conversazione sta 
 
 ![Inkwell e llama.cpp con un contesto lungo](docs/longctx.png)
 
-Stesso file (UD-IQ3_XXS), stessa scheda, misurato il 2026-12-04 (Inkwell 0.5, llama.cpp b12858). Ogni riga confronta i
+Stesso file (UD-IQ3_XXS), stessa scheda, llama.cpp b12858 (llama-server). Le righe a 32K e 128K sono misurate il
+2026-12-05 con Inkwell 0.6, senza nient'altro sulla GPU; le altre il 2026-12-04 con Inkwell 0.5. Ogni riga confronta i
 due motori con la memoria allo stesso numero di bit (lo stesso formato: gruppi di 32 valori con una scala a 16 bit,
 quindi la stessa qualità). Prompt / generazione in token/s.
 
 | una RTX 5060 Ti 16 GB, stesso file IQ3_XXS | Inkwell | llama.cpp |
 |---|---|---|
-| **memoria a 8 bit** (ΔNLL +0,0004), 32K token | 1.097 / 60,4 | 1.386 / 57,3 |
-| memoria a 8 bit, 128K token | 907 / 45,2 | 1.051 / 41,8 |
-| memoria a 8 bit, 256K token | 202 / 26,4 (2 GB di esperti nella RAM) | 60 / 3,8: non sta nella scheda (\*) |
-| **memoria a 4 bit** (ΔNLL +0,0017), 32K token | 1.094 / 63,0 | 1.389 / 57,5 |
-| memoria a 4 bit, 128K token | 941 / 52,1 | 1.028 / 40,8 |
-| memoria a 4 bit, 256K token | 789 / 42,7 | 693 / 30,7 (\*\*) |
-| memoria mista (solo Inkwell; ΔNLL +0,0005), 32K / 128K / 256K | 1.099 / 56,3, 867 / 50,6, 785 / 38,8 | non ha questo formato |
+| **memoria a 8 bit** (ΔNLL +0,0004), 32K token | 1.861 / 68,5 | 1.389 / 57,6 |
+| memoria a 8 bit, 128K token | 1.321 / 52,7 | 1.068 / 42,6 |
+| memoria a 8 bit, 256K token (0.5) | 202 / 26,4 (2 GB di esperti nella RAM) | 60 / 3,8: non sta nella scheda (\*) |
+| **memoria a 4 bit** (ΔNLL +0,0017), 32K token | 1.869 / 71,5 | 1.428 / 58,4 |
+| memoria a 4 bit, 128K token | 1.461 / 60,3 | 1.075 / 43,0 |
+| memoria a 4 bit, 256K token (0.5) | 789 / 42,7 | 693 / 30,7 (\*\*) |
+| memoria mista (solo Inkwell; ΔNLL +0,0005), 32K / 128K / 256K (256K con la 0.5) | 1.864 / 70,8, 1.458 / 59,0, 785 / 38,8 | non ha questo formato |
 | una conversazione da 128K token dopo un riavvio, avvio del server compreso | 9,3 s a 8 bit, 8,2 s a 4 bit, in automatico | 16,1 s e 16,5 s con lo slot salvato e ripristinato a mano; 140 s altrimenti |
 | ago nel pagliaio, da 32K a 256K, profondità 10/50/90% | 21 su 21 | 21 su 21 |
 | contesto massimo con tutti i layer sulla GPU | 393K token a 4 e a 8 bit (qualche esperto nella RAM) | 327K a 4 bit (393K rifiutato); a 8 bit finisce nella memoria di sistema (5,9 token/s) |
@@ -148,14 +154,13 @@ llama-server rallenta nelle richieste successive (365, poi 201 token/s in lettur
 - riprende una conversazione lunga in pochi secondi anche dopo un riavvio, da solo e con qualunque client (9,3 s per
   128K token con la memoria a 8 bit, avvio del server compreso, contro 140 s di llama.cpp, o 16 s con uno slot salvato
   a mano);
-- a pari bit scrive più in fretta di llama.cpp quando il testo è lungo: dall'8 al 28% a 128K token, il 39% a 256K;
+- a pari bit legge e scrive più in fretta di llama.cpp: i prompt il 31-36% e la generazione il 19-40% più veloci a
+  32K e 128K token (0.6), la generazione il 39% più veloce a 256K (0.5);
 - tiene **256K token nella scheda** con la memoria a 4 bit o mista e parte con **393K**, dove llama.cpp con la memoria
   a 8 bit non ci sta più a 256K e con quella a 4 bit rifiuta i 393K;
 - ha trovato l'informazione nascosta in 21 test "ago nel pagliaio" su 21, da 32K a 256K token (come llama.cpp);
 - ha una modalità precisa che resta entro **0,001 nat per token** dal riferimento a 8 bit, ed è più veloce di
   llama.cpp su quel file (43 contro 32 token/s con 32K token in memoria);
-- llama.cpp legge i prompt nuovi più in fretta fino a 128K token: circa il 26% a 32K, il 9-16% a 128K
-  ([dettagli](docs/benchmark.it.md#contesto-lungo-inkwell-e-llamacpp));
 - ha una modalità ultra-veloce per le **schede da 12 GB** (meno di 10 GB di VRAM con 32K token di contesto);
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti per il codice e Claude Code.
 
@@ -678,9 +683,10 @@ lettura che costa. La velocità viene quindi da tre cose:
 Leggere un prompt è diverso: lì tutti i token vengono elaborati insieme, quindi ogni peso letto dalla memoria serve a
 centinaia di token e il limite diventa il calcolo. Tutti e due i motori trasformano i pesi compressi in numeri a 8 bit
 dentro il chip e li moltiplicano sui tensor core della scheda (Inkwell dalla 0.4, che ha raddoppiato la velocità dei
-suoi prompt; la 0.5 l'ha resa ancora più veloce, circa 1,2 volte a 32K e 1,5 volte a 128K). Su IQ3_XXS llama.cpp legge
-ancora più in fretta i prompt nuovi fino a 128K token (circa il 26% a 32K, il 9-16% a 128K, con la memoria allo stesso
-numero di bit), con kernel rifiniti negli anni; a 256K è più veloce Inkwell, e lo è anche sul file preciso. La cache su disco nasconde la differenza per il testo letto più di una volta:
+suoi prompt; la 0.5 l'ha resa ancora più veloce, circa 1,2 volte a 32K e 1,5 volte a 128K, e la 0.6 di 1,7 volte a
+32K). Fino alla 0.5 llama.cpp, con kernel rifiniti negli anni, leggeva ancora più in fretta i prompt nuovi fino a 128K
+token; dalla 0.6 è più veloce Inkwell a tutte le lunghezze misurate (il 31-36% a 32K e 128K, con la memoria allo
+stesso numero di bit), e lo è anche sul file preciso. La cache su disco nasconde la differenza per il testo letto più di una volta:
 un libro o un system prompt lungo si legge una volta e poi si ricarica in una frazione di secondo.
 
 In generazione, dove il limite è la memoria, Inkwell pareggia llama.cpp sui file piccoli (67 token/s su IQ3_XXS per
@@ -788,9 +794,10 @@ qualità rispetto al modello a 8 bit e un confronto con llama.cpp sugli stessi f
 "Stesso token top-1" è quanto spesso il modello sceglierebbe lo stesso token successivo del riferimento a 8 bit
 (UD-Q8_K_XL); ΔNLL è la sua "sorpresa" in più in nat per token (più basso è meglio). Le velocità delle modalità
 precisa e veloce sono misurate con la 0.5 (2026-12-04), la riga ultra-veloce e le colonne di qualità con la 0.4 sul
-corpus precedente. Rispetto a llama.cpp su IQ3_XXS con la memoria allo stesso numero di bit, Inkwell scrive il 5-10%
-più in fretta a 32K token, l'8-28% a 128K e il 39% a 256K, mentre llama.cpp legge i prompt nuovi circa il 26% più in
-fretta a 32K e il 9-16% più in fretta a 128K; sul file preciso NVFP4 Inkwell è più veloce in entrambi. Cosa vogliono dire
+corpus precedente. Rispetto a llama.cpp su IQ3_XXS con la memoria allo stesso numero di bit, Inkwell 0.6 legge i
+prompt il 31-34% più in fretta a 32K token e il 24-36% più in fretta a 128K, e scrive il 19-22% più in fretta a 32K e
+il 24-40% più in fretta a 128K (il 39% a 256K con la 0.5); sul file preciso NVFP4 Inkwell è più veloce in entrambi.
+Con la 0.6 la modalità veloce (memoria mista) legge 1.864 e scrive 70,8 token/s a 32K. Cosa vogliono dire
 questi numeri in una giornata di lavoro su un codice grande è in
 [Quando la velocità pura non è quello che conta](#quando-la-velocità-pura-non-è-quello-che-conta). Quali tecniche di
 llama.cpp sono state provate, adottate o lasciate da parte è in
@@ -814,9 +821,6 @@ llama.cpp sono state provate, adottate o lasciate da parte è in
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
-- Su IQ3_XXS leggere prompt nuovi fino a 128K token è il 9-26% più lento che con llama.cpp (vedi
-  [il confronto](docs/benchmark.it.md#contesto-lungo-inkwell-e-llamacpp)); la cache su disco evita di leggere due
-  volte lo stesso prompt.
 - Provato su Windows 11 e su Linux in WSL 2 (Ubuntu 24.04); non ancora su un Linux installato direttamente.
 
 ## Ringraziamenti

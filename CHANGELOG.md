@@ -1,6 +1,64 @@
 # Changelog
 
-## Unreleased
+## v0.6.0 (2026-12-05)
+
+Faster than llama.cpp at the same number of bits, in prompt reading as well as generation
+([#18](https://github.com/fullo/inkwell/pull/18)). Measured on 2026-12-05 against llama-server b12858, same file
+(UD-IQ3_XXS), same card, nothing else on the GPU. Prompt / generation in tokens/s:
+
+| memory | context | Inkwell 0.5 | Inkwell 0.6 | llama.cpp |
+|---|---|---|---|---|
+| 8 bits | 32K | 1,097 / 60.4 | 1,861 / 68.5 | 1,389 / 57.6 |
+| 8 bits | 128K | 907 / 45.2 | 1,321 / 52.7 | 1,068 / 42.6 |
+| 4 bits | 32K | 1,094 / 63.0 | 1,869 / 71.5 | 1,428 / 58.4 |
+| 4 bits | 128K | 941 / 52.1 | 1,461 / 60.3 | 1,075 / 43.0 |
+
+The Inkwell 0.5 column was measured on 2026-12-04.
+
+### Prompt reading
+- **Chunks of up to 2,048 tokens**, chosen at startup from the free VRAM (`INKWELL_PT` forces a size).
+- **Expert GEMM `gemmq2`**:
+  - 64 weight rows × 64 tokens per block, each thread decodes a whole 32-value group;
+  - capped at 4 blocks per SM;
+  - IQ2_S experts on 128-token tiles.
+
+  The tile shape follows [InklingEngine](https://github.com/ManyGlue0/InklingEngine) (MIT).
+- **Dense q8_0 projections** on `gemmq2`, bit-identical to the previous kernel.
+- **Short convolution parallel over time** (`conv_b2`): 142 → 20 ms per 2,048-token chunk.
+- **Small f32 matrices** (loop controller, router) on a 64×64-tile kernel (`gemm_f32b`): 92 → 43 ms per chunk.
+
+### Generation
+- **Attention on 8- and 4-bit memory with integer dot products** (`attn_split_dq`, dp4a):
+  - Q is quantized to int8 per 16 dimensions, the keys are used as stored;
+  - registers are capped so twice as many warps run.
+- **Loop controller:**
+  - one block per output row (`ctl_down2`);
+  - the router also quantizes the experts' input;
+  - the depth mix also runs the attention's short convolution, and runs on 9 blocks with a grid barrier (`mix3`).
+- **Window layers:** 16 key splits.
+- **Experts:** 4 rows per block.
+- **`inkwell dbench <model> <kv> <ctx>`:** decode timing robust to a desktop in use (fastest of 24 blocks of 32
+  tokens).
+
+### Quality
+- ppl ΔNLL against UD-Q8_K_XL with 8-bit / mixed / 4-bit memory: +0.0058 / +0.0056 / +0.0056. Repeated runs move
+  between +0.0057 and +0.0067.
+- Needle in a haystack at 128K: 3 of 3.
+- GPU against the CPU reference: the same as v0.5.
+
+### Tried and dropped
+- One kernel for the whole MoE step (15.1 against 14.7 ms per token).
+- Tensor-core attention for generation with f16 staging (+0.3% on window layers, 2× slower on 4-bit global layers).
+- L2 prefetch of the weights before the PDL wait.
+
+Why each one failed is in [the history](docs/history.md#7-v06-every-part-of-the-token-and-what-did-not-work).
+
+### Targets
+| target | result |
+|---|---|
+| prompt at 32K ≥ 1,800 tokens/s | met |
+| generation at 32K ≥ 75 tokens/s | missed: 71.5 |
+| generation at 128K with 8-bit memory ≥ 55 tokens/s | missed: 52.7 (60.3 with 4-bit memory) |
 
 ### Thinking loops
 Inkling-2-Mini sometimes gets stuck repeating the same reasoning, especially while debugging code; its model card
