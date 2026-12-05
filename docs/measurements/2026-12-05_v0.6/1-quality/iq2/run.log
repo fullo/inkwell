@@ -1,0 +1,7 @@
+corpus: llama.cpp v1.1.0 (171527522610996f5f0acf12334e185156ca8f44) in bench/corpus/llama.cpp
+environment: F:\claude\v06doc\1-quality\iq2/env.json
+{"kv":"f16","top1":0.9226,"dnll":0.0262}
+{"kv":"q8","top1":0.9228,"dnll":0.02618}
+{"kv":"mix","top1":0.9224,"dnll":0.02673}
+{"kv":"q4","top1":0.9218,"dnll":0.02735}
+summary: F:\claude\v06doc\1-quality\iq2/summary.md
