@@ -12,3 +12,4 @@ Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with
 |---|---|---|
 | 1 | quality of every set of weights and KV format, noise band | [1-quality](1-quality/results.md) |
 | 2 | cost of the compressed KV at 49K tokens (IQ3_XXS, against its own f16) | [2-kvcost](2-kvcost/results.md) |
+| 3 | speed at 256K tokens (IQ3_XXS, q8/mix/q4) | [3-speed256k](3-speed256k/results.md) |
