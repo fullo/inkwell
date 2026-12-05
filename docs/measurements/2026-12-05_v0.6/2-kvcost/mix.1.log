@@ -1,0 +1,9 @@
+kernels compiled in 676.89ms
+uploaded 10.61 GiB of weights in 4.00s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 1.42 GiB free of 15.90 GiB
+tokens 49151  ppl 2.6311  mean nll 0.96741  (1453 tok/s)
+ppl per segment: [0k-6k] 5.035 [6k-12k] 3.362 [12k-18k] 1.870 [18k-24k] 3.224 [24k-30k] 1.803 [30k-36k] 1.752 [36k-43k] 1.788 [43k-49k] 3.988 [49k-49k] 1.047
+vs reference: top-1 agreement 0.9831  mean dNLL -0.00015  agreement per segment: 0.9803 0.9878 0.9826 0.9814 0.9840 0.9842 0.9849 0.9798
+VRAM released: 14.81 GiB free

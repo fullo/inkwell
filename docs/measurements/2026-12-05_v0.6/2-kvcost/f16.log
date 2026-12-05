@@ -1,0 +1,8 @@
+kernels compiled in 694.58ms
+uploaded 10.61 GiB of weights in 4.09s
+KV cache of the global-attention layers: F16
+prefill chunk: 1024 tokens
+VRAM: 1.28 GiB free of 15.90 GiB
+tokens 49151  ppl 2.6315  mean nll 0.96756  (1336 tok/s)
+ppl per segment: [0k-6k] 5.032 [6k-12k] 3.370 [12k-18k] 1.872 [18k-24k] 3.218 [24k-30k] 1.801 [30k-36k] 1.753 [36k-43k] 1.791 [43k-49k] 3.984 [49k-49k] 1.039
+VRAM released: 14.81 GiB free
