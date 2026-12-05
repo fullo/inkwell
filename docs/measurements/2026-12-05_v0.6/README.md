@@ -20,3 +20,4 @@ Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with
 | 8 | largest context with every layer on the GPU (327,680 and 393,216 tokens) | [8-maxctx](8-maxctx/results.md) |
 | 9 | memory bandwidth, gpu-check and pcheck (GPU against CPU) | [9-checks](9-checks/results.md) |
 | 10 | cost of an open teaching console | [10-console](10-console/results.md) |
+| 5b | appendix to 5: llama.cpp with -ncmoe 3, 2, 0 | [5b-llama-ncmoe](5b-llama-ncmoe/results.md) |
