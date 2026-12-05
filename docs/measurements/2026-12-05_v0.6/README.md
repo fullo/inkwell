@@ -19,3 +19,4 @@ Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with
 | 7 | needle in a haystack, 32K-256K (21 tests) | [7-niah](7-niah/results.md) |
 | 8 | largest context with every layer on the GPU (327,680 and 393,216 tokens) | [8-maxctx](8-maxctx/results.md) |
 | 9 | memory bandwidth, gpu-check and pcheck (GPU against CPU) | [9-checks](9-checks/results.md) |
+| 10 | cost of an open teaching console | [10-console](10-console/results.md) |
