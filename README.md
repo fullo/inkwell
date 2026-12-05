@@ -33,7 +33,7 @@ Measured bit for bit against llama.cpp on the same card and the same file (UD-IQ
 4 against 4), Inkwell 0.6:
 
 - **reads and writes faster**: prompts 31-34% faster at 32K tokens and 24-36% at 128K, generation 19-22% faster at
-  32K and 24-40% at 128K (measured with v0.6); at 256K, measured with v0.5, it writes 39% faster;
+  32K and 24-40% at 128K (measured with v0.6); at 256K it writes 65% faster (llama.cpp measured on 2026-12-04);
 - **keeps 256K and even 384K tokens on the card**, where llama.cpp with 8-bit memory no longer fits (3.8 tokens/s)
   and with 4-bit memory refuses 384K;
 - **is back in half the time after a restart, by itself**: 8-9 s for a 128K-token conversation, against 16 s for
@@ -113,8 +113,9 @@ measured on 2026-12-02).
 
 ![Inkwell and llama.cpp with a long context](docs/longctx.png)
 
-Same file (UD-IQ3_XXS), same card, llama.cpp b12858 (llama-server). The 32K and 128K rows were measured on
-2026-12-05 with Inkwell 0.6, with nothing else on the GPU; the other rows on 2026-12-04 with Inkwell 0.5. Each row
+Same file (UD-IQ3_XXS), same card, llama.cpp b12858 (llama-server). Inkwell's speeds were measured on 2026-12-05
+with v0.6, with nothing else on the GPU, and so were llama.cpp's at 32K and 128K; llama.cpp at 256K and the rows
+below the speeds were measured on 2026-12-04 (with Inkwell 0.5 for the restart and needle rows). Each row
 compares the two engines with the memory at the same number of bits (the same format: groups of 32 values with a
 16-bit scale, so the same quality). Prompt / generation in tokens/s.
 
@@ -122,11 +123,11 @@ compares the two engines with the memory at the same number of bits (the same fo
 |---|---|---|
 | **8-bit memory** (ΔNLL +0.0004), 32K tokens | 1,861 / 68.5 | 1,389 / 57.6 |
 | 8-bit memory, 128K tokens | 1,321 / 52.7 | 1,068 / 42.6 |
-| 8-bit memory, 256K tokens (v0.5) | 202 / 26.4 (2 GB of experts in RAM) | 60 / 3.8: does not fit on the card (\*) |
+| 8-bit memory, 256K tokens | 412 / 30.1 (2 GB of experts in RAM) | 60 / 3.8: does not fit on the card (\*) |
 | **4-bit memory** (ΔNLL +0.0017), 32K tokens | 1,869 / 71.5 | 1,428 / 58.4 |
 | 4-bit memory, 128K tokens | 1,461 / 60.3 | 1,075 / 43.0 |
-| 4-bit memory, 256K tokens (v0.5) | 789 / 42.7 | 693 / 30.7 (\*\*) |
-| mixed memory (Inkwell only; ΔNLL +0.0005), 32K / 128K / 256K (256K with v0.5) | 1,864 / 70.8, 1,458 / 59.0, 785 / 38.8 | does not have this format |
+| 4-bit memory, 256K tokens | 929 / 50.7 | 693 / 30.7 (\*\*) |
+| mixed memory (Inkwell only; ΔNLL +0.0005), 32K / 128K / 256K | 1,864 / 70.8, 1,458 / 59.0, 928 / 49.0 | does not have this format |
 | a 128K-token conversation after a restart, server start included | 9.3 s at 8 bits, 8.2 s at 4 bits, automatic | 16.1 s and 16.5 s with the slot saved and restored by hand; 140 s otherwise |
 | needle in a haystack, 32K to 256K, depths 10/50/90% | 21 of 21 | 21 of 21 |
 | largest context with every layer on the GPU | 393K tokens at 4 and 8 bits (some experts in RAM) | 327K at 4 bits (393K refused); at 8 bits it spills into system memory (5.9 tokens/s) |
@@ -148,7 +149,7 @@ requests with 256K tokens (365, then 201 tokens/s reading). The full comparison 
 - resumes a long conversation in seconds even after a restart, by itself and with any client (9.3 s for 128K tokens
   with 8-bit memory, server start included, against llama.cpp's 140 s, or 16 s with a slot saved by hand);
 - reads and writes faster than llama.cpp, bit for bit: prompts 31-36% faster and generation 19-40% faster at 32K and
-  128K tokens (v0.6), generation 39% faster at 256K (v0.5);
+  128K tokens (v0.6), generation 65% faster at 256K (llama.cpp measured on 2026-12-04);
 - keeps **256K tokens on the card** with 4-bit or mixed memory and starts with **393K**, where llama.cpp with 8-bit
   memory no longer fits at 256K and with 4-bit memory refuses 393K;
 - found the hidden fact in 21 of 21 needle-in-a-haystack tests, from 32K to 256K tokens (as did llama.cpp);
@@ -765,15 +766,18 @@ context:
 
 | mode | weights | VRAM | prompt | generation | same top-1 token | ΔNLL |
 |---|---|---|---|---|---|---|
-| precise | official NVFP4 | 15.3 GiB | 578 tokens/s | 43.1 tokens/s | 97.5% | +0.0011 |
-| fast | IQ3_XXS | 13.3 GiB | 1,099 tokens/s | 56.3 tokens/s | 96.6% | +0.0047 |
-| ultra-fast | IQ2_XXS | 9.8 GiB | 844 tokens/s | 58.3 tokens/s | 93.3% | +0.0207 |
+| precise | official NVFP4 | 15.2 GiB | 820 tokens/s | 46.0 tokens/s | 97.5% | +0.0011 |
+| fast | IQ3_XXS | 14.3 GiB | 1,864 tokens/s | 70.8 tokens/s | 96.6% | +0.0047 |
+| ultra-fast | IQ2_XXS | 11.1 GiB | 1,567 tokens/s | 72.9 tokens/s | 93.3% | +0.0207 |
 
 "Same top-1 token" is how often the model would choose the same next token as the 8-bit reference (UD-Q8_K_XL);
-ΔNLL is its extra "surprise" in nats per token (lower is better). The speeds of the precise and fast modes were
-measured with v0.5 (2026-12-04), the ultra-fast row and the quality columns with v0.4 on the previous corpus. Against
+ΔNLL is its extra "surprise" in nats per token (lower is better). The speeds and VRAM were measured with v0.6
+(2026-12-05), the quality columns with v0.4 on the previous corpus. Since v0.6 the prompt chunk (up to 2,048 tokens)
+is chosen at startup from the free VRAM, so on a 16 GB card each mode takes about 1.3 GiB more than it needs: with
+512-token chunks the ultra-fast mode stays under 10 GiB, and on a 12 GB card the engine picks the smaller chunk by
+itself. Against
 llama.cpp on IQ3_XXS with the memory at the same number of bits, Inkwell 0.6 reads prompts 31-34% faster at 32K
-tokens and 24-36% faster at 128K, and writes 19-22% faster at 32K and 24-40% faster at 128K (39% at 256K with v0.5);
+tokens and 24-36% faster at 128K, and writes 19-22% faster at 32K and 24-40% faster at 128K (at 256K, against llama.cpp's numbers of 2026-12-04: 65% faster);
 on the precise NVFP4 file Inkwell is faster at both. With v0.6 the fast mode (mixed memory) reads 1,864 and writes
 70.8 tokens/s at 32K. What these numbers mean in a working day on a large
 codebase is in [When raw speed is not what matters](#when-raw-speed-is-not-what-matters). Which llama.cpp techniques were tried, adopted or set
