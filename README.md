@@ -1,161 +1,167 @@
 # Inkwell
 
-**Read a whole book or a whole codebase with a local model, on a 16 GB graphics card, and get answers as close as
-possible to the full model.**
+**Read a whole book or a whole codebase with a local model, on a 16 GB graphics card, keeping as much of the
+model's quality as the card allows.**
 
 *[Leggi in italiano](README.it.md)*
 
 **New to how an inference engine works?** [The history of Inkwell's strategies](docs/history.md) explains each idea from first principles, with diagrams, everyday comparisons, questions and an exercise to try on your PC.
 
+**Where the numbers come from.** Every number about Inkwell in this README was measured with **Inkwell v0.6.0** on
+the machine described [below](#machine), unless the sentence says otherwise. Each measurement has its own folder
+with the raw output, the exact commands and the state of the GPU during the run:
+[docs/measurements/2026-12-05_v0.6](docs/measurements/2026-12-05_v0.6/README.md). The llama.cpp numbers come from
+llama-server build b12858 and carry their date. Numbers of older Inkwell versions are only in the
+[changelog](CHANGELOG.md) and in [the history](docs/history.md).
+
 ## Why Inkwell exists
 
 Local models are good enough to work on real material: a 300-page book for a course, the sources of an
-application, a long specification. The hard part is not the model, it is the memory. To answer well about a book
-the model has to keep all of it in mind at once, and on a consumer card there is never enough room for both the
+application, a long specification. The hard part is not the model, it is the memory. To answer about a book the
+model has to keep all of it in its context at once, and on a consumer card there is not enough room for both the
 model and that much text. The usual way out is to shrink something: a more compressed model, a shorter window, or
-chunks of the document fed one at a time. Each of these makes the model guess more, and guessing is where
-hallucinations come from.
+chunks of the document fed one at a time. A more compressed model agrees less often with the original (the
+[quality table](#benchmarks) measures how much), and a shorter window or chunks mean that the model never sees the
+whole text at once.
 
-Inkwell is an inference engine built for this one job, for one model ([Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini))
-on one class of card (NVIDIA RTX 50, 16 GB). Its rule is to spend memory where it costs the least quality:
+Inkwell is an inference engine built for this one job, for one model
+([Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini)) on one class of card (NVIDIA RTX 50,
+16 GB). Its rule is to spend memory where it costs the least quality:
 
-- **keep the weights in the format the model was released in** (NVFP4) when the conversation fits, so the answers
-  are those of the original model;
-- **compress the conversation's memory before the weights**: the latest 8,192 tokens stay at 8 bits, older ones go to
-  4 bits, and only the 8 of 48 layer visits that look at the whole text keep it;
-- **never read the same book twice**: the state after a long prompt is saved to disk and reloaded in about a second;
-- **switch weights automatically** only when a conversation no longer fits, and tell harnesses how to keep their
-  prompts reusable.
+- **keep the experts in the format the model was released in** (NVFP4) while the conversation fits the precise
+  mode (65,536 tokens by default). The official checkpoint ships the experts of layers 20-23 in MXFP8; Inkwell's
+  precise file converts them to NVFP4 so that more of the model fits on the card
+  ([how](#the-precise-gguf-from-the-official-weights));
+- **compress the conversation's memory (the KV cache) before the weights**: at 49,152 tokens, 8-bit and mixed
+  memory cost nothing measurable against 16-bit memory, and 4-bit memory costs +0.0007 nats per token
+  ([measurement 2](docs/measurements/2026-12-05_v0.6/2-kvcost/results.md)). Only the 8 of 48 layer visits that look
+  at the whole text keep it;
+- **do not read the same text twice**: the state after a long prompt is saved to disk; after a restart, a
+  128K-token conversation is restored from disk in 0.7 s
+  ([measurement 6](docs/measurements/2026-12-05_v0.6/6-resume/results.md));
+- **switch weights automatically** only when a conversation no longer fits the precise mode, and tell harnesses how
+  to keep their prompts reusable.
 
-### When raw speed is not what matters
+### Measured against llama.cpp
 
-Measured bit for bit against llama.cpp on the same card and the same file (UD-IQ3_XXS, memory at 8 bits against 8,
-4 against 4), Inkwell 0.6:
+Same card, same GGUF file, llama-server build b12858, with the memory at the same number of bits for both engines:
+Inkwell's `q8` against llama.cpp's `q8_0`, `q4` against `q4_0`, which are the same format (groups of 32 values with
+a 16-bit scale), so the same quality.
 
-- **reads and writes faster**: prompts 31-34% faster at 32K tokens and 24-36% at 128K, generation 19-22% faster at
-  32K and 24-40% at 128K (measured with v0.6); at 256K it writes 65% faster (llama.cpp measured on 2026-12-04);
-- **keeps 256K and even 384K tokens on the card**, where llama.cpp with 8-bit memory no longer fits (3.8 tokens/s)
-  and with 4-bit memory refuses 384K;
-- **is back in half the time after a restart, by itself**: 8-9 s for a 128K-token conversation, against 16 s for
-  llama.cpp with a slot saved by hand before the shutdown and 140 s without it;
-- **finds a fact hidden in the text as reliably**: 21 of 21 needle tests for both engines, from 32K to 256K.
+- **Fast mode (UD-IQ3_XXS): Inkwell is faster.** It reads prompts 34% / 31% faster at 32K tokens (8 / 4-bit memory)
+  and 24% / 36% faster at 128K; it generates 19% / 22% faster at 32K and 24% / 40% faster at 128K. At 256K tokens
+  with 4-bit memory it generates at 50.5 tokens/s against 30.1 (+68%; llama.cpp measured on 2026-12-04, first request).
+- **Precise mode (official NVFP4): llama.cpp is faster.** Neither engine fits this file on a 16 GB card. With its
+  fastest setting on this card (`-ncmoe 2`, the experts of 2 layers in system memory) llama.cpp reads 1,336
+  tokens/s and generates 49.2 with 32K tokens in memory; Inkwell reads 811 and generates 44.8
+  ([measurements 5 and 5b](docs/measurements/2026-12-05_v0.6/5b-llama-ncmoe/results.md)).
+- **Resuming after a restart: Inkwell needs no action from the client.** A 128K-token conversation is answered
+  7.9 s after the server starts, with 8-bit or 4-bit memory. llama.cpp read it again in 139.9 / 139.6 s, or took
+  16.1 / 16.5 s when the slot was saved and restored by hand (2026-12-04).
+- **Long context:** with 4-bit memory Inkwell starts with 393,216 tokens (0.97 GiB of experts in system memory);
+  llama.cpp with 4-bit memory starts with 327,680 and refuses 393,216 (2026-12-03).
+- **Finding a fact in a long text:** 21 of 21 needle-in-a-haystack tests for both engines (2026-12-04 for
+  llama.cpp).
 
-Up to v0.5 **llama.cpp read new prompts faster** up to 128K tokens (about 26% at 32K). Since v0.6 Inkwell reads them
-faster at every length measured: 1,861 against 1,389 tokens/s at 32K with 8-bit memory, 1,461 against 1,075 at 128K
-with 4-bit memory. How, and what did not work, is in [the history](docs/history.md#7-v06-every-part-of-the-token-and-what-did-not-work).
+Someone working on a large codebase also waits for the model to read the project again. Three cases follow, with
+the numbers of the measurements above; where a number is computed from them, the formula is shown. To measure your
+own machine the same way, run `bench/bench.ps1` (Windows) or `bench/bench.sh`
+([how](docs/benchmark.md#reproducing)).
 
-Someone working on a large codebase does not spend the day counting tokens per second: they wait for the model to
-read the project again, and they need to trust what it answers. Three concrete cases follow; the numbers come only
-from the measurements in [docs/benchmark.md](docs/benchmark.md), and when a number is computed from those
-measurements it says so. To measure your own machine the same way, run `bench/bench.ps1` (Windows) or
-`bench/bench.sh` ([how](docs/benchmark.md#reproducing)).
+**1. Resuming a Claude Code session on a large codebase.** Claude Code reads files and runs commands, and the
+conversation grows to 128K tokens. Then the server is restarted, or the PC is turned off, or the next morning you
+pick up with `claude --resume`. Claude Code sends the whole conversation again. Measured with a 130,676-token
+conversation, server start included:
 
-![A day on a large codebase and the memory at 256K tokens](docs/session.png)
+- Inkwell finds it in its disk cache and answers in **7.9 s** with either 8-bit or 4-bit memory;
+- llama.cpp reads it again from the start: **139.9 s** (8 bits). It took 16.1 s when the slot had been saved by hand
+  before the shutdown (`/slots/0?action=save`, 6.4 s) and restored after the start. That save and restore are HTTP
+  calls of llama-server ([its documentation](https://github.com/ggml-org/llama.cpp/tree/master/tools/server)); a
+  client written for the OpenAI or Anthropic API does not make them.
 
-**1. Resuming a Claude Code session on a large codebase.** During the day Claude Code reads files and runs commands,
-and the conversation grows to 128K tokens. Then you go to lunch and turn the PC off, or restart the server, or the
-next morning you pick up with `claude --resume`. Claude Code sends the whole conversation again. Measured with a
-128K-token conversation, server start included:
+Over a day, under these assumptions: the conversation is 131,072 tokens long all day (the speeds measured at 128K
+are used throughout, so the real times are a little lower for both), the model writes 24,000 tokens in all, and the
+session is resumed 3 times. Time = 131,072 / prompt speed + 24,000 / generation speed + 3 × resume time.
 
-- Inkwell finds it in the disk cache and answers in **9.3 s** with 8-bit memory, **8.2 s** with 4-bit memory,
-  without anyone doing anything;
-- llama.cpp reads it again from the start: **140 s every time**. It gets down to 16 s only if someone saves the slot
-  by hand (`/slots/0?action=save`, 6.4 s at 8 bits) before every shutdown and restores it after the start. Neither
-  Claude Code nor pi does that, and a crash or an unplanned restart skips it anyway.
-
-Over a typical day it adds up like this (computed from the speeds measured at 128K tokens, assuming the conversation
-reaches 128K tokens, the model writes 24,000 tokens in all and the session is resumed 3 times; the calculation is in
-[docs/benchmark.md](docs/benchmark.md#what-these-numbers-mean-in-a-working-day)):
-
-| waiting in one day | Inkwell, 8-bit memory | llama.cpp, 8-bit memory | Inkwell, 4-bit memory | llama.cpp, 4-bit memory |
+| waiting in one day | Inkwell, 8-bit | llama.cpp, 8-bit | Inkwell, 4-bit | llama.cpp, 4-bit |
 |---|---|---|---|---|
-| reading the code once | 2.4 min | 2.1 min | 2.3 min | 2.1 min |
-| writing the answers | 8.9 min | 9.6 min | 7.7 min | 9.8 min |
-| 3 resumes after a restart | 28 s | 7.0 min (68 s with the slot saved by hand) | 25 s | 7.0 min (60 s with the slot saved by hand) |
-| **total** | **11.7 min** | **18.6 min** (12.8 with the slot by hand) | **10.4 min** | **18.9 min** (12.9 with the slot by hand) |
+| reading the code once | 131,072 / 1,321 = 99 s | 131,072 / 1,068 = 123 s | 131,072 / 1,461 = 90 s | 131,072 / 1,075 = 122 s |
+| writing the answers | 24,000 / 52.7 = 455 s | 24,000 / 42.6 = 563 s | 24,000 / 60.3 = 398 s | 24,000 / 43.0 = 558 s |
+| 3 resumes | 3 × 7.9 = 24 s | 3 × 139.9 = 420 s (3 × 22.5 = 68 s with the slot by hand) | 3 × 7.9 = 24 s | 3 × 139.6 = 419 s (3 × 20.1 = 60 s with the slot by hand) |
+| **total** | **578 s (9.6 min)** | **1,106 s (18.4 min)**; 754 s (12.6 min) with the slot by hand | **511 s (8.5 min)** | **1,099 s (18.3 min)**; 740 s (12.3 min) with the slot by hand |
 
-Inkwell is ahead even when the slot is saved by hand every time: it writes faster at 128K and its resumes cost
-nothing. llama.cpp's faster reading saves it 10-20 seconds a day.
+The llama.cpp resume with the slot by hand is the save before the shutdown plus the measured time from start to
+answer (6.4 + 16.1 s at 8 bits, 3.6 + 16.5 s at 4 bits).
 
-**2. The same codebase with 256K tokens in memory: quality and speed.** The conversation's memory (the KV) can be
-kept at 8 or 4 bits, and the 4-bit version costs quality: ΔNLL +0.0017 against +0.0004 for 8 bits. ΔNLL measures how
-much less sure the model becomes of the right word. On its own +0.0017 is small, invisible in a single answer; it
-matters because it adds to the error of the weights and builds up over long answers. For scale: 4-bit memory costs
-about a third of what going from 4-bit to 3-bit weights costs (+0.0046). In code the difference weighs more than in
-a chat, because a wrong token can be a function name or an argument. (These costs were measured on the previous
-corpus; see the [notes on v0.5](CHANGELOG.md).)
+**2. The same codebase with 256K tokens in memory.** The memory format changes both quality and speed:
 
-At 256K tokens, bit for bit:
+- quality, at 49,152 tokens against 16-bit memory with the same weights
+  ([measurement 2](docs/measurements/2026-12-05_v0.6/2-kvcost/results.md)): 8-bit and mixed memory, no measurable
+  difference; 4-bit memory, +0.0007 nats per token (between +0.0001 and +0.0015 in three runs), and about 2.2% of
+  the predicted tokens differ from the 16-bit run (1.5-1.7% for 8-bit and mixed);
+- speed at 262,144 tokens ([measurement 3](docs/measurements/2026-12-05_v0.6/3-speed256k/results.md)), prompt /
+  generation in tokens/s: Inkwell 8-bit 409 / 29.9 (1.82 GiB of experts in system memory), mixed 921 / 48.8, 4-bit
+  923 / 50.5 (all on the card). llama.cpp 4-bit 693 / 30.1 (first request); llama.cpp 8-bit does not fit on the card and runs from
+  system memory at 60 / 3.8 (2026-12-02, llama-bench, one run).
 
-- **4-bit memory**: fits for both; Inkwell writes at 42.7 tokens/s, llama.cpp at 30.7 (39% faster for Inkwell);
-- **8-bit memory**: in 16 GB llama.cpp no longer fits, writing drops to 3.8 tokens/s and reading 256K tokens again
-  takes 73 minutes (computed from the measured 60 tokens/s). Inkwell moves 2 GB of experts to RAM and keeps
-  working: 26.4 tokens/s writing, 202 reading.
+The **mixed memory** (the latest 8,192 tokens at 8 bits, older ones at 4 bits) exists only in Inkwell.
 
-Inkwell also has a third format that llama.cpp does not, the **mixed memory**: the latest 8,192 tokens at 8 bits,
-older ones at 4 bits. It costs ΔNLL +0.0005, close to 8 bits, takes about 0.1 GB more than 4 bits and stays on the
-card: at 256K tokens it writes at 38.8 tokens/s and reads at 785.
+**3. A project beyond 300K tokens** ([measurement 8](docs/measurements/2026-12-05_v0.6/8-maxctx/results.md)). With
+every layer on the GPU, Inkwell starts with 327,680 and 393,216 tokens: with 4-bit memory 0.24 and 0.97 GiB of
+experts go to system memory and a short prompt generates at 73.9 and 58.6 tokens/s; with 8-bit memory 2.76 and
+3.83 GiB (38.5 and 32.0 tokens/s). llama.cpp with 4-bit memory starts with 327,680 tokens and refuses 393,216; with
+8-bit memory it starts with 262,144 and 327,680 only by running from system memory, at 5.9 tokens/s (2026-12-03/04).
 
-**3. A project beyond 300K tokens.** With every layer on the GPU, llama.cpp with 4-bit memory starts at 327K tokens
-and refuses 393K; with 8-bit memory it starts at 256K and 327K only by spilling into system memory, at 5.9
-tokens/s. Inkwell with 4-bit memory starts at 327K and 393K, moving 0.24 and 0.97 GB of experts to RAM, and writes
-at 65.7 and 53.2 tokens/s with a short prompt; with 8-bit memory it starts too, with 2.8 and 3.8 GB in RAM (35.9 and
-30.2 tokens/s).
-
-**When speed really matters.** A short conversation, a single question about a text you will not read again, a
-prompt that is new every time: up to v0.5 llama.cpp read the prompt faster there; since v0.6 Inkwell does (1,861
-against 1,389 tokens/s at 32K with 8-bit memory). On the
-precise weights (official NVFP4), which Inkwell uses by itself while the conversation fits in 64K tokens, Inkwell is
-the faster one: 43.1 tokens/s with 32K tokens in memory (mixed memory) against llama.cpp's 31.7 (8-bit memory,
-measured on 2026-12-02).
-
-### What that buys, on the same card and the same file as llama.cpp
+### The comparison table
 
 ![Inkwell and llama.cpp with a long context](docs/longctx.png)
 
-Same file (UD-IQ3_XXS), same card, llama.cpp b12858 (llama-server). Inkwell's speeds were measured on 2026-12-05
-with v0.6, with nothing else on the GPU, and so were llama.cpp's at 32K and 128K; llama.cpp at 256K and the rows
-below the speeds were measured on 2026-12-04 (with Inkwell 0.5 for the restart and needle rows). Each row
-compares the two engines with the memory at the same number of bits (the same format: groups of 32 values with a
-16-bit scale, so the same quality). Prompt / generation in tokens/s.
+Prompt / generation in tokens/s. Inkwell v0.6.0: 32K and 128K tokens, `bench/bench.ps1 speed`, median of 3 runs
+([data](docs/measurements/2026-12-05_v0.6/0-same-bit-iq3/README.md)); 256K, `inkwell matrix`, median of 3 runs
+(measurement 3). llama.cpp: llama-server's own timings, median of 3 requests (32K and 128K on 2026-12-05, 256K on
+2026-12-04).
 
-| one RTX 5060 Ti 16 GB, same IQ3_XXS file | Inkwell | llama.cpp |
+| one RTX 5060 Ti 16 GB, same UD-IQ3_XXS file | Inkwell 0.6 | llama.cpp |
 |---|---|---|
-| **8-bit memory** (ΔNLL +0.0004), 32K tokens | 1,861 / 68.5 | 1,389 / 57.6 |
+| **8-bit memory**, 32K tokens | 1,861 / 68.5 | 1,389 / 57.6 |
 | 8-bit memory, 128K tokens | 1,321 / 52.7 | 1,068 / 42.6 |
-| 8-bit memory, 256K tokens | 412 / 30.1 (2 GB of experts in RAM) | 60 / 3.8: does not fit on the card (\*) |
-| **4-bit memory** (ΔNLL +0.0017), 32K tokens | 1,869 / 71.5 | 1,428 / 58.4 |
+| 8-bit memory, 256K tokens | 409 / 29.9 (1.82 GiB of experts in system memory) | 60 / 3.8: does not fit on the card (\*) |
+| **4-bit memory**, 32K tokens | 1,869 / 71.5 | 1,428 / 58.4 |
 | 4-bit memory, 128K tokens | 1,461 / 60.3 | 1,075 / 43.0 |
-| 4-bit memory, 256K tokens | 929 / 50.7 | 693 / 30.7 (\*\*) |
-| mixed memory (Inkwell only; ΔNLL +0.0005), 32K / 128K / 256K | 1,864 / 70.8, 1,458 / 59.0, 928 / 49.0 | does not have this format |
-| a 128K-token conversation after a restart, server start included | 9.3 s at 8 bits, 8.2 s at 4 bits, automatic | 16.1 s and 16.5 s with the slot saved and restored by hand; 140 s otherwise |
+| 4-bit memory, 256K tokens | 923 / 50.5 | 693 / 30.1 (\*\*) |
+| mixed memory (Inkwell only), 32K / 128K / 256K | 1,864 / 70.8, 1,458 / 59.0, 921 / 48.8 | does not have this format |
+| a 128K-token conversation after a restart, server start included | 7.9 s at 8 and 4 bits, automatic | 16.1 s and 16.5 s with the slot saved and restored by hand; 139.9 and 139.6 s otherwise |
 | needle in a haystack, 32K to 256K, depths 10/50/90% | 21 of 21 | 21 of 21 |
-| largest context with every layer on the GPU | 393K tokens at 4 and 8 bits (some experts in RAM) | 327K at 4 bits (393K refused); at 8 bits it spills into system memory (5.9 tokens/s) |
-| **precise weights** (official NVFP4), 32K tokens: generation | 43.1 (mixed memory) | 31.7 (8-bit memory, 2026-12-02) |
+| largest context with every layer on the GPU | 393,216 tokens at 4 bits (0.97 GiB of experts in system memory) and at 8 bits (3.83 GiB) | 327,680 at 4 bits (393,216 refused); at 8 bits it runs from system memory (5.9 tokens/s) |
+| **precise file** (official NVFP4), 8-bit memory, 32K tokens | 811 / 44.8 | 1,336 / 49.2 (`-ncmoe 2`) |
 
-llama.cpp's speeds come from llama-server's own log during the needle tests, because that is the program people run
-and its numbers were the stable ones; `llama-bench` gave 807 tokens/s at 128K with 8-bit memory, well below the
-server's 1,051. (\*) llama.cpp with 8-bit memory at 256K was measured with `llama-bench` on 2026-12-02: reading takes
-over an hour per run, so it was not measured again. (\*\*) First request; llama-server slows down on the following
-requests with 256K tokens (365, then 201 tokens/s reading). The full comparison is in
-[docs/benchmark.md](docs/benchmark.md#long-context-inkwell-and-llamacpp).
+(\*) Measured with `llama-bench` on 2026-12-02, one run; only its two averages were kept. Reading 262,144 tokens at
+60 tokens/s takes over an hour per run, so it was not measured again. (\*\*) First of three requests (median not
+used, because llama-server slowed down from one request to the next): the following two 256K prompts were read at
+365 and 201 tokens/s, with generation at 30.7 ([details](docs/benchmark.md#inkwell-and-llamacpp-same-bits)).
+The raw llama.cpp data of 2026-12-02/04 are in [docs/measurements/2026-12-04_llamacpp](docs/measurements/2026-12-04_llamacpp/README.md). For the other llama.cpp speeds the
+server's timings are used, not `llama-bench`, because at 128K with 8-bit memory `llama-bench` gave 807 tokens/s
+against the server's 1,051 (2026-12-04).
 
+<a id="machine"></a>
 > Inkwell is an independent project. It is not affiliated with or endorsed by Thinking Machines (who built Inkling)
-> or Unsloth (who publish the GGUF quantizations it runs). It was built for and measured on one machine:
-> AMD Ryzen 5 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120), Windows 11.
+> or Unsloth (who publish the GGUF quantizations it runs). Every measurement was taken on one machine: AMD Ryzen 5
+> 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120, driver 621.47), Windows 11, with 0.9-1.4 GB of
+> VRAM held by the desktop and no other engine running.
 
 ## At a glance
 
-- resumes a long conversation in seconds even after a restart, by itself and with any client (9.3 s for 128K tokens
-  with 8-bit memory, server start included, against llama.cpp's 140 s, or 16 s with a slot saved by hand);
-- reads and writes faster than llama.cpp, bit for bit: prompts 31-36% faster and generation 19-40% faster at 32K and
-  128K tokens (v0.6), generation 65% faster at 256K (llama.cpp measured on 2026-12-04);
-- keeps **256K tokens on the card** with 4-bit or mixed memory and starts with **393K**, where llama.cpp with 8-bit
-  memory no longer fits at 256K and with 4-bit memory refuses 393K;
+- resumes a 128K-token conversation 7.9 s after a restart, by itself and with any client (llama.cpp: 139.9 s, or
+  16.1 s with a slot saved and restored by hand);
+- in fast mode reads prompts 24-36% faster and generates 19-40% faster than llama.cpp at 32K and 128K tokens, with
+  the memory at the same number of bits; in precise mode llama.cpp is faster (1,336 / 49.2 against 811 / 44.8
+  tokens/s);
+- keeps **262,144 tokens on the card** with 4-bit or mixed memory, and starts with **393,216** (0.97 GiB of experts
+  in system memory with 4-bit memory);
 - found the hidden fact in 21 of 21 needle-in-a-haystack tests, from 32K to 256K tokens (as did llama.cpp);
-- has a precise mode within **0.001 nats per token** of the 8-bit reference, and is faster than llama.cpp on that
-  file (43 against 32 tokens/s with 32K tokens in memory);
-- has an ultra-fast mode for **12 GB cards** (under 10 GB of VRAM with 32K tokens of context);
+- has a precise mode at 97.28% same top-1 token and +0.0011 nats per token against the 8-bit reference (16-bit
+  memory; 97.24% and +0.0019 with mixed memory);
+- has an ultra-fast mode that uses 11.1 GiB of VRAM with 32K tokens, meant for 12 GB cards (not tested on one);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code.
 
 ## Contents
@@ -183,47 +189,46 @@ If you just want a private assistant on your own PC, this is the setup to copy. 
 default, so you do not need to type any option.
 
 **You need:** Windows 11 (the tested system), an NVIDIA RTX 50-series card with 16 GB (for example the RTX 5060 Ti
-16 GB) with an up-to-date driver, 12 GB of free disk (about 65 GB while you build the precise model), and a
-browser.
+16 GB) with a driver for CUDA 13, 12 GB of free disk for the fast model plus up to 40 GB for the disk cache
+(`--kv-cache-gb`), about 65 GB while you build the precise model, and a browser.
 
 | setting | recommended | why |
 |---|---|---|
 | program | the latest [release](https://github.com/fullo/inkwell/releases) | nothing to compile |
-| fast model | `Inkling-2-Mini-UD-IQ3_XXS.gguf` (11.7 GB) | fits entirely in the card, up to 256K tokens of context |
-| on a 12 GB card | `Inkling-2-Mini-UD-IQ2_XXS.gguf` (8.5 GB) instead | it takes the place of the fast model by itself |
-| precise model | `Inkling-2-Mini-official-NVFP4.gguf` (15.6 GB, [built once](#the-precise-gguf-from-the-official-weights)) | fewer mistakes; optional, skip it to start sooner |
+| fast model | `Inkling-2-Mini-UD-IQ3_XXS.gguf` (11.7 GB) | fits entirely in the card (14.3 GiB of VRAM with 32K tokens); context 204,800 tokens by default |
+| on a 12 GB card | `Inkling-2-Mini-UD-IQ2_XXS.gguf` (8.5 GB) instead | it takes the place of the fast model by itself (11.1 GiB of VRAM with 32K tokens; not tested on a 12 GB card) |
+| precise model | `Inkling-2-Mini-official-NVFP4.gguf` (15.6 GB, [built once](#the-precise-gguf-from-the-official-weights)) | the closest to the 8-bit reference (97.28% same top-1 token, against 95.92% for the fast model); optional, skip it to start sooner |
 | mode | automatic | precise for normal conversations, fast when a conversation gets very long |
-| memory compression (`--kv`) | `mix` | almost no quality cost, and it leaves room for longer conversations |
-| reasoning effort | `medium` (use `low` for coding agents) | a good balance between speed and care |
+| memory compression (`--kv`) | `mix` | no measurable difference from 16-bit memory at 49K tokens, and it takes about half the space of 8-bit memory |
+| reasoning effort | `medium` | the default; a lower effort writes fewer reasoning tokens |
 | address | `http://127.0.0.1:8085` | only your PC can reach it; Ollama, if you have it, keeps its own port |
 
 **Steps:**
 
 1. Follow [Installation](#installation), steps 1-3 (program, NVRTC, models). Step 4 (the precise model) can wait.
 2. Close games, video players and browser tabs with videos: they take graphics memory that Inkwell needs.
-3. Open PowerShell in the Inkwell folder and run `.\inkwell.exe serve`. Wait for `inkwell listening on ...`
-   (about a minute).
+3. Open PowerShell in the Inkwell folder and run `.\inkwell.exe serve`. Wait for `inkwell listening on ...`.
 4. Open `http://127.0.0.1:8085` in your browser and start chatting.
 
 To stop it, press `Ctrl+C` in the PowerShell window.
 
 ## Installation
 
-The steps below are for Windows; Linux differs only in step 2. On the machine Inkwell was built on: Windows 11,
-RTX 5060 Ti 16 GB (driver 621.24), 48 GB of RAM.
+The steps below are for Windows; Linux differs only in step 2. On the machine Inkwell was measured on: Windows 11,
+RTX 5060 Ti 16 GB (driver 621.47), 48 GB of RAM.
 
 **Requirements**
 
 - An NVIDIA GPU with compute capability 12.0 (RTX 50-series, Blackwell) and a driver with CUDA 13 support
-  (R580 or newer).
+  (580 or newer, [NVIDIA's CUDA 13.0 release notes](https://docs.nvidia.com/cuda/archive/13.0.0/cuda-toolkit-release-notes/index.html)).
 - A 64-bit x86 CPU with AVX2.
 - NVRTC 13, NVIDIA's runtime compiler (step 2). The CUDA Toolkit is **not** needed.
 - Disk: 11.7 GB for the fast mode. The precise mode adds 15.6 GB, plus about 37 GB while you build it (the official
   weights, 19.5 GB, and UD-Q4_K_XL as a template, 17.6 GB), which you can delete afterwards.
 
 **1. Get the program.** Download the archive for your system from
-[Releases](https://github.com/fullo/inkwell/releases) and unpack it: `inkwell-<version>-x86_64-pc-windows-msvc.zip`
-for Windows, `inkwell-<version>-x86_64-unknown-linux-gnu.tar.gz` for Linux (glibc 2.35 or newer, also under
+[Releases](https://github.com/fullo/inkwell/releases) and unpack it: `inkwell-v<version>-x86_64-pc-windows-msvc.zip`
+for Windows, `inkwell-v<version>-x86_64-unknown-linux-gnu.tar.gz` for Linux (glibc 2.35 or newer, also under
 WSL 2). Or build it with Rust 1.85 or newer (no CUDA Toolkit needed here either); the program is then
 `target\release\inkwell.exe`:
 
@@ -254,7 +259,9 @@ python3 -m venv ~/nvrtc && ~/nvrtc/bin/pip install "nvidia-cuda-nvrtc>=13,<14"
 export INKWELL_CUDA_LIB_DIR=$(echo ~/nvrtc/lib/python3*/site-packages/nvidia/cu13/lib)
 ```
 
-On WSL keep the models on the Linux file system: reading them from `/mnt/c` or `/mnt/f` takes minutes.
+On WSL keep the models on the Linux file system: Microsoft
+[recommends it](https://learn.microsoft.com/en-us/windows/wsl/filesystems#file-storage-and-performance-across-file-systems)
+because reading Windows files from Linux (`/mnt/c`, `/mnt/f`) is slower.
 
 **3. Download the models** from [unsloth/Inkling-2-Mini-GGUF](https://huggingface.co/unsloth/Inkling-2-Mini-GGUF)
 into a `models` folder next to where you start Inkwell, for example with the Hugging Face CLI
@@ -279,7 +286,7 @@ them as described in [The precise GGUF from the official weights](#the-precise-g
 ```
 
 It listens on `http://127.0.0.1:8085`, next to Ollama if you have it (Ollama keeps port 11434). It loads the
-precise weights first (about a minute) and prints `inkwell listening on ...` when ready. `--mode fast` or
+precise weights first and prints `inkwell listening on ...` when ready. `--mode fast` or
 `--mode precise` (or `--mode ultra_fast`) fixes the mode; [Modes](#modes-precise-fast-and-ultra-fast) explains
 the automatic choice.
 
@@ -299,7 +306,7 @@ The answer comes back in `content`, the reasoning in `reasoning_content`. Then [
   experts go to RAM and the slower it gets. Browsers, games and video players hold VRAM; close them, or use
   `--mode fast`.
 - **It slows down after a while.** Inkwell sizes itself on the VRAM that is free when it starts and leaves almost
-  none. A program that asks for VRAM later forces Windows to move memory around, and speed can drop several times.
+  none. A program that asks for VRAM later forces Windows to move memory around, and speed drops.
   Close that program and restart the server.
 - **`the model does not fit even with every expert in RAM: lower --ctx`.** Lower `--ctx` / `--ctx-precise`, or
   use a more compressed `--kv` (`q4`).
@@ -322,8 +329,7 @@ Inkwell needs no API key: when an app asks for one, any value works.
 | Unsloth Studio | see below |
 
 **Claude Code** uses the Anthropic Messages API, which Inkwell also exposes (`POST /v1/messages` with streaming,
-thinking and tool use, plus `/v1/messages/count_tokens`). Tested with the real Claude Code: a task that ran Glob,
-then Read, then answered correctly. In PowerShell:
+thinking and tool use, plus `/v1/messages/count_tokens`). In PowerShell:
 
 ```powershell
 $env:ANTHROPIC_BASE_URL = "http://127.0.0.1:8085"
@@ -332,9 +338,8 @@ $env:ANTHROPIC_API_KEY = ""
 claude
 ```
 
-Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn takes about
-45-70 s to read Claude Code's system prompt and tool definitions (about 20K tokens); later turns reuse the cache.
-Text only: images and documents in the messages are ignored.
+Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn reads Claude
+Code's system prompt and tool definitions; later turns reuse the cache. Text only: images and documents in the messages are ignored.
 
 **[pi](https://github.com/badlogic/pi-mono)**: add to `~/.pi/agent/models.json`
 
@@ -369,15 +374,17 @@ Inkling-2-Mini is a 26.4B-parameter mixture-of-experts model (3.4B active, 128 e
 architecture: 24 layers of which layers 6-17 run three times per token (48 layer visits), no RoPE (a learned
 relative-position bias instead), short causal convolutions on K, V and the block outputs, attention sinks,
 "attention residuals" (each layer reads a learned mix of earlier blocks) and a low-rank controller that feeds the
-previous loop pass into the next one. Inkwell implements exactly this model, and nothing else, so every kernel is
-specialized for it.
+previous loop pass into the next one. The parameter counts and the loop are in the
+[official announcement](https://thinkingmachines.ai/news/inkling-2-mini/); the other details come from Unsloth's
+llama.cpp implementation (`src/models/inkling2*.cpp`), which Inkwell was ported from. Inkwell implements exactly
+this model, and nothing else, so every kernel is specialized for it.
 
 | file | size | role | fits in 16 GB |
 |---|---|---|---|
-| `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.7 GB | **fast** mode | yes, with ~2 GB left for the KV cache |
-| `Inkling-2-Mini-official-NVFP4.gguf` | 15.6 GB | **precise** mode: every expert in NVFP4, built from the official weights (see below) | no: 2-3 GB of experts stay in RAM |
-| `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | precise mode if the file above is missing: the same weights, but experts of layers 20-23 in Q8_0 | no: 3-5 GB of experts stay in RAM |
-| `Inkling-2-Mini-UD-IQ2_XXS.gguf` | 8.5 GB | **ultra-fast** mode, for 12 GB cards (experts at about 2 bits) | yes, with room for 256K tokens |
+| `Inkling-2-Mini-UD-IQ3_XXS.gguf` | 11.7 GB | **fast** mode | yes: 14.3 GiB of VRAM with 32K tokens and mixed memory |
+| `Inkling-2-Mini-official-NVFP4.gguf` | 15.6 GB | **precise** mode: every expert in NVFP4, built from the official weights (see below) | no: 1.42 GiB of experts in system memory with 32K tokens, about 2.1 GiB with 128K (mixed memory) |
+| `Inkling-2-Mini-UD-Q4_K_XL.gguf` | 17.6 GB | precise mode if the file above is missing: the same weights, but experts of layers 20-23 in Q8_0 | no (not measured with v0.6) |
+| `Inkling-2-Mini-UD-IQ2_XXS.gguf` | 8.5 GB | **ultra-fast** mode, meant for 12 GB cards (experts at about 2 bits) | yes: 11.1 GiB of VRAM with 32K tokens, 12.0 GiB with 128K (mixed memory) |
 | `Inkling-2-Mini-UD-Q8_K_XL.gguf` | 22.9 GB | quality reference | no |
 
 Supported tensor types: F32, F16, BF16, Q8_0, Q4_K, Q5_K, Q6_K, IQ1_S, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL,
@@ -390,13 +397,9 @@ merged GGUFs with these types work. The vision projector (`mmproj`) and the DSpa
 The official checkpoint ([thinkingmachines/Inkling-2-Mini](https://huggingface.co/thinkingmachines/Inkling-2-Mini))
 ships the experts of layers 0-19 in NVFP4 and those of layers 20-23 in MXFP8. Unsloth's UD-Q4_K_XL already contains
 the official NVFP4 experts bit for bit (and Q8_0/BF16/F32 copies of everything else), but keeps layers 20-23 in
-Q8_0: 4 GiB that do not fit next to the rest. `tools/convert_official.py` rebuilds the file with those four layers
-requantized from MXFP8 to NVFP4:
-
-- 1.9 GiB smaller;
-- about twice as fast on a 16 GB card (39.5 against 19.6 tokens/s at 32K with the mixed KV);
-- a small quality cost: same top-1 token as UD-Q8_K_XL 97.6% of the time instead of 98.4% (with f16 KV), and about
-  the same extra loss (ΔNLL +0.0008 against +0.0009).
+Q8_0. `tools/convert_official.py` rebuilds the file with those four layers requantized from MXFP8 to NVFP4, so the
+file is 2.0 GB smaller (15.6 against 17.6 GB) and more of it fits on the card. With v0.6 it agrees with UD-Q8_K_XL
+on 97.28% of the next tokens with 16-bit memory ([Benchmarks](#benchmarks)); UD-Q4_K_XL was not measured with v0.6.
 
 It needs UD-Q4_K_XL as a template for metadata and tokenizer, the official weights (the converter only reads
 `model-00001-of-00001.safetensors`), and a Python with numpy, torch and `gguf`. Unsloth Studio's
@@ -408,7 +411,7 @@ hf download thinkingmachines/Inkling-2-Mini model-00001-of-00001.safetensors --l
 python tools\convert_official.py --official models\Inkling-2-Mini-official --template models\Inkling-2-Mini-UD-Q4_K_XL.gguf --out models\Inkling-2-Mini-official-NVFP4.gguf --verify
 ```
 
-It takes a few minutes on a GPU. Afterwards `models\Inkling-2-Mini-official` and UD-Q4_K_XL can be deleted:
+Afterwards `models\Inkling-2-Mini-official` and UD-Q4_K_XL can be deleted:
 UD-Q4_K_XL is only the fallback when the NVFP4 file is missing. Tensor mapping, formats and measurements:
 [docs/official-nvfp4.md](docs/official-nvfp4.md) (in Italian).
 
@@ -437,41 +440,50 @@ with doubled `\`:
 
 ## Modes: precise, fast and ultra-fast
 
-Only one set of weights fits in VRAM at a time. With the model name `inkling-2-mini` the server chooses:
+Only one set of weights fits in VRAM at a time. With the model name `inkling-2-mini` the server chooses
+(`src/server.rs`):
 
 ```mermaid
 flowchart LR
-    R[request] --> F{prompt + max_tokens<br/>fits ctx-precise?}
-    F -- yes --> P[precise: official NVFP4<br/>experts in NVFP4, part in RAM<br/>KV compressed first]
+    R[request] --> F{prompt + min of max_tokens and 8192<br/>fits ctx-precise?}
+    F -- yes --> P[precise: official NVFP4<br/>part of the experts in RAM<br/>KV compressed first]
     F -- no --> V{fast weights fit<br/>in free VRAM?}
-    V -- yes --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>up to ~300K tokens]
+    V -- yes --> Q[fast: UD-IQ3_XXS<br/>all in VRAM<br/>context 204,800 by default]
     V -- no --> U[ultra-fast: UD-IQ2_XXS<br/>8.5 GB, for 12 GB cards]
     C[conversation already<br/>running on fast weights] -.stays.-> Q
 ```
 
 - The KV cache is compressed before the weights lose precision: the precise mode always uses the compressed KV
-  (`--kv`), and only a conversation that does not fit its context (65,536 tokens by default) moves to the fast
-  weights.
-- A conversation that continues on the fast weights stays there.
-- Switching weights frees the VRAM and loads the other file in 15-30 s.
-- The model names `inkling-2-mini-fast`, `inkling-2-mini-precise` and `inkling-2-mini-ultra-fast` force a mode.
+  (`--kv`), and only a request whose prompt plus `max_tokens` (counted up to 8,192) does not fit the precise context
+  (65,536 tokens by default) moves to the fast weights.
+- A conversation that continues on the fast weights stays there when it shares at least 4,096 tokens of its
+  beginning with the one already loaded and the model name does not ask for the precise mode.
+- Switching weights frees the VRAM and loads the other file.
+- The model names `inkling-2-mini-fast`, `inkling-2-mini-precise` and `inkling-2-mini-ultra-fast` force a mode: any
+  model name that contains `ultra`, `precis`, or `fast` / `veloc` forces that mode. With `--mode fast` or `--mode ultra_fast` the
+  precise file is not opened at all.
 - **Ultra-fast** runs UD-IQ2_XXS (8.5 GB; experts at about 2 bits). At startup Inkwell checks the free VRAM: if
   the fast weights plus buffers and 32K tokens of KV do not fit, the ultra-fast weights take their place, with the
-  largest context that fits (at most 256K; `--ctx-ultra-fast` sets it). On a 16 GB card it is as fast as the fast
-  mode (58 tokens/s at 32K) with 3.5 GB less VRAM, but it makes more mistakes (one prediction in 15 differs from the
-  8-bit model, against one in 30 for the fast mode), so it is only used when asked for or when nothing else fits.
+  largest context that fits (at most 262,144; `--ctx-ultra-fast` sets it). On the 16 GB card, with 32K tokens and
+  mixed memory, it generates at 72.4 tokens/s against 70.8 for the fast mode and uses 11.1 GiB of VRAM against
+  14.3 ([measurement 4](docs/measurements/2026-12-05_v0.6/4-speed-modes/results.md)), but it agrees less with the
+  reference: 92.2% same top-1 token against 95.9%, so about one prediction in 13 differs, against one in 25
+  ([measurement 1](docs/measurements/2026-12-05_v0.6/1-quality/results.md)). It is only used when asked for or when
+  nothing else fits. It was built for 12 GB cards but has not been tested on one.
 
 ## Long context: KV cache compression and the disk cache
 
 The KV cache grows only in the 8 global-attention visits per token (layers 5 and 23, and 11 and 17 in each of the
-three loop passes); the other 40 visits use a 1024-token sliding window and take a fixed ~250 MB.
+three loop passes). The other 40 visits use a 1,024-token sliding window, held in a ring of 1,024 positions plus one
+prompt chunk per visit: about 250 MB with 512-token chunks and about 500 MB with 2,048-token chunks (40 × (1,024 +
+chunk) × 4 KB).
 
-| `--kv` | bytes per token | cost in quality (48K tokens, vs f16) |
+| `--kv` | bytes per token | at 49,152 tokens, against `f16` with the same weights ([measurement 2](docs/measurements/2026-12-05_v0.6/2-kvcost/results.md)) |
 |---|---|---|
 | `f16` | 32 KB | reference |
-| `q8` | 17 KB | ΔNLL +0.0004 |
-| `mix[:N]` | 9 KB + a fixed ring | ΔNLL +0.0005: the latest N tokens (default 8192) in 8 bit, older ones in 4 bit |
-| `q4` | 9 KB | ΔNLL +0.0017 |
+| `q8` | 17 KB | no measurable difference (98.5% same top-1 token) |
+| `mix[:N]` | 9 KB + a fixed ring | no measurable difference (98.3% same top-1 token): the latest N tokens (default 8,192) in 8 bit, older ones in 4 bit |
+| `q4` | 9 KB | ΔNLL +0.0007 (+0.0001 to +0.0015 in 3 runs), 97.9% same top-1 token |
 
 Both quantized formats use 32-value groups with an f16 scale. The token-embedding table (one row read per token)
 lives in pinned host memory, and when weights + KV + buffers exceed the VRAM, the experts of the layers visited once
@@ -479,8 +491,10 @@ per token move to pinned host memory and are read over PCIe (`INKWELL_HOST_GB` f
 
 **Disk KV cache.** After every long prompt the server saves its state: the KV rows of the global-attention layers
 (shared) and checkpoints at message boundaries (the sliding-window rings, the 8-bit ring of the mixed KV and the
-convolution states). A later prompt that starts the same way reloads the longest saved prefix instead of
-prefilling it again: 27,600 tokens in 0.27 s instead of 68 s.
+convolution states). A later prompt that starts the same way reloads the longest saved prefix instead of reading it
+again. Measured after a restart ([measurement 6](docs/measurements/2026-12-05_v0.6/6-resume/results.md)): 130,657
+tokens restored in 0.71 s, where reading them had taken 125 s; the files take 3.04 GB with 8-bit memory and 2.73 GB
+with 4-bit memory.
 
 ```mermaid
 flowchart LR
@@ -504,24 +518,24 @@ while it answers. It is meant for learning how a mixture-of-experts model runs, 
   18-23. Visits with global attention and visits whose experts live in RAM are marked; in token-by-token mode each
   visit lists the 8 experts it chose.
 - **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
-  last request or since the last reset, separately for prefill and generation. Each layer has its favourite experts,
-  which is why keeping only some of them in VRAM works.
+  last request or since the last reset, separately for prefill and generation.
 - **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
   it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
   their probabilities.
-- **Prefill and generation**, with token/s and an estimate of the memory bandwidth used, against the ~420 GB/s
-  measured on this card.
+- **Prefill and generation**, with tokens/s and an estimate of the memory bandwidth used, against 420 GB/s (this
+  card measured 423-429 GB/s, [measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md)).
 - **Memory**: VRAM split into weights, KV cache and other programs; experts in RAM and the PCIe traffic they cause.
-- **GPU**: load, power, temperature, clocks and PCIe, read from the driver (NVML, loaded at run time).
+- **GPU**: load, power, temperature, clocks and PCIe, read from the driver (NVML, loaded when a console first asks
+  for the telemetry).
 
 **Cost.** The routing kernels are recorded into the CUDA graphs only while a console polls the server (in the last
 5 s); the graphs are recorded again between requests, so the routing shows from the request after you open the
 page. The five alternatives of each token are computed only in token-by-token mode. After 30 s without mouse or
-keyboard input the page goes to standby and stops polling (a Resume button brings it back), so a console left open
-costs nothing. With the console closed nothing changes, and the token-by-token pause does not apply either.
-Measured on v0.4.1 (fast mode, median of 3 runs, generation in token/s): closed 55.8, cumulative 55.5 (-0.5 %),
-token by token with no pause 55.9 on a 1,128-token prompt and 41.3 → 40.9 (-1.1 %) on an 18k-token prompt. All
-within run-to-run noise (two closed runs differ by up to 6 %). Prompt reading unchanged.
+keyboard input the page goes to standby and stops polling (a Resume button brings it back). With the console closed
+nothing changes, and the token-by-token pause does not apply either. Measured with a 929-token prompt and 256
+generated tokens, median of 3 requests ([measurement 10](docs/measurements/2026-12-05_v0.6/10-console/results.md)):
+console closed 76.8 tokens/s, open in cumulative mode 76.1 (−0.9%), open in token-by-token mode with no pause 73.6
+(−4.2%); prompt reading unchanged.
 
 ## Reference
 
@@ -547,7 +561,7 @@ Options of `serve`:
 | `--ctx-precise` | `65536` | context of the precise mode |
 | `--ctx-ultra-fast` | what fits, at most 262144 | context of the ultra-fast mode |
 | `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
-| `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` or 0-0.99 |
+| `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` (or `xhigh`, the same) or 0-0.99 |
 | `--max-tokens` | `32768` | answer length of a request that sets no `max_tokens` (before: the whole context) |
 | `--loop-guard` | `30:20` | stops the generation when a run of 30 tokens has come back 20 times in the thinking, or 40 times in the answer (`off` disables it); per request: `inkwell_loop_guard` |
 | `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
@@ -556,13 +570,14 @@ Options of `serve`:
 | `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see [For harness authors](#for-harness-authors)) |
 
 Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
-0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (0.9), `--think` (show the reasoning), `--system TEXT`
+0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (a number, 0.9 by default), `--think` (show the reasoning), `--system TEXT`
 (chat), `--prompt TEXT` and `--n` (maximum new tokens, gen).
 
-Development commands (positional arguments, see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus,
-with top-1 agreement against a saved reference), `niah` (needle-in-a-haystack), `matrix` (speed and memory of one
-configuration), `bench`, `profile`, `pprof` (per-kernel times of a 512-token prompt chunk), `vbench`, `specbench`, `gpu-check` and `pcheck` (GPU against the CPU
-reference), `ref` (CPU reference), `inspect`, `dequant`.
+Development commands (see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus, with top-1 agreement
+against a saved reference; flags `--model`, `--corpus`, `--n`, `--kv`, `--save`, `--ref`), `niah`
+(needle-in-a-haystack; flags `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (speed and memory of one
+configuration), `bench`, `dbench`, `profile`, `pprof` (per-kernel times of one prompt chunk), `vbench`, `specbench`,
+`gpu-check` and `pcheck` (GPU against the CPU reference), `ref` (CPU reference), `inspect`, `dequant`, `dequant-raw`.
 
 ### HTTP endpoints
 
@@ -573,7 +588,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 | `GET /v1/models` | `inkling-2-mini` (automatic), `inkling-2-mini-fast`, `inkling-2-mini-precise`, `inkling-2-mini-ultra-fast` |
 | `POST /v1/messages`, `POST /v1/messages/count_tokens` | Anthropic Messages (for Claude Code): SSE streaming, `thinking`, `tool_use` / `tool_result`; text only |
 | `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
-| `GET /api/tags`, `/api/show`, `/api/ps`, `/api/version` | Ollama metadata |
+| `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version` | Ollama metadata |
 | `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
 | `GET /console` | the [teaching console](#teaching-console) |
 | `GET /v1/inkwell/telemetry?since=N` | everything the console draws, as JSON; tokens newer than `N` only |
@@ -584,7 +599,8 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 | variable | meaning |
 |---|---|
 | `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_MODEL_ULTRA_FAST`, `INKWELL_CORPUS` | default paths (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)) |
-| `INKWELL_KV` | KV storage when no `--kv` is given: `f16`, `q8`, `q4`, `mix[:N]` |
+| `INKWELL_KV` | KV storage of the development commands (`f16` by default); `serve`, `chat` and `gen` use `--kv` instead |
+| `INKWELL_PT` | force the prompt chunk (512, 1,024 or 2,048 tokens; by default the largest that fits in the free VRAM) |
 | `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
@@ -595,6 +611,7 @@ reference), `ref` (CPU reference), `inspect`, `dequant`.
 | `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | older code paths, kept for comparisons |
 | `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | prompt reading: the float GEMM of v0.3 instead of the int8 tensor cores, no split-K for the small matrices, activation rows per tile (experts, dense) |
 | `INKWELL_KBENCH`, `INKWELL_PPROF` | kernel micro-benchmarks in `profile` / `vbench` |
+| other `INKWELL_*` variables in `src/` | development and timing switches (ablations, kernel variants); not meant for normal use |
 
 ## For harness authors
 
@@ -605,10 +622,8 @@ cache, the measured speeds and costs of every mode on this machine (from `--prof
    reused from VRAM or from disk.
 2. Do not edit or reorder earlier messages: that invalidates the cache from the first change on.
 3. Use `inkling-2-mini` and let the server pick the weights; stay under the precise context when precision matters.
-4. Follow-up turns are cheap (a 4-token turn costs ~36 ms of prefill); plan compaction from the prefill rates of the
-   profile.
-5. The model's sampling defaults are temperature 1.0 and top_p 1.0; `reasoning_effort: low` is a good default for
-   tool use.
+4. A follow-up turn only reads its own new tokens; plan compaction from the prefill rates of the profile.
+5. The model's `generation_config.json` sets temperature 1.0; Inkwell's default top_p is 1.0.
 
 **Managing long conversations.** The cache only helps while the beginning of the prompt stays byte for byte the
 same: if an old message is edited or summarized, everything after it is read again.
@@ -621,8 +636,8 @@ same: if an old message is edited or summarized, everything after it is read aga
 - A new rule can go at the end of the conversation at first (cheap: nothing is read again) and move into the rules
   block at the next compaction, when the middle is read again anyway. Append it to the block instead of rewriting
   the block: whatever comes before the first change keeps its cache.
-- Convert web pages from HTML to Markdown before passing them to the model: the same content takes several times
-  fewer tokens, so it is read faster and leaves more room in the context.
+- Convert web pages from HTML to Markdown before passing them to the model: the tags are dropped, so the same text
+  takes fewer tokens.
 
 **Checkpoints on request.** Inkwell saves a restorable state at the end of a long prompt and at some message
 boundaries, but a harness knows better where the conversation will be cut. Put `"cache_control": {"type":
@@ -647,69 +662,63 @@ binary (or pass `--profile`) after measuring your own machine.
 This section explains the ideas behind Inkwell in plain words. The architecture is in [How it works](#how-it-works),
 the measurements in [Benchmarks](#benchmarks).
 
-### Speed: generating text is a memory problem, not a math problem
+### Speed: writing text is limited by memory reads
 
-To write one word (one token), the model has to read its weights: for Inkling-2-Mini about 2.8 GB per token, even
-though only 8 of its 128 experts are used each time. The graphics card can read its memory at about 420 GB/s, so it
-could never write more than about 150 tokens per second, however fast its arithmetic is. The arithmetic is cheap; the
-reading is what costs. So speed comes from three things:
+To write one token, the card has to read the weights of the experts the router picked, the weights shared by every
+token, and the memory of the conversation (the KV cache) of the global layers. The arithmetic on those numbers is
+cheap compared with reading them. This card reads its memory at 423-429 GB/s
+([measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md); the specification says 448 GB/s,
+[TechPowerUp](https://www.techpowerup.com/gpu-specs/geforce-rtx-5060-ti-16-gb.c4246)), so the fewer bytes a token
+reads, the faster it is written. How many bytes one token reads was measured with Nsight Compute during the v0.6
+work: see [the history, chapter 7](docs/history.md#7-v06-every-part-of-the-token-and-what-did-not-work). Speed comes
+from three things:
 
 - **Read less.** The weights are stored in compact formats (2-4 bits per value) and expanded only inside the chip,
-  right where they are used. The memory of the conversation (the KV cache) is compressed too.
-- **Read once.** Several steps that a general engine runs one after another, each reading and writing memory, are
-  merged into a single step (a *fused kernel*): for example mixing the earlier layers, normalizing and projecting.
-- **Never wait.** The whole computation of a token is recorded once as a CUDA graph and replayed; the next token
-  is picked on the card and stays there. The processor of the PC is not in the loop, so the card never idles
-  waiting for it.
+  right where they are used. The memory of the conversation is compressed too.
+- **Read once.** Several steps that would each read and write memory are merged into a single step (a *fused
+  kernel*): for example mixing the earlier layers, normalizing and projecting.
+- **Do not wait.** The whole computation of a token is recorded once as a CUDA graph and replayed; the next token
+  is picked on the card and stays there, so the card does not wait for the processor between tokens.
 
-Reading a prompt is different: there all its tokens are processed together, so each weight read from memory serves
-hundreds of tokens and the limit becomes the arithmetic. Both engines turn the compressed weights into 8-bit numbers
-inside the chip and multiply them on the card's tensor cores (Inkwell since v0.4, which doubled its prompt speed;
-v0.5 made it faster again, about 1.2 times at 32K and 1.5 times at 128K, and v0.6 by 1.7 times at 32K). Up to v0.5
-llama.cpp, with kernels refined over years, was still faster on new prompts up to 128K tokens; since v0.6 Inkwell is
-faster at every length measured (31-36% at 32K and 128K, with the memory at the same number of bits), and on the
-precise file too. The disk cache hides the difference for text read more than once: a book or a long system
-prompt is read once and reloaded in a fraction of a second afterwards.
+Reading a prompt is different: all its tokens are processed together, so each weight read from memory serves many
+tokens and the limit becomes the arithmetic. Inkwell turns the compressed weights into 8-bit integers inside the
+chip and multiplies them on the card's tensor cores. In fast mode it reads prompts 24-36% faster than llama.cpp at
+32K and 128K tokens (same bits); in precise mode, where part of the experts is in system memory, llama.cpp reads
+them 65% faster (1,336 against 811 tokens/s). The disk cache avoids reading a text twice: a book or a long system
+prompt is read once and restored from disk afterwards.
 
-In generation, where memory is the limit, Inkwell matches llama.cpp on the small files (67 tokens/s on IQ3_XXS for
-both, with a short context) and is faster on the precise file, which it reads natively and fits better in the card
-(49 against 33 tokens/s, 39 against 32 with 32K tokens in memory). The numbers are in
-[docs/benchmark.md](docs/benchmark.md#inkwell-and-llamacpp).
+### Accuracy: where the errors come from, and how Inkwell limits them
 
-### Accuracy: where the errors come from, and how Inkwell avoids them
+Every compression rounds numbers. The loss is measured with two numbers, always against the largest Unsloth file
+(UD-Q8_K_XL, 8 bits) with 16-bit memory, on 32,768 tokens of the llama.cpp sources
+([measurement 1](docs/measurements/2026-12-05_v0.6/1-quality/results.md)):
 
-A smaller file is faster but makes the model a little less sure of itself: every compression rounds the numbers. We
-measure the loss with two numbers, always against the 8-bit file (UD-Q8_K_XL, practically the original):
-
-- **same top-1 token**: how often the compressed model would pick the same next word as the reference;
+- **same top-1 token**: how often the compressed model would pick the same next token as the reference;
 - **ΔNLL**: how much more "surprised" the compressed model is by the real text, on average, in nats per token.
-  +0.001 means about 0.1% more perplexity: invisible in a single answer, but it adds up over long texts.
+  +0.001 means about 0.1% more perplexity (e^0.001 ≈ 1.001).
 
-Inkwell's choices, in order of importance:
+Inkwell's choices:
 
-1. **Use the format the model was released in.** The experts of Inkling-2-Mini are published in NVFP4, a 4-bit
-   format with a scale every 16 values. Inkwell runs NVFP4 natively, so the precise mode uses those experts bit for
-   bit, with no second rounding. Result: 98.4% same top-1 token and ΔNLL +0.0009 with UD-Q4_K_XL, against 96.6%
-   and +0.0046 for the 3-bit file. The [converted official file](#the-precise-gguf-from-the-official-weights) also
-   stores the last four layers in NVFP4 to fit the card better: 97.6% and +0.0008, at twice the speed.
-2. **Compress the memory before the weights.** The memory of a conversation can be stored at 8 bits, or mixed
-   8/4 bits, with almost no cost (ΔNLL +0.0004 and +0.0005 at 48K tokens), while moving the weights from 4 to 3
-   bits costs about ten times more (+0.0046). So the automatic mode keeps the precise weights and compresses the
-   KV first; it moves to smaller weights only when the conversation no longer fits.
-3. **Keep the recent past sharp.** In the mixed KV the latest 8,192 tokens, which the model looks at the most, stay
-   at 8 bits; only older ones go to 4 bits.
-4. **Compress only what grows.** Of the 48 layer visits per token, 40 only look at the last 1,024 tokens and take a
-   fixed 250 MB. Only 8 visits keep the whole conversation, so 256K tokens of context take about 2.3 GB instead of
-   tens.
-5. **Exact arithmetic where it matters.** Sums are accumulated in 32-bit floating point; the dense projections keep
-   32-bit inputs (8-bit inputs were tried: same speed, more drift). Every kernel is checked against a plain CPU
-   implementation of the model (KL divergence about 0.0015 per token).
-6. **Same state, not a new one.** The disk cache saves the exact state after a long prompt. Reloading a book gives
-   the model the same memory it had, in a fraction of a second, instead of recomputing it.
-
-In short: where Inkwell is faster it is not because it cuts corners on the math, but because it moves fewer bytes
-and never waits; and it is more accurate because it keeps the weights in the format the model was released in and spends
-its compression budget where it costs the least.
+1. **Use the format the model was released in.** The experts of Inkling-2-Mini are published in NVFP4 (layers
+   0-19), a 4-bit format with a scale every 16 values. Inkwell runs NVFP4 natively, so the precise file keeps those
+   experts bit for bit ([docs/official-nvfp4.md](docs/official-nvfp4.md)). With 16-bit memory: precise file 97.28%
+   same top-1 token and +0.0011; the 3-bit fast file 95.92% and +0.0057; the 2-bit ultra-fast file 92.26% and
+   +0.0262.
+2. **Compress the memory before the weights.** At 49,152 tokens, 8-bit and mixed memory show no measurable
+   difference from 16-bit memory and 4-bit memory costs +0.0007 ([measurement 2](docs/measurements/2026-12-05_v0.6/2-kvcost/results.md));
+   the fast file costs +0.0046 more than the precise one (0.0057 − 0.0011, measurement 1). So the automatic mode
+   keeps the precise weights and compresses the KV first; it moves to smaller weights only when the conversation no
+   longer fits.
+3. **Keep the recent past at 8 bits.** In the mixed memory the latest 8,192 tokens stay at 8 bits; only older ones
+   go to 4 bits.
+4. **Compress only what grows.** Of the 48 layer visits per token, 40 only look at the last 1,024 tokens. Only 8
+   visits keep the whole conversation, so 262,144 tokens with 4-bit memory take 262,144 × 9,216 bytes = 2.4 GB.
+5. **32-bit sums.** Sums are accumulated in 32-bit floating point. Every kernel is checked against a plain CPU
+   implementation of the model (`src/model.rs`): on a 25-token test prompt the median KL divergence between the two
+   is 0.0012 per token when generating, and 0.014 at the end of a batched prompt read
+   ([measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md)).
+6. **Same state, not a new one.** The disk cache saves the exact state after a long prompt. Restoring it gives the
+   model the same memory it had, instead of computing it again.
 
 ## How it works
 
@@ -721,8 +730,8 @@ flowchart TB
       D[(disk KV cache)] <--> W
     end
     subgraph gpu [GPU, one CUDA stream]
-      W -->|prompt| PF[batched prefill<br/>512-token chunks]
-      W -->|each token| G[CUDA graph:<br/>the whole forward pass<br/>~700 kernels]
+      W -->|prompt| PF[batched prefill<br/>chunks of 512-2,048 tokens]
+      W -->|each token| G[CUDA graph:<br/>the whole forward pass]
       PF --> KV[(KV cache<br/>f16 / q8 / q4 / mixed)]
       G --> KV
       G --> SMP[sampling on GPU]
@@ -731,76 +740,75 @@ flowchart TB
     RAM[(pinned RAM:<br/>embeddings, offloaded experts)] -. PCIe .-> G
 ```
 
-Design choices, compared with a general engine such as llama.cpp (which Ollama is built on):
+Design choices (each one is in the source files named):
 
-| | llama.cpp / Ollama | Inkwell |
-|---|---|---|
-| scope | hundreds of architectures, CPU/GPU backends | one model family, one GPU generation |
-| graph | built per batch by a generic scheduler | the whole token is one CUDA graph; token and position live in device memory, so decoding never waits for the CPU |
-| kernels | compiled ahead of time with the CUDA Toolkit | compiled at startup with NVRTC: no toolkit needed |
-| MoE decode | generic quantized mat-vec | int8 dp4a dot products with the expert rows staged through shared memory, router + top-k fused |
-| prefill | batched mat-mul | tiled GEMM with on-the-fly dequantization, experts grouped so each is read once per chunk, tensor-core FlashAttention-style attention |
-| loops, attention residuals, relative bias, convolutions | implemented with generic ops | fused kernels (depth mix + RMS norm, convolution + clip + KV store, SITU inside the down projection, ...) |
-| KV cache | f16 / q8 / q4 | f16, q8, q4 and mixed 8/4-bit, only where it grows (the 8 global visits) |
-| long prompts | prefix reuse in memory | prefix reuse in memory and on disk, with checkpoints at message boundaries |
-| weights larger than VRAM | layers on CPU | experts in pinned RAM read by the GPU over PCIe |
+| part | Inkwell |
+|---|---|
+| scope | one model family (Inkling-2-Mini), one GPU generation (compute capability 12.0) |
+| graph | the whole token is one CUDA graph; token and position live in device memory, so decoding does not wait for the CPU (`src/gpu.rs`) |
+| kernels | compiled at startup with NVRTC: no CUDA Toolkit needed (`src/*.cu`) |
+| MoE decode | int8 dp4a dot products with the expert rows staged through shared memory, router + top-k fused |
+| prefill | tiled matrix products on the int8 tensor cores with on-the-fly dequantization, experts grouped so each is read once per chunk, tensor-core attention (`src/prefill.rs`) |
+| loops, attention residuals, relative bias, convolutions | fused kernels (depth mix + RMS norm, convolution + clip + KV store, SITU inside the down projection, ...) |
+| KV cache | f16, q8, q4 and mixed 8/4-bit, only where it grows (the 8 global visits) |
+| long prompts | prefix reuse in memory and on disk, with checkpoints at message boundaries (`src/kvdisk.rs`) |
+| weights larger than VRAM | experts in pinned RAM read by the GPU over PCIe |
 
-Per token, decoding reads ~2.8 GB of weights. The card reads memory at ~420 GB/s (measured), so the bound is about
-150 tokens/s; most of the gap is the expert mat-vecs (5 ms against 3 ms ideal) and a long chain of small kernels.
+The card reads its memory at 423-429 GB/s ([measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md)).
+Where the time of one token goes, kernel by kernel, is in
+[the history, chapter 7](docs/history.md#7-v06-every-part-of-the-token-and-what-did-not-work).
 
-### Things that did not pay off
+### Things that were tried and left off
 
-- **Speculative decoding.** Verification of k drafted tokens reads the experts of all k tokens, and on a
-  bandwidth-bound GPU 4 tokens cost as much as 2.5 single steps; with prompt-lookup drafts (58-71% accepted)
-  decoding was not faster. The code (exact acceptance at any temperature, recurrent-state rollback) is kept in
-  `src/spec.rs`, disabled.
-- **int8 activations for the dense projections.** Same speed as f32 activations, more numerical drift: off by
-  default (`INKWELL_Q8_DENSE`).
+- **Speculative decoding.** The code (exact acceptance at any temperature, recurrent-state rollback) is in
+  `src/spec.rs` and is disabled. Its measurements were not kept, so none are reported here.
+- **int8 activations for the dense projections.** Off by default (`INKWELL_Q8_DENSE`).
+- What was tried for v0.6 and dropped, with the measured numbers, is in
+  [the history, chapter 7](docs/history.md#7-v06-every-part-of-the-token-and-what-did-not-work).
 
 ## Benchmarks
 
-The full results, the method and the meaning of every column are in **[docs/benchmark.md](docs/benchmark.md)**: every
-mode, every KV format, contexts from 32K to 256K tokens, quality against the 8-bit model, and a comparison with
-llama.cpp on the same files. The essentials, on an RTX 5060 Ti 16 GB with the default mixed KV and 32K tokens of
-context:
+The method and the meaning of every column are in **[docs/benchmark.md](docs/benchmark.md)**; the raw data of
+v0.6.0 are in [docs/measurements/2026-12-05_v0.6](docs/measurements/2026-12-05_v0.6/README.md). The essentials, on
+an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context:
 
 | mode | weights | VRAM | prompt | generation | same top-1 token | ΔNLL |
 |---|---|---|---|---|---|---|
-| precise | official NVFP4 | 15.2 GiB | 820 tokens/s | 46.0 tokens/s | 97.5% | +0.0011 |
-| fast | IQ3_XXS | 14.3 GiB | 1,864 tokens/s | 70.8 tokens/s | 96.6% | +0.0047 |
-| ultra-fast | IQ2_XXS | 11.1 GiB | 1,567 tokens/s | 72.9 tokens/s | 93.3% | +0.0207 |
+| precise | official NVFP4 | 15.1 GiB (1.42 GiB of experts in system memory) | 813 tokens/s | 45.7 tokens/s | 97.24% | +0.0019 |
+| fast | UD-IQ3_XXS | 14.3 GiB | 1,864 tokens/s | 70.8 tokens/s | 95.92% | +0.0059 |
+| ultra-fast | UD-IQ2_XXS | 11.1 GiB | 1,554 tokens/s | 72.4 tokens/s | 92.24% | +0.0267 |
 
-"Same top-1 token" is how often the model would choose the same next token as the 8-bit reference (UD-Q8_K_XL);
-ΔNLL is its extra "surprise" in nats per token (lower is better). The speeds and VRAM were measured with v0.6
-(2026-12-05), the quality columns with v0.4 on the previous corpus. Since v0.6 the prompt chunk (up to 2,048 tokens)
-is chosen at startup from the free VRAM, so on a 16 GB card each mode takes about 1.3 GiB more than it needs: with
-512-token chunks the ultra-fast mode stays under 10 GiB, and on a 12 GB card the engine picks the smaller chunk by
-itself. Against
-llama.cpp on IQ3_XXS with the memory at the same number of bits, Inkwell 0.6 reads prompts 31-34% faster at 32K
-tokens and 24-36% faster at 128K, and writes 19-22% faster at 32K and 24-40% faster at 128K (at 256K, against llama.cpp's numbers of 2026-12-04: 65% faster);
-on the precise NVFP4 file Inkwell is faster at both. With v0.6 the fast mode (mixed memory) reads 1,864 and writes
-70.8 tokens/s at 32K. What these numbers mean in a working day on a large
-codebase is in [When raw speed is not what matters](#when-raw-speed-is-not-what-matters). Which llama.cpp techniques were tried, adopted or set
-aside is in [What we tried from llama.cpp](docs/benchmark.md#what-we-tried-from-llamacpp).
+- Speeds and VRAM: median of 3 runs ([fast](docs/measurements/2026-12-05_v0.6/0-same-bit-iq3/README.md),
+  [precise and ultra-fast](docs/measurements/2026-12-05_v0.6/4-speed-modes/results.md)).
+- Quality: one run per row against UD-Q8_K_XL with 16-bit memory
+  ([measurement 1](docs/measurements/2026-12-05_v0.6/1-quality/results.md)). Three identical runs of the fast mode
+  with 4-bit memory gave ΔNLL between +0.0056 and +0.0066: differences smaller than about 0.001 are noise.
+- Since v0.6 the prompt chunk (512, 1,024 or 2,048 tokens) is the largest that fits in the free VRAM at startup;
+  `INKWELL_PT` forces it. A larger chunk takes more VRAM, which is why the VRAM column is close to 16 GiB.
+
+Against llama.cpp, see [Measured against llama.cpp](#measured-against-llamacpp). Which llama.cpp techniques were
+tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md#what-we-tried-from-llamacpp) (in the appendix of the history).
 
 ## Validation
 
-- `src/model.rs` is a plain f32 CPU implementation of the model, written for readability. It produces the same 32
-  greedy tokens as llama.cpp on a test prompt.
+- `src/model.rs` is a plain f32 CPU implementation of the model, written for readability. `gpu-check` and `pcheck`
+  compare the GPU with it step by step: on a 25-token prompt the median KL divergence is 0.0012 per token when
+  generating one token at a time and 0.014 at the end of a batched prompt read; the greedy token differs at 2 of 41
+  positions, both near-ties ([measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md)).
 - Every dequantizer is checked bit for bit against `gguf-py` (`tools/check_dequant.py`).
-- `gpu-check` and `pcheck` compare the GPU with the CPU reference step by step (KL divergence ~0.0015 per token in
-  decoding, ~0.0001 in prefill).
-- The tokenizer gives the same ids as llama.cpp on the test prompts.
-- Long-context recall: needle-in-a-haystack in code and documentation (llama.cpp's sources), depths 10%, 50% and
-  90%: 9/9 with 8-bit memory at 32K, 64K and 128K tokens, 12/12 with 4-bit memory up to 256K (and the same for
-  llama.cpp on the same texts).
+- Long-context recall: needle in a haystack in the llama.cpp sources, depths 10%, 50% and 90%: 9 of 9 with 8-bit
+  memory at 32K, 64K and 128K tokens, 12 of 12 with 4-bit memory from 32K to 256K
+  ([measurement 7](docs/measurements/2026-12-05_v0.6/7-niah/results.md)); llama.cpp gave the same result on the same
+  texts on 2026-12-04.
 
 ## Limitations
 
 - Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
 - One request at a time (requests queue).
 - Text only: no images.
-- Tested on Windows 11 and on Linux under WSL 2 (Ubuntu 24.04); not yet on a native Linux install.
+- Every measurement in this README was taken on Windows 11. Linux binaries are published, but no measurement was
+  taken on Linux.
+- The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 
 ## Acknowledgements
 
