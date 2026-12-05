@@ -1,0 +1,13 @@
+# Measurements of Inkwell v0.6.0 (2026-12-05)
+
+Every number the README takes from v0.4/v0.5 measured again with v0.6.0 (tag f6434e1, the same engine as 20d3f0e),
+one measurement per folder. Each folder has `env.json` (commit, binary, driver, VRAM held by other programs), the
+raw logs, the exact commands and `results.md` (median and range of the repeats, anomalies).
+
+Machine: AMD Ryzen 5 3600, 48 GB RAM, RTX 5060 Ti 16 GB (driver 621.47), Windows 11. One heavy GPU process at a
+time; before each run no other inkwell, llama-server or Ollama, and the VRAM held by other programs is recorded.
+Corpus: the llama.cpp v1.1.0 sources (bench/), quality reference UD-Q8_K_XL with f16 KV.
+
+| # | measurement | folder |
+|---|---|---|
+| 1 | quality of every set of weights and KV format, noise band | [1-quality](1-quality/results.md) |

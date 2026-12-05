@@ -1,0 +1,4 @@
+corpus: llama.cpp v1.1.0 (171527522610996f5f0acf12334e185156ca8f44) in bench/corpus/llama.cpp
+environment: F:\claude\v06doc\1-quality\noise_iq3/env.json
+{"kv":"q4","runs":3,"dnll_min":0.00557,"dnll_max":0.00655}
+summary: F:\claude\v06doc\1-quality\noise_iq3/summary.md
