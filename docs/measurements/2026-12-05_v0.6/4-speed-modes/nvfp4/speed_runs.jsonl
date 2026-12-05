@@ -1,0 +1,12 @@
+{"ctx":32768,"decode_tok_s":45.7319578494261,"host_weights_gib":1.8821382522583008,"kv":"mix","label":"bench","prefill_tok_s":808.8744047840992,"vram_gib":15.157917022705078,"run":1}
+{"ctx":32768,"decode_tok_s":45.74094124779787,"host_weights_gib":1.8821382522583008,"kv":"mix","label":"bench","prefill_tok_s":813.6203664552288,"vram_gib":15.072620391845703,"run":2}
+{"ctx":32768,"decode_tok_s":45.744602949890755,"host_weights_gib":1.8821382522583008,"kv":"mix","label":"bench","prefill_tok_s":812.6910194676105,"vram_gib":15.072620391845703,"run":3}
+{"ctx":131072,"decode_tok_s":35.35655023045703,"host_weights_gib":2.594052314758301,"kv":"mix","label":"bench","prefill_tok_s":609.6745633538984,"vram_gib":15.228870391845703,"run":1}
+{"ctx":131072,"decode_tok_s":35.35285993312896,"host_weights_gib":2.594052314758301,"kv":"mix","label":"bench","prefill_tok_s":609.8064859101958,"vram_gib":15.228870391845703,"run":2}
+{"ctx":131072,"decode_tok_s":35.3545775491196,"host_weights_gib":2.594052314758301,"kv":"mix","label":"bench","prefill_tok_s":609.7591719138472,"vram_gib":15.228870391845703,"run":3}
+{"ctx":32768,"decode_tok_s":44.7519994529068,"host_weights_gib":1.8821382522583008,"kv":"q8","label":"bench","prefill_tok_s":811.9021263978834,"vram_gib":15.197620391845703,"run":1}
+{"ctx":32768,"decode_tok_s":44.752565860393254,"host_weights_gib":1.8821382522583008,"kv":"q8","label":"bench","prefill_tok_s":811.4348625109084,"vram_gib":15.197620391845703,"run":2}
+{"ctx":32768,"decode_tok_s":44.75623690399291,"host_weights_gib":1.8821382522583008,"kv":"q8","label":"bench","prefill_tok_s":810.6444162718352,"vram_gib":15.197620391845703,"run":3}
+{"ctx":131072,"decode_tok_s":27.972748074677273,"host_weights_gib":3.661923408508301,"kv":"q8","label":"bench","prefill_tok_s":485.2918279500116,"vram_gib":15.010120391845703,"run":1}
+{"ctx":131072,"decode_tok_s":27.965848106292594,"host_weights_gib":3.661923408508301,"kv":"q8","label":"bench","prefill_tok_s":485.0722118817863,"vram_gib":15.010120391845703,"run":2}
+{"ctx":131072,"decode_tok_s":27.961440998104607,"host_weights_gib":3.661923408508301,"kv":"q8","label":"bench","prefill_tok_s":485.0791387803448,"vram_gib":15.010120391845703,"run":3}
