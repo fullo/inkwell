@@ -1,0 +1,29 @@
+kernels compiled in 682.16ms
+uploaded 10.61 GiB of weights in 4.02s
+KV cache of the global-attention layers: F16
+prefill chunk: 2048 tokens
+VRAM: 1.85 GiB free of 15.90 GiB
+readbw 144 CTAs: 423.1 GB/s
+readbw 288 CTAs: 425.8 GB/s
+readbw 576 CTAs: 425.7 GB/s
+readbw 1152 CTAs: 428.7 GB/s
+graph node overhead: 0.45 us per tiny kernel
+blk0.gate_up IQ2_XXS 2304x2304                       67.7 us   161.7 GB/s
+blk0.down NVFP4 2304x1152                            51.2 us   233.2 GB/s
+blk0.q Q6_K 3072x2304                                18.8 us   309.1 GB/s
+blk0.k Q8_0 1024x2304                                11.9 us   210.5 GB/s
+blk0.gate Q8_0 3072x2304                             21.0 us   358.6 GB/s
+blk0.o Q8_0 2304x3072                                19.7 us   382.4 GB/s
+blk0.rel Q8_0 384x2304                                9.9 us    94.8 GB/s
+blk0.sink BF16 24x2304                               10.3 us    10.7 GB/s
+blk0.router F32 128x2304                             10.7 us   110.1 GB/s
+blk1.gate_up IQ2_S 2304x2304                         61.5 us   221.3 GB/s
+blk1.down NVFP4 2304x1152                            51.3 us   233.0 GB/s
+blk4.gate_up IQ2_XS 2304x2304                        59.5 us   206.2 GB/s
+blk4.down NVFP4 2304x1152                            51.3 us   232.6 GB/s
+blk9.gate_up IQ3_XXS 2304x2304                       68.9 us   235.9 GB/s
+blk9.down NVFP4 2304x1152                            51.3 us   232.9 GB/s
+blk20.gate_up IQ3_XXS 2304x2304                      69.0 us   235.6 GB/s
+blk20.down IQ4_NL 2304x1152                          49.2 us   242.8 GB/s
+lm_head                                            1117.7 us   284.9 GB/s
+VRAM released: 14.81 GiB free

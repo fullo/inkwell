@@ -1,0 +1,23 @@
+kernels compiled in 704.39ms
+uploaded 10.61 GiB of weights in 4.11s
+KV cache of the global-attention layers: F16
+prefill chunk: 2048 tokens
+VRAM: 1.78 GiB free of 15.90 GiB
+step 0: KL 0.01403 argmax gpu 150102 cpu 150102
+step 1: KL 0.00137 argmax gpu 166839 cpu 166839
+step 2: KL 0.00052 argmax gpu 149878 cpu 149878
+step 3: KL 0.01192 argmax gpu 220 cpu 220
+step 4: KL 0.01582 argmax gpu 32329 cpu 32248
+step 5: KL 0.00791 argmax gpu 220 cpu 220
+step 6: KL 0.04127 argmax gpu 34414 cpu 34414
+step 7: KL 0.00795 argmax gpu 150180 cpu 150180
+step 8: KL 0.00442 argmax gpu 149933 cpu 149933
+step 9: KL 0.00406 argmax gpu 153282 cpu 153282
+step 10: KL 0.00020 argmax gpu 149882 cpu 149882
+step 11: KL 0.00341 argmax gpu 151817 cpu 151817
+step 12: KL 0.00044 argmax gpu 149876 cpu 149876
+step 13: KL 0.00564 argmax gpu 161410 cpu 161410
+step 14: KL 0.00015 argmax gpu 4098 cpu 4098
+step 15: KL 0.00158 argmax gpu 149920 cpu 149920
+step 16: KL 0.00059 argmax gpu 149878 cpu 149878
+VRAM released: 14.81 GiB free

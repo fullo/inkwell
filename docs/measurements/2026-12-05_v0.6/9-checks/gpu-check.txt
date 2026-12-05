@@ -1,0 +1,47 @@
+kernels compiled in 725.52ms
+uploaded 10.61 GiB of weights in 3.93s
+KV cache of the global-attention layers: F16
+prefill chunk: 2048 tokens
+VRAM: 1.85 GiB free of 15.90 GiB
+pos   0 tok    371: max|dlogit| 0.0702  KL 0.00003  p_top cpu 0.1560 gpu 0.1568  argmax gpu 220 cpu 220
+pos   1 tok 157021: max|dlogit| 0.0893  KL 0.00012  p_top cpu 0.2044 gpu 0.2078  argmax gpu 149880 cpu 149880
+pos   2 tok 161319: max|dlogit| 0.2457  KL 0.00003  p_top cpu 0.9499 gpu 0.9505  argmax gpu 220 cpu 220
+pos   3 tok    220: max|dlogit| 0.3318  KL 0.00001  p_top cpu 0.9959 gpu 0.9960  argmax gpu 32329 cpu 32329
+pos   4 tok  32329: max|dlogit| 0.4997  KL 0.00164  p_top cpu 0.7438 gpu 0.7207  argmax gpu 160581 cpu 160581
+pos   5 tok 160581: max|dlogit| 0.4993  KL 0.00000  p_top cpu 0.8692 gpu 0.8688  argmax gpu 82 cpu 82
+pos   6 tok     82: max|dlogit| 1.1715  KL 0.00011  p_top cpu 0.9745 gpu 0.9731  argmax gpu 150053 cpu 150053
+pos   7 tok 150053: max|dlogit| 0.4123  KL 0.00025  p_top cpu 0.9184 gpu 0.9224  argmax gpu 149876 cpu 149876
+pos   8 tok 149876: max|dlogit| 1.3253  KL 0.00112  p_top cpu 0.9340 gpu 0.9385  argmax gpu 161703 cpu 161703
+pos   9 tok 161703: max|dlogit| 0.4511  KL 0.00008  p_top cpu 0.9590 gpu 0.9599  argmax gpu 153350 cpu 153350
+pos  10 tok 153350: max|dlogit| 1.1868  KL 0.00204  p_top cpu 0.6128 gpu 0.6093  argmax gpu 13 cpu 13
+pos  11 tok     13: max|dlogit| 0.4633  KL 0.00121  p_top cpu 0.4256 gpu 0.4169  argmax gpu 68014 cpu 68014
+pos  12 tok 159071: max|dlogit| 0.5414  KL 0.00096  p_top cpu 0.4292 gpu 0.4256  argmax gpu 152102 cpu 152102
+pos  13 tok 152102: max|dlogit| 0.5299  KL 0.00004  p_top cpu 0.9870 gpu 0.9868  argmax gpu 149878 cpu 149878
+pos  14 tok 149878: max|dlogit| 0.9497  KL 0.00022  p_top cpu 0.9705 gpu 0.9711  argmax gpu 150038 cpu 150038
+pos  15 tok 150038: max|dlogit| 0.8249  KL 0.00179  p_top cpu 0.5509 gpu 0.5661  argmax gpu 11 cpu 11
+pos  16 tok     11: max|dlogit| 0.9530  KL 0.00226  p_top cpu 0.2410 gpu 0.2464  argmax gpu 150102 cpu 150102
+pos  17 tok 149881: max|dlogit| 1.0622  KL 0.00066  p_top cpu 0.8885 gpu 0.8799  argmax gpu 149878 cpu 149878
+pos  18 tok 149878: max|dlogit| 0.8056  KL 0.00725  p_top cpu 0.3253 gpu 0.3587  argmax gpu 150812 cpu 150812
+pos  19 tok 150739: max|dlogit| 0.7268  KL 0.00165  p_top cpu 0.4039 gpu 0.4027  argmax gpu 157269 cpu 157269
+pos  20 tok 156863: max|dlogit| 0.5409  KL 0.00177  p_top cpu 0.4985 gpu 0.5029  argmax gpu 11 cpu 11
+pos  21 tok 149910: max|dlogit| 0.7035  KL 0.00078  p_top cpu 0.9091 gpu 0.8976  argmax gpu 149876 cpu 149876
+pos  22 tok 149876: max|dlogit| 1.7565  KL 0.06397  p_top cpu 0.4257 gpu 0.3989  argmax gpu 158897 cpu 151333
+pos  23 tok 151333: max|dlogit| 0.8294  KL 0.00046  p_top cpu 0.9229 gpu 0.9213  argmax gpu 11 cpu 11
+pos  24 tok     11: max|dlogit| 1.4404  KL 0.00589  p_top cpu 0.5354 gpu 0.5673  argmax gpu 150102 cpu 150102
+pos  25 tok 150102: max|dlogit| 0.7956  KL 0.00092  p_top cpu 0.7395 gpu 0.7437  argmax gpu 166839 cpu 166839
+pos  26 tok 166839: max|dlogit| 0.8357  KL 0.00073  p_top cpu 0.8581 gpu 0.8649  argmax gpu 149878 cpu 149878
+pos  27 tok 149878: max|dlogit| 1.6282  KL 0.01085  p_top cpu 0.3065 gpu 0.3231  argmax gpu 220 cpu 220
+pos  28 tok    220: max|dlogit| 1.4854  KL 0.02454  p_top cpu 0.2673 gpu 0.2965  argmax gpu 32329 cpu 32248
+pos  29 tok  32248: max|dlogit| 1.2684  KL 0.00858  p_top cpu 0.4140 gpu 0.4171  argmax gpu 220 cpu 220
+pos  30 tok    220: max|dlogit| 1.0825  KL 0.03106  p_top cpu 0.4975 gpu 0.5503  argmax gpu 34414 cpu 34414
+pos  31 tok  34414: max|dlogit| 0.9955  KL 0.00467  p_top cpu 0.5541 gpu 0.5130  argmax gpu 150180 cpu 150180
+pos  32 tok 150180: max|dlogit| 0.9255  KL 0.00612  p_top cpu 0.3068 gpu 0.3344  argmax gpu 149933 cpu 149933
+pos  33 tok 149933: max|dlogit| 0.9009  KL 0.00729  p_top cpu 0.4227 gpu 0.4104  argmax gpu 153282 cpu 153282
+pos  34 tok 153282: max|dlogit| 1.4597  KL 0.00006  p_top cpu 0.9946 gpu 0.9942  argmax gpu 149882 cpu 149882
+pos  35 tok 149882: max|dlogit| 0.9599  KL 0.00193  p_top cpu 0.5723 gpu 0.5625  argmax gpu 151817 cpu 151817
+pos  36 tok 151817: max|dlogit| 0.7023  KL 0.00025  p_top cpu 0.5963 gpu 0.5929  argmax gpu 149876 cpu 149876
+pos  37 tok 149876: max|dlogit| 1.1026  KL 0.00207  p_top cpu 0.6574 gpu 0.6730  argmax gpu 161410 cpu 161410
+pos  38 tok 161410: max|dlogit| 0.8696  KL 0.00011  p_top cpu 0.9965 gpu 0.9956  argmax gpu 4098 cpu 4098
+pos  39 tok   4098: max|dlogit| 1.2060  KL 0.00240  p_top cpu 0.8118 gpu 0.8370  argmax gpu 149920 cpu 149920
+pos  40 tok 149920: max|dlogit| 0.9629  KL 0.00212  p_top cpu 0.6602 gpu 0.6383  argmax gpu 149878 cpu 149878
+VRAM released: 14.81 GiB free
