@@ -36,13 +36,14 @@ The scripts are in [scripts/](scripts/):
   - **Inputs:** the four generation speeds of A (45.1, 38.7, 32.0 and 27.3 tok/s with 1.42, 2.14, 3.20 and 4.27 GiB in RAM).
   - **Fit:** least squares on the time per token, `t(h) = a + b·h`, with a = 14.98 ms and b = 5.08 ms per GiB. The residuals are under 0.04 ms.
   - **Result:** 1/a = 66.8 tok/s. G later measured hybrid A, with every weight in VRAM, at 66.80 tok/s (fewer expert bytes, not the same weights).
-- **About 62–63 tok/s with the experts in RAM chosen by frequency** (precise mode, KV q8, 32K, same RAM as today).
-  - **Model:** the PCIe cost per token is proportional to the share s of expert choices that fall on weights in RAM: `t = a + (t0 − a)·s/s0`.
+- **About 61 tok/s with the experts in RAM chosen by frequency** (precise mode, KV q8, 32K, same RAM as today).
+  - **Model:** the PCIe cost per token is proportional to the expert bytes read over PCIe per token: `t = a + (t0 − a)·s/(s0·f)`.
   - **Inputs:**
     - t0 = 1/45.1 s is today's time per token (4 expert tensors in RAM).
-    - s0 = 4/48 is today's share. Assumption: the 4 tensors are the gate_up tensors of 4 layers outside the loop, each visited once out of 48 visits.
-    - s = 1.01% is the share measured in F for a cold set of 338 experts (11%, ≈1.41 GiB), reference "all other requests", generation.
-  - **Result:** 63.1 tok/s. With the reading share (1.18%) it is 62.5; with the worst request (2.52%) it is 58.3.
+    - s0 = 4/48 is today's share of expert choices on weights in RAM. Assumption: the 4 tensors are the gate_up tensors of 4 layers outside the loop, each visited once out of 48 visits.
+    - f = 0.67: today a choice on those layers reads only the gate_up tensor over PCIe, 364.5 of 546.7 MiB per layer (`G-hybrid/tensor_table.md`). In whole-expert units today's share is s0·f = 5.6%.
+    - s = 1.01% is the share measured in F for a cold set of 338 whole experts (11%, ≈1.41 GiB), reference "all other requests", generation. Each of these choices reads the whole expert.
+  - **Result:** 61.4 tok/s. With the reading share (1.18%) it is 60.6; with the worst request (2.52%) it is 54.8.
   - **Not in the model:** the cost of reading single experts instead of whole tensors over PCIe, and any change in the engine's kernels.
 
 ## Limits of measurement F
