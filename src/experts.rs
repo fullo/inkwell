@@ -68,24 +68,43 @@ fn parse(text: &str, n_phys: usize, n_expert: usize) -> Result<Option<Vec<Vec<f6
     Ok(Some(out))
 }
 
-/// Chooses the experts to move to host memory: at least `bytes` of them, the least used first.
-/// `expert_size[il]` is the size of one expert of layer `il` (0 for layers without experts).
-/// Moving expert (il, e) costs, per generated token, its pick frequency times its size in PCIe traffic and frees its
-/// size in VRAM: the ratio is the pick frequency alone, so the least picked experts go first, whatever the layer.
+/// Chooses the experts to move to host memory: at least `bytes` of them, the cheapest first.
+/// `expert_size[il]` is the size of one expert of layer `il` (0 for layers without experts), `visits[il]` how many
+/// times a token goes through layer `il` (3 for the looped layers), `chunk` the prompt chunk of the prefill.
+///
+/// Every byte in host memory is read over PCIe each time it is used, so the cost of an expert per byte is how many
+/// times it is read per token:
+/// - generating, once per pick: its share of the picks in the profile times the picks per token (visits x k);
+/// - reading the prompt, a chunk of `chunk` tokens touches nearly every expert of every visit once, whatever the
+///   profile: visits / chunk. That is why the looped layers cost 3 times more there (measured 8/12: experts spread
+///   over all layers made the prompt reading 5-15% slower than whole layers outside the loop).
+/// `prefill_weight` scales the second term (1: a prompt token counts as much as a generated one).
 /// Returns [layer][expert] = true for the experts in host memory.
-pub fn choose_cold(p: &Profile, expert_size: &[usize], bytes: usize) -> Vec<Vec<bool>> {
+pub fn choose_cold(
+    p: &Profile,
+    expert_size: &[usize],
+    visits: &[usize],
+    k: usize,
+    chunk: usize,
+    prefill_weight: f64,
+    bytes: usize,
+) -> Vec<Vec<bool>> {
     let n_expert = p.decode.first().map_or(0, Vec::len);
     let mut cold = vec![vec![false; n_expert]; p.decode.len()];
+    let total: f64 = p.decode.iter().flatten().sum();
+    let picks_per_token: f64 = visits.iter().sum::<usize>() as f64 * k as f64;
     let mut cands: Vec<(f64, usize, usize)> = Vec::new();
     for (il, row) in p.decode.iter().enumerate() {
         if expert_size.get(il).copied().unwrap_or(0) == 0 {
             continue;
         }
+        let pre = prefill_weight * visits.get(il).copied().unwrap_or(1) as f64 / chunk.max(1) as f64;
         for (e, &f) in row.iter().enumerate() {
-            cands.push((f, il, e));
+            let dec = if total > 0.0 { f / total * picks_per_token } else { 0.0 };
+            cands.push((dec + pre, il, e));
         }
     }
-    // least used first; on a tie, the larger expert (frees more VRAM for the same traffic)
+    // cheapest first; on a tie, the larger expert (frees more VRAM for the same traffic)
     cands.sort_by(|a, b| a.0.total_cmp(&b.0).then(expert_size[b.1].cmp(&expert_size[a.1])).then((a.1, a.2).cmp(&(b.1, b.2))));
     let mut moved = 0usize;
     for (_, il, e) in cands {
@@ -105,14 +124,26 @@ mod tests {
     #[test]
     fn least_used_first_across_layers() {
         let p = Profile { decode: vec![vec![5.0, 1.0, 3.0], vec![0.5, 9.0, 2.0]], source: String::new() };
-        let cold = choose_cold(&p, &[10, 10], 25);
+        let cold = choose_cold(&p, &[10, 10], &[1, 1], 8, 512, 0.0, 25);
         assert_eq!(cold, vec![vec![false, true, false], vec![true, false, true]]);
     }
 
     #[test]
     fn layers_without_experts_are_skipped() {
         let p = Profile { decode: vec![vec![0.0, 0.0], vec![1.0, 2.0]], source: String::new() };
-        let cold = choose_cold(&p, &[0, 10], 10);
+        let cold = choose_cold(&p, &[0, 10], &[1, 1], 8, 512, 1.0, 10);
+        assert_eq!(cold, vec![vec![false, false], vec![true, false]]);
+    }
+
+    #[test]
+    fn prompt_reading_favours_layers_visited_once() {
+        // same picks everywhere: the looped layer (3 visits) is read 3 times per prompt chunk, so it stays in VRAM
+        let p = Profile { decode: vec![vec![1.0, 1.0], vec![1.0, 1.0]], source: String::new() };
+        let cold = choose_cold(&p, &[10, 10], &[1, 3], 8, 512, 1.0, 20);
+        assert_eq!(cold, vec![vec![true, true], vec![false, false]]);
+        // a much rarer expert in the looped layer still goes first
+        let p = Profile { decode: vec![vec![100.0, 100.0], vec![0.0, 100.0]], source: String::new() };
+        let cold = choose_cold(&p, &[10, 10], &[1, 3], 8, 512, 1.0, 10);
         assert_eq!(cold, vec![vec![false, false], vec![true, false]]);
     }
 
