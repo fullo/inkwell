@@ -1,0 +1,10 @@
+max_draft 0: 1500 token in 19.94s = 75.2 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 44.13s = 34.0 tok/s | verify 273 drafted 2175 accepted 766 (35%) steps 461
+identical prefix: 29 / 1500 tokens
+--- output (speculative):
+<|message_model|><|content_thinking|>The user wants me to rewrite the file replacing every comment with its Italian translation, without changing the code. I need to translate comments only, keeping code identical.
+
+Let me go through the file and translate comments:
+
+1. `//! KV cache on disk: the state after a long prompt is saved, and a later prompt that starts with the same tokens` → `//! Cache KV su disco: lo stato dopo un lungo prompt viene salvato, e un prompt successivo che inizia con gli stessi token`
+2. `//! reloads it in a few seconds instead of prefilling again (books, documentation,

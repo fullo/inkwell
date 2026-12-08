@@ -1,0 +1,31 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "//! KV cache on disk: the state after a long prompt is saved, and a later prompt that starts with the same tokens\n//! reloads it in a few seconds instead of prefilling again (books, documentation, codebases sent at every\n//! session start).\n//!\n//! A file holds the tokens, the position-indexed KV rows [0, lmax) of the full-attention layers (shared by every\n//! checkpoint) and one or more checkpoints: the state that is not indexed by position (the sliding-window rings,\n//! the 8-bit recent ring of the mixed KV, the convolution states) captured at a position.\n\nuse super::*;\nuse serde_json::{Value, json};\nuse std::io::{Read, Seek, SeekFrom, Write};\nuse std::path::{Path, PathBuf};\n\n// Magic bytes that identify a file as an INKV cache (version 1).\nconst MAGIC: &[u8; 8] = b\"INKV0001\";\n\n// A checkpoint: the non-positional state captured at `pos`, stored as raw bytes.\npub struct Ckpt {\n    pub pos: usize,\n    pub data: Vec<u8>,\n}\n\n/// One file of the cache, as indexed at startup (tokens kept in memory for prefix matching).\npub struct Entry {\n    pub path: PathBuf,\n    pub tokens: Vec<u32>,\n    pub lmax: usize,\n    pub ckpts: Vec<(usize, u64, usize)>, // (position, offset, length)\n    pub rows_off: u64,\n}\n\nimpl Engine {\n    /// Identifies the layout of the saved state: files only load into an engine with the same one.\n    pub fn kv_signature(&self, model_id: &str) -> String {\n        // Serialize the row sizes of every slot, joined by dots, to detect layout changes.\n        let rows: Vec<String> = self.slot",
+    "reasoning_content": "The user wants me to rewrite this Rust file adding comments explaining the code, without changing the code. Respond only with the file.\n\nI need to add comments while keeping the code identical. Let me carefully go through the file and add comments.\n\nThe file is in Italian context? The user wrote in Italian. Comments could be in Italian or English. The original comments are in English. I'll keep comments in English (matching the existing style) — or maybe Italian since the user speaks Italian? The instruction says \"Rispondi solo con il file\" (respond only with the file). The existing comments are English. I'll add comments in English to match, or Italian? The user is Italian-speaking. Hmm. The existing file comments are English. Adding comments in Italian might be more helpful for the user. But the codebase is English. I'll use Italian comments since the user asked in Italian? Actually, safer to match the existing file's language (English) — but the user asked in Italian, so Italian comments could be appreciated. The request: \"Riscrivi questo file Rust aggiungendo commenti che spiegano il codice\" — add comments explaining the code. I'll write comments in Italian since the user communicates in Italian. Hmm, but the file's existing comments are English. Mixed. I think Italian comments are fine and helpful. Actually, let me just do Italian comments — the user is Italian.\n\nLet me write the file with comments, keeping code identical.\n\nI must be careful not to change any code. Only add comments. Let me produce it.",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1796750331,
+ "id": "chatcmpl-86d82f515e4c0981",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 43.97500394813082,
+  "prompt_per_second": 696.2239739286472
+ },
+ "usage": {
+  "completion_tokens": 800,
+  "inkwell_checkpoints": [],
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 3629,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "total_tokens": 4429
+ }
+}

@@ -1,0 +1,3 @@
+tokens 32767  ppl 2.7249  mean nll 1.00245  (797 tok/s)
+ppl per segment: [0k-4k] 5.486 [4k-8k] 3.736 [8k-12k] 3.332 [12k-16k] 1.862 [16k-20k] 1.637 [20k-24k] 4.815 [24k-28k] 1.966 [28k-32k] 1.539 [32k-32k] 12.233
+vs reference: top-1 agreement 0.9728  mean dNLL +0.00155  agreement per segment: 0.9705 0.9768 0.9814 0.9810 0.9927 0.9094 0.9839 0.9871

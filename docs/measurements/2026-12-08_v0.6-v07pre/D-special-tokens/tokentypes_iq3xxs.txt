@@ -1,0 +1,10 @@
+n_tokens 200058
+counts by type {1: 199998, 3: 60}
+type 3: 60 tokens id range 199998..200057
+  runs: [[199998, 200057]] 
+  first: [(199998, '<|unused|>'), (199999, '<|endoftext|>'), (200000, '<|message_user|>'), (200001, '<|message_model|>'), (200002, '<|message_system|>'), (200003, '<|message_tool|>'), (200004, '<|content_text|>'), (200005, '<|content_image|>'), (200006, '<|content_model_end_sampling|>'), (200007, '<|unused_200007|>'), (200008, '<|content_thinking|>'), (200009, '<|unused_200009|>')]
+  last: [(200052, '<|unused_200052|>'), (200053, '<|unused_200053|>'), (200054, '<|unused_200054|>'), (200055, '<|unused_200055|>'), (200056, '<|unused_200056|>'), (200057, '<|content_invoke_tool_text|>')]
+type 4: 0 tokens 
+  runs: [] 
+  first: []
+  last: []

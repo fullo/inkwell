@@ -1,0 +1,12 @@
+max_draft 0: 1500 token in 19.95s = 75.2 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 38.91s = 38.5 tok/s | verify 248 drafted 1958 accepted 921 (47%) steps 331
+max_draft 0: 1500 token in 19.93s = 75.2 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 43.55s = 34.4 tok/s | verify 268 drafted 2134 accepted 747 (35%) steps 484
+max_draft 0: 1500 token in 19.94s = 75.2 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 44.13s = 34.0 tok/s | verify 273 drafted 2175 accepted 766 (35%) steps 461
+max_draft 0: 1500 token in 19.74s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 34.77s = 43.1 tok/s | verify 219 drafted 1744 accepted 956 (55%) steps 325
+max_draft 0: 1500 token in 19.73s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 38.44s = 39.0 tok/s | verify 244 drafted 1934 accepted 890 (46%) steps 366
+max_draft 0: 1500 token in 19.74s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 35.14s = 42.7 tok/s | verify 217 drafted 1726 accepted 894 (52%) steps 389

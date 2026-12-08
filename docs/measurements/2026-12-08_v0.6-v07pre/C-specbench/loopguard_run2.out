@@ -1,0 +1,8 @@
+max_draft 0: 1500 token in 19.73s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 38.44s = 39.0 tok/s | verify 244 drafted 1934 accepted 890 (46%) steps 366
+identical prefix: 33 / 1500 tokens
+--- output (speculative):
+<|message_model|><|content_thinking|>The user wants me to rewrite the file replacing every comment with its Italian translation, without changing the code. Need answer only with the file. Need translate comments: doc comments and inline comments. Keep code identical. Need be careful: comments include `//!`, `///`, `//`. Translate to Italian. No code changes. Need produce full file.
+
+Let's translate:
+- `//! Loop guard: stops a generation that keeps repeating itself (in the thinking, or with twice the repeats in the answer).` -> `//! Guardia di ciclo: interrompe una generazione che continua a ri
