@@ -788,7 +788,7 @@ impl Engine {
             if let Some(p) = profile.filter(|_| need > target) {
                 let visits: Vec<usize> =
                     (0..cfg.n_phys).map(|il| if il >= cfg.core_start && il < cfg.core_end { cfg.n_passes } else { 1 }).collect();
-                let pw: f64 = std::env::var("INKWELL_EXPERT_PREFILL_WEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(1.0);
+                let pw: f64 = std::env::var("INKWELL_EXPERT_PREFILL_WEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
                 cold = crate::experts::choose_cold(&p, &one_expert, &visits, cfg.n_expert_used, pt, pw, need - target);
                 let n: usize = cold.iter().map(|l| l.iter().filter(|&&c| c).count()).sum();
                 let bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();

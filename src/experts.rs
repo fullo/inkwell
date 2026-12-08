@@ -78,7 +78,8 @@ fn parse(text: &str, n_phys: usize, n_expert: usize) -> Result<Option<Vec<Vec<f6
 /// - reading the prompt, a chunk of `chunk` tokens touches nearly every expert of every visit once, whatever the
 ///   profile: visits / chunk. That is why the looped layers cost 3 times more there (measured 8/12: experts spread
 ///   over all layers made the prompt reading 5-15% slower than whole layers outside the loop).
-/// `prefill_weight` scales the second term (1: a prompt token counts as much as a generated one).
+/// `prefill_weight` scales the second term (1: a prompt token counts as much as a generated one). The default, 4, is
+/// the best of 0/1/4 measured on 8/12 (docs/measurements/2026-12-08_v0.7-hot-experts, section H2).
 /// Returns [layer][expert] = true for the experts in host memory.
 pub fn choose_cold(
     p: &Profile,
