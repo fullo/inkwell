@@ -43,6 +43,7 @@ inkwell.exe serve --mode precise --port 8099 --model <Unsloth cache>\Inkling-2-M
 
 ## Reading
 - **A cold set from all tasks cuts slow reads by about 10×.** Built from all other requests (reference 4, budget 11% = 338 experts, about the same RAM as today's 1.78 GiB), it gets on average **1.01%** of the choices in generation and **1.18%** in reading, against 10.42% today. Worst request: 2.52% in generation (strumenti-3) and 2.85% in reading (corso-4).
+  - *Note added after the measurement:* the 10× compares shares of expert choices, not bytes. Today a choice on a layer with experts in RAM reads only 67% of that expert's bytes over PCIe (one tensor of two: gate_up is 364.5 of 546.7 MiB per layer, see `G-hybrid/tensor_table.md`), so in whole-expert units today's share is 10.42% × 0.67 = 7.0%. Against the 1.01% of the single profile, the bytes read over PCIe drop by about 7×, not 10×.
 - **Per-task profiles gain little more.** A profile from the same task (reference 2) gives 0.55% / 0.41%. A cold set from the *other* tasks only (reference 3) gives 1.39% / 1.59%, worst 3.27% / 4.15%. One general profile already holds most of the gain, and it must include every kind of task: corso and strumenti are the categories that differ most from the rest.
 - **Tasks fall into two groups.**
   - Code: rust, cuda, typescript, strumenti.
