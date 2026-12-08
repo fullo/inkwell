@@ -41,7 +41,7 @@ struct Static {
     visits: Vec<(usize, usize, usize, bool)>,
     expert_bytes: Vec<usize>,
     host_expert_bytes: Vec<usize>,
-    host_experts: Vec<Vec<bool>>,
+    host_experts: Vec<Vec<usize>>,
     layer_dense_bytes: Vec<usize>,
     head_bytes: usize,
     vram_used: usize,
@@ -232,9 +232,7 @@ pub fn token(fed: u32, pos: usize, tr: Option<&crate::gpu::TokenTrace>, tok: &cr
                     c.hist_dec[i] += 1;
                     c.total_dec[i] += 1;
                 }
-                if c.st.host_experts.get(layer).and_then(|h| h.get(e as usize)).copied().unwrap_or(false) {
-                    pcie += c.st.expert_bytes.get(layer).copied().unwrap_or(0);
-                }
+                pcie += c.st.host_experts.get(layer).and_then(|h| h.get(e as usize)).copied().unwrap_or(0);
             }
         }
     }

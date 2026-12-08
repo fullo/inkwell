@@ -427,8 +427,8 @@ pub struct Engine {
     /// per physical layer: bytes of one expert (gate+up and down), and the part of them kept in pinned host memory
     pub expert_bytes: Vec<usize>,
     pub host_expert_bytes: Vec<usize>,
-    /// per physical layer and expert: in pinned host memory (read over PCIe)?
-    pub host_experts: Vec<Vec<bool>>,
+    /// per physical layer and expert: bytes of it in pinned host memory (read over PCIe when it is picked)
+    pub host_experts: Vec<Vec<usize>>,
     /// KV cache type and the VRAM reserved for it (and the attention buffers) at load
     pub kv_desc: String,
     pub kv_reserve: usize,
@@ -831,28 +831,30 @@ impl Engine {
             set
         };
         let expert_bytes = one_expert.clone();
-        // per layer and expert: in host memory?
-        let host_experts: Vec<Vec<bool>> = (0..cfg.n_phys)
+        // per layer and expert: bytes of it in host memory. Split experts: all of it or nothing; whole tensors: the
+        // part of every expert in the tensors moved (e.g. only ffn_gate_up_exps of a layer)
+        let host_experts: Vec<Vec<usize>> = (0..cfg.n_phys)
             .map(|il| {
                 if let Some(c) = cold.get(il) {
-                    c.clone()
+                    c.iter().map(|&x| if x { one_expert[il] } else { 0 }).collect()
                 } else {
-                    let whole = g.tensors.values().any(|t| {
-                        t.name.contains("_exps.weight")
-                            && host_set.contains(&t.name)
-                            && t.name.split('.').nth(1).and_then(|x| x.parse::<usize>().ok()) == Some(il)
-                    });
-                    vec![whole; cfg.n_expert]
+                    let part: usize = g
+                        .tensors
+                        .values()
+                        .filter(|t| {
+                            t.name.contains("_exps.weight")
+                                && host_set.contains(&t.name)
+                                && t.name.split('.').nth(1).and_then(|x| x.parse::<usize>().ok()) == Some(il)
+                        })
+                        .map(|t| t.size / cfg.n_expert)
+                        .sum();
+                    vec![part; cfg.n_expert]
                 }
             })
             .collect();
-        // per layer: bytes in host memory of one expert, averaged over the experts (all of them for whole tensors)
-        let host_expert_bytes: Vec<usize> = (0..cfg.n_phys)
-            .map(|il| {
-                let n = host_experts[il].iter().filter(|&&c| c).count();
-                expert_bytes[il] * n / cfg.n_expert.max(1)
-            })
-            .collect();
+        // per layer: bytes in host memory per expert, averaged over the 128 (what a uniform pick would read)
+        let host_expert_bytes: Vec<usize> =
+            host_experts.iter().map(|l| l.iter().sum::<usize>() / cfg.n_expert.max(1)).collect();
         let cold_ref = &cold;
         let mut layer_dense_bytes = vec![0usize; cfg.n_phys];
         let mut head_bytes = 0usize;
