@@ -189,7 +189,7 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
     if (n0 >= cnt) return;
     int nn = min(BN, cnt - n0);
     if (threadIdx.x < BN) arow[threadIdx.x] = threadIdx.x < nn ? (alist ? alist[base + n0 + threadIdx.x] : n0 + threadIdx.x) : -1;
-    const u8* Wm = W + (long long)(alist ? e : 0) * mat_stride;
+    const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
     const int tr = threadIdx.x >> 4, tc = threadIdx.x & 15;  // 16 x 16 threads
     constexpr int CN = BN / 16;
     float acc[8][CN];

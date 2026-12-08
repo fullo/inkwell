@@ -82,7 +82,7 @@ __device__ void gemmq2_impl(const u8* __restrict__ W, long long mat_stride, int 
     const int wm = warp >> 1, wn = warp & 1;  // warp tile: rows wm*32.., tokens wn*(G2_BN/2)..
     constexpr int NJ = G2_BN / 16;            // 8-token MMA tiles per warp
     for (int i = tid; i < G2_BN; i += 128) arow[i] = i < nn ? (alist ? alist[base + n0 + i] : n0 + i) : -1;
-    const u8* Wm = W + (long long)(alist ? e : 0) * mat_stride;
+    const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
     float acc[2][NJ][4];
 #pragma unroll
     for (int i = 0; i < 2; ++i)

@@ -239,12 +239,22 @@ function buildPath() {
     m.visits.forEach((v, i) => {
       if (!f(v)) return;
       const d = document.createElement("div"); d.className = "visit";
-      const ram = (m.host_expert_bytes[v.layer] || 0) > 0;
-      d.innerHTML = `<div class="box${v.attn === "global" ? " global" : ""}${ram ? " ram" : ""}" id="vb${i}" title="${visitLabel(v)} · attenzione ${v.attn === "global" ? "globale" : "a finestra"}${ram ? " · esperti in RAM" : ""}">${v.layer}</div><div class="ex" id="vx${i}"></div>`;
+      const ram = (m.host_expert_bytes[v.layer] || 0) > 0, nram = coldCount(m, v.layer);
+      d.innerHTML = `<div class="box${v.attn === "global" ? " global" : ""}${ram ? " ram" : ""}" id="vb${i}" title="${visitLabel(v)} · attenzione ${v.attn === "global" ? "globale" : "a finestra"}${ram ? ` · ${nram === m.n_expert ? "esperti" : nram + " esperti su " + m.n_expert} in RAM` : ""}">${v.layer}</div><div class="ex" id="vx${i}"></div>`;
       g.querySelector(".visits").appendChild(d);
     });
     p.appendChild(g);
   });
+}
+
+// experts in RAM: one by one (host_experts, least used ones) or whole layers (older servers: host_expert_bytes)
+function isCold(m, layer, e) {
+  const h = m.host_experts && m.host_experts[layer];
+  return h ? !!h[e] : (m.host_expert_bytes[layer] || 0) > 0;
+}
+function coldCount(m, layer) {
+  const h = m.host_experts && m.host_experts[layer];
+  return h ? h.filter(Boolean).length : ((m.host_expert_bytes[layer] || 0) > 0 ? m.n_expert : 0);
 }
 
 let sweep = 0;
@@ -287,6 +297,7 @@ function drawMap() {
       const a = mx ? (lg ? Math.log1p(x) / Math.log1p(mx) : x / mx) : 0;
       g.fillStyle = x ? `rgba(${heat},${0.08 + 0.92 * a})` : line;
       g.fillRect(padL + e * cell, v * cell, cell - 1, cell - 1);
+      if (isCold(m, vis.layer, e)) { g.fillStyle = ram; g.fillRect(padL + e * cell, v * cell + cell - 2, cell - 1, 1); }
     }
     if (vis.pass > 0 && vis.layer === 6) { g.fillStyle = cs.getPropertyValue("--fg"); g.fillRect(padL, v * cell - 1, ne * cell, 1); }
     if (vis.layer === 18 && vis.pass === 0) { g.fillStyle = cs.getPropertyValue("--fg"); g.fillRect(padL, v * cell - 1, ne * cell, 1); }
@@ -307,7 +318,7 @@ $("map").onmousemove = ev => {
   const x = (ev.clientX - r.left) * sx - 10, y = (ev.clientY - r.top) * sx;
   const e = Math.floor(x / 7), v = Math.floor(y / 7), h = T.routing[$("mapsel").value];
   if (e < 0 || e >= T.model.n_expert || !h || v < 0 || v >= h.length) { $("tip").style.display = "none"; return; }
-  const vis = T.model.visits[v], ram = (T.model.host_expert_bytes[vis.layer] || 0) > 0;
+  const vis = T.model.visits[v], ram = isCold(T.model, vis.layer, e);
   const tip = $("tip");
   tip.innerHTML = `${visitLabel(vis)} · esperto ${e}<br>scelto ${fmtN(h[v][e])} volte · ${ram ? "in RAM" : "in VRAM"} · ${fmtB(T.model.expert_bytes[vis.layer])} di pesi`;
   tip.style.display = "block";
