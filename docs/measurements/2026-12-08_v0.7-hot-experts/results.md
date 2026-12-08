@@ -138,7 +138,78 @@ Measured binary: commit 4341100 of `perf/hot-experts-vram` plus the profile comm
 1. **`matrix` JSON `host_weights_gib`** (`gpu.rs:1311`, `host_weight_bytes`) counts only whole tensors plus the token embedding. With the profile it gives 0.458 GiB instead of about 1.85 GiB. Fixed afterwards in 14a5648 (not part of the measured binary).
 2. **Telemetry with whole tensors** (profile off, `gpu.rs` `host_experts`): when only `ffn_gate_up_exps` of a layer is in RAM, the whole layer is marked, and `pcie_bytes` / `pcie_per_token_expected` count the full expert size (+50%). Fixed afterwards in 5f1533d (not part of the measured binary).
 
-## Files
+## Files (H)
 - `raw/`: one folder per step (`a_off`, `b_prof`, `c_nosplitk`, `d_ppl`, `e_hostgb`, `g_diag`, `g_diag/serve`). Each run has `*.cmd` (exact command, VRAM before, exit code), `*.out` and `*.err`. Also `run1.log`, `run2.log`, nvidia-smi before and after, and `reversed-profile.json`.
 - `scripts/`: f_to_snapshots.py (F counts to telemetry snapshots), h_lib.sh, h_run.sh, h_run2.sh, matrix_text.py, diag_share.py, diag_speed.py. Paths are those of the measuring machine.
 - Not published: the per-request data of measure F (prompts from local files) and the rebuilt matrix prompt (llama.cpp sources, rebuilt by `matrix_text.py`).
+
+## H2: cold experts weighted by prompt reading too (commit b5c8537), 2026-12-08
+
+### Why
+- **Per-kernel times of one 512-token chunk** (`pprof`, context 4K, `raw/h2/pprof/`):
+  - the expert GEMM of prompt reading (`gemmq2_nvfp4`) takes 3.87 ms per call with 0.97 GiB in RAM;
+  - it takes 5.1–5.2 ms with 1.42 GiB, both with the profile and with whole tensors.
+  - So in prompt reading the cost follows the bytes read from RAM, not the picks.
+- **A chunk of 512 tokens touches almost every expert of every visit.** A cold expert of a looped layer (6–17, 3 visits) is therefore read 3 times per chunk.
+  - With the choice by picks alone (bca0aea), 101 of the 334 cold experts sit in looped layers.
+- **Quick test before the code change:** a profile file with the looped layers excluded (`raw/h2/noloop_test/`, binary of H).
+  - Prompt 856.3 / 856.2 against 770.0 for the built-in profile, matrix q8 32K.
+  - Generation 45.1 / 50.2 against 51.0. In these three runs generation moved more than in H.
+- **b5c8537** (by the coordinator session) adds this to the choice: cost per byte = picks per generated token + `INKWELL_EXPERT_PREFILL_WEIGHT` × visits per chunk. The default weight is 1; 0 is the choice of bca0aea.
+
+### Conditions
+- **Binary:** worktree at b5c8537, `cargo build --release` with `CARGO_TARGET_DIR=F:\claude\b-hot2`, md5 6cfeb75b3271ba92bc34ee85dde934e0. The profile is the same as above.
+- **Commands:** the same as H (`scripts/h2_lib.sh` = `h_lib.sh` with the new binary).
+- **VRAM held by the desktop:** 646–650 MiB before every run. The engine saw 14.81 GiB free every time.
+- **Other programs:** no Fortnite, Epic or other engine was running. Keepawake as in H.
+- **Exit codes:** every matrix and ppl run ended with exit=0. The servers were stopped by me after their requests.
+
+### Matrix q8 32K, 3 runs each (`raw/h2/matrix/`)
+
+| INKWELL_EXPERT_PREFILL_WEIGHT | "weights in RAM" line | prompt tok/s (runs) | mean | generation tok/s (runs) | mean |
+|---|---|---|---|---|---|
+| 0 (= bca0aea) | 334 least used experts (101 in the looped layers), 1.39 GiB | 768.1 / 768.5 / 769.7 | 768.7 | 48.40 / 47.98 / 48.32 | 48.23 |
+| 1 (default) | 334 (79 in the looped layers), 1.39 GiB | 801.7 / 802.8 / 802.7 | 802.4 | 49.06 / 49.12 / 49.06 | 49.08 |
+| **4** | 334 (**35** in the looped layers), 1.39 GiB | 846.9 / 846.9 / 846.8 | **846.9** | 47.55 / 47.21 / 47.31 | 47.36 |
+| v0.6 / profile off (H, a) | 4 expert tensors, 1.42 GiB | | 812.0 | | 44.91 |
+
+- Weight 0 gives back the numbers of H (768.4 / 48.30).
+- With weight 4 the profile reads prompts **4% faster than v0.6** in matrix, instead of 5% slower.
+
+### Real requests (server 32K q8, rust-1 and corso-1 of measure F, 2 runs each; `raw/h2/serve/`)
+
+| weight | rust-1: prompt / gen tok/s | corso-1: prompt / gen tok/s | share of the generation picks in RAM: matrix prompt / rust-1 / corso-1 |
+|---|---|---|---|
+| 0 | 808.3 / 68.58, 814.4 / 69.43 | 679.0 / 65.27, 679.2 / 65.32 | 4.42% / 1.17% / 1.18% |
+| 1 | 830.4 / 67.62, 832.3 / 65.50 | 705.4 / 65.91, 703.2 / 64.68 | 4.20% / 0.75% / 1.25% |
+| **4** | **860.7 / 68.16, 862.7 / 68.77** | **769.4 / 64.83, 770.1 / 64.58** | 3.48% / 1.97% / 1.28% |
+| profile off (H) | 803.3 / 48.10 (both runs) | 771.8 / 48.23, 770.8 / 48.23 | 8.33% always |
+
+- **With weight 4:**
+  - Generation stays at 64.6–68.8 tok/s, +34 to +43% over v0.6, the same as weights 0 and 1 within the spread between runs.
+  - Prompt reading goes back to v0.6 on corso-1 (770 against 771) and is 7% faster on rust-1 (862 against 803).
+  - The share of picks in RAM rises (rust-1 1.97%) without a visible cost in generation.
+- **Anomaly:** with weight 0 rust-1 got 1.17% of its picks in RAM, against 0.56% in H with the same placement (101 in loops, 334 experts). The generated text must have differed between the two runs, but I did not save it. The speeds agree (68.6–69.4 against 66.0–69.5).
+
+### Quality, weight 4 (`raw/h2/ppl/`)
+- **ppl with INKWELL_NO_SPLITK=1, f16:** top-1 0.9732, ΔNLL +0.00125, per-segment agreement 0.9731 0.9775 0.9802 0.9795 0.9910 0.9133 0.9834 0.9873.
+- That is identical to v0.6 and to H.
+- Placement in ppl: 450 experts (60 in the looped layers), 1.88 GiB.
+
+### More weights in RAM, weight 4, matrix q8 32K, 3 runs (`raw/h2/hostgb/`)
+
+| INKWELL_HOST_GB | line | prompt (runs) | mean | generation (runs) | mean | H (weight 0) | v0.6 |
+|---|---|---|---|---|---|---|---|
+| 2.14 | 514 experts (71 in loops), 2.14 GiB | 658.0 / 658.3 / 658.9 | **658.4** | 40.97 / 40.09 / 41.07 | **40.71** | 591.6 / 39.55 | 663.1 / 38.7 |
+| 3.20 | 768 experts (136 in loops), 3.20 GiB | 482.4 / 481.6 / 481.2 | **481.7** | 33.70 / 33.13 / 33.45 | **33.42** | 441.5 / 31.86 | 522.4 / 32.0 |
+
+- **At 2.14 GiB:** prompt reading is back to v0.6 (−0.7%) and generation is +5%.
+- **At 3.20 GiB:** generation is +4% and prompt reading is still −8% against v0.6, though +9% against H.
+
+### Reading (H2)
+- **Weight 4 is the best of the three values measured.**
+  - It keeps the generation gain on real requests (+34 to +43%).
+  - It removes the prompt-reading loss at 32K (matrix +4%, rust-1 +7%, corso-1 equal to v0.6).
+  - Same with 2.14 GiB in RAM. It only reduces the loss at 3.2 GiB.
+  - I would make 4 the default. Values above 4 were not measured.
+- **The weights do not change:** NO_SPLITK is identical to v0.6.
