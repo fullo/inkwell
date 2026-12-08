@@ -1308,7 +1308,10 @@ impl Engine {
             free as f64 / 1073741824.0,
             total as f64 / 1073741824.0
         );
-        let host_weight_bytes: usize = host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + tok_embd.rows * tok_embd.row_bytes;
+        // whole tensors in host memory, the experts split out one by one, and the embedding table
+        let cold_bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();
+        let host_weight_bytes: usize =
+            host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + cold_bytes + tok_embd.rows * tok_embd.row_bytes;
         Ok(Engine {
             vram_used: total - free,
             host_weight_bytes,
