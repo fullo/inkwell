@@ -341,6 +341,47 @@ struct OutParser<'a> {
     pending: Vec<u8>,
     tool_json: Vec<u8>,
     answer: String,
+    /// the first tool call whose JSON could not be read: the request ends with this error
+    invalid: Option<String>,
+}
+
+/// Reads one tool call written by the model: `{"name": ..., "args": {...}}` (or `"arguments"`; an arguments value
+/// that is a string holding a JSON object is accepted too). The name falls back to the message header.
+/// Anything else is an error whose message includes the raw text, so that the client and the model can see it.
+fn parse_tool_json(header: &str, raw: &[u8]) -> Result<(String, Value), String> {
+    let text = String::from_utf8_lossy(raw);
+    let shown = || {
+        const MAX: usize = 4000;
+        if text.len() > MAX {
+            let mut end = MAX;
+            while !text.is_char_boundary(end) {
+                end -= 1;
+            }
+            format!("{}... [{} more bytes]", &text[..end], text.len() - end)
+        } else {
+            text.to_string()
+        }
+    };
+    let v: Value = serde_json::from_str(text.trim())
+        .map_err(|e| format!("tool call JSON is not valid ({e}); raw text of the tool call: {}", shown()))?;
+    let name = v
+        .get("name")
+        .and_then(Value::as_str)
+        .map(str::to_string)
+        .unwrap_or_else(|| header.trim().to_string());
+    if name.is_empty() {
+        return Err(format!("tool call without a tool name; raw text of the tool call: {}", shown()));
+    }
+    let args = match v.get("args").or(v.get("arguments")) {
+        Some(a @ Value::Object(_)) => a.clone(),
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+            Ok(a @ Value::Object(_)) => a,
+            _ => return Err(format!("tool call arguments are a string that is not a JSON object; raw text of the tool call: {}", shown())),
+        },
+        Some(_) => return Err(format!("tool call arguments are not a JSON object; raw text of the tool call: {}", shown())),
+        None => return Err(format!("tool call without \"args\" or \"arguments\"; raw text of the tool call: {}", shown())),
+    };
+    Ok((name, args))
 }
 
 impl<'a> OutParser<'a> {
@@ -362,19 +403,18 @@ impl<'a> OutParser<'a> {
                 "<|end_message|>" => {
                     if self.mode == 3 {
                         let header = String::from_utf8_lossy(&self.header).into_owned();
-                        let v: Value =
-                            serde_json::from_slice(&self.tool_json).unwrap_or(Value::Null);
-                        let name = v
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .unwrap_or(header);
-                        let args = v
-                            .get("args")
-                            .or(v.get("arguments"))
-                            .cloned()
-                            .unwrap_or(json!({}));
-                        let _ = tx.send(Ev::ToolCall { name, args });
+                        match parse_tool_json(&header, &self.tool_json) {
+                            Ok((name, args)) => {
+                                let _ = tx.send(Ev::ToolCall { name, args });
+                            }
+                            Err(msg) => {
+                                // no silent `{}`: the request ends with an error that carries the raw text
+                                eprintln!("tool call not readable: {msg}");
+                                if self.invalid.is_none() {
+                                    self.invalid = Some(msg);
+                                }
+                            }
+                        }
                     }
                     self.mode = 0;
                 }
@@ -636,6 +676,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         pending: Vec::new(),
         tool_json: Vec::new(),
         answer: String::new(),
+        invalid: None,
     };
     let mut n = 0;
     let mut reason = "length";
@@ -702,6 +743,10 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         if reason == "loop" {
             break;
         }
+        if parser.invalid.is_some() {
+            reason = "tool_json_invalid";
+            break;
+        }
         if !job.stop.is_empty() && parser.answer.len() > before {
             if job
                 .stop
@@ -761,6 +806,11 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 })
         })
         .collect();
+    if let Some(msg) = parser.invalid.take() {
+        // an error instead of a tool call with empty arguments; the KV cache stays valid
+        let _ = job.tx.send(Ev::Error(msg));
+        return Ok(());
+    }
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),
@@ -2013,5 +2063,23 @@ mod tests {
         let (m, t) = anthropic_to_openai(&body).unwrap();
         let (_, marks) = render_marked(&m, Some(&t), 0.0).unwrap();
         assert_eq!(marks, vec![(1, 0), (3, 0)]);
+    }
+
+    /// A tool call the model wrote in a shape that cannot be read becomes an error with the raw text, never `{}`.
+    #[test]
+    fn tool_json_errors_carry_the_raw_text() {
+        let ok = parse_tool_json("bash", br#"{"name": "bash", "args": {"command": "ls"}}"#).unwrap();
+        assert_eq!(ok, ("bash".to_string(), json!({"command": "ls"})));
+        let ok = parse_tool_json("bash", br#" {"arguments": "{\"command\": \"ls\"}"} "#).unwrap();
+        assert_eq!(ok, ("bash".to_string(), json!({"command": "ls"})));
+        let bad = parse_tool_json("write", b"{\"name\": \"write\", \"args\": {\"content\": \"line\nnext\"").unwrap_err();
+        assert!(bad.contains("not valid") && bad.contains("raw text") && bad.contains("\"content\""), "{bad}");
+        let flat = parse_tool_json("bash", br#"{"name": "bash", "command": "ls"}"#).unwrap_err();
+        assert!(flat.contains("without \"args\"") && flat.contains("\"command\": \"ls\""), "{flat}");
+        let s = parse_tool_json("bash", br#"{"args": "ls -la"}"#).unwrap_err();
+        assert!(s.contains("not a JSON object"), "{s}");
+        let long = format!("{{\"args\": {{\"content\": \"{}", "é".repeat(5000));
+        let e = parse_tool_json("write", long.as_bytes()).unwrap_err();
+        assert!(e.contains("more bytes]"), "long raw text is cut on a character boundary");
     }
 }
