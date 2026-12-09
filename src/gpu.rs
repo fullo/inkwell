@@ -774,6 +774,11 @@ impl Engine {
         // one layer, i.e. the size of each of the two VRAM staging buffers (0: no staging)
         let mut stage_bytes: HashMap<String, usize> = HashMap::new();
         let staging = std::env::var_os("INKWELL_NO_STAGE_EXPERTS").is_none();
+        // INKWELL_STAGE_MB caps each staging buffer: per layer only the first experts of its cold block that fit are
+        // copied, the others are still read over PCIe. Smaller buffers leave more VRAM to the experts.
+        let stage_cap: usize = std::env::var("INKWELL_STAGE_MB").ok().and_then(|v| v.parse::<usize>().ok()).map_or(usize::MAX, |mb| mb << 20);
+        // per layer: how many of its cold experts are copied (a prefix of its cold block)
+        let mut stage_n: Vec<usize> = Vec::new();
         let host_set: std::collections::HashSet<String> = {
             let kv_mode = KvMode::from_env();
             let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
@@ -822,11 +827,16 @@ impl Engine {
                     if !staging {
                         break;
                     }
+                    stage_n = cold
+                        .iter()
+                        .enumerate()
+                        .map(|(il, c)| c.iter().filter(|&&x| x).count().min(stage_cap / one_expert[il].max(1)))
+                        .collect();
                     for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
                         let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
-                        let Some(c) = cold.get(il) else { continue };
+                        let Some(&m) = stage_n.get(il) else { continue };
                         let kind = t.name.split('.').nth(2).unwrap_or("").to_string();
-                        let b = c.iter().filter(|&&x| x).count() * (t.size / cfg.n_expert);
+                        let b = m * (t.size / cfg.n_expert);
                         let e = stage_bytes.entry(kind).or_insert(0);
                         *e = (*e).max(b);
                     }
@@ -922,6 +932,7 @@ impl Engine {
             );
         }
         let stage_ref = &stage_buf;
+        let stage_n_ref = &stage_n;
         let stage = if stage_buf.is_empty() {
             None
         } else {
@@ -993,20 +1004,23 @@ impl Engine {
                 uploaded.set(uploaded.get() + n_hot * ms + addr.len() * 8);
                 let kind = t.name.split('.').nth(2).unwrap_or("");
                 let mut stage_tab = [0u64; 2];
-                if let Some(bufs) = stage_ref.get(kind) {
+                let m = stage_n_ref.get(il).copied().unwrap_or(0);
+                if let Some(bufs) = stage_ref.get(kind).filter(|_| m > 0) {
                     for (k, tab) in stage_tab.iter_mut().enumerate() {
                         let mut a = addr.clone();
                         let mut ic = 0usize;
                         for e in 0..cfg.n_expert {
                             if c[e] {
-                                a[e] = bufs[k] + (ic * ms) as u64;
+                                if ic < m {
+                                    a[e] = bufs[k] + (ic * ms) as u64;
+                                }
                                 ic += 1;
                             }
                         }
                         *tab = stream.clone_htod(&a)?.leak().tracked();
                     }
                 }
-                return Ok(GT { ptr: table, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: true, cold_host: host as u64, cold_bytes: n_cold * ms, stage_tab, stage_dst: stage_ref.get(kind).copied().unwrap_or([0; 2]) });
+                return Ok(GT { ptr: table, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: true, cold_host: host as u64, cold_bytes: if stage_tab[0] != 0 { m * ms } else { n_cold * ms }, stage_tab, stage_dst: stage_ref.get(kind).copied().unwrap_or([0; 2]) });
             }
             let dev = if host_set.contains(&t.name) {
                 let host = unsafe { result::malloc_host(data.len(), 0x02) }? as *mut u8;
