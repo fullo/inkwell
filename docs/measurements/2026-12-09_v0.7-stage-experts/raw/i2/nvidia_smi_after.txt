@@ -1,0 +1,47 @@
+Wed Dec  9 17:02:30 2026       
++-----------------------------------------------------------------------------------------+
+| NVIDIA-SMI 621.47                 KMD Version: 621.47        CUDA UMD Version: 13.5     |
++-----------------------------------------+------------------------+----------------------+
+| GPU  Name                  Driver-Model | Bus-Id          Disp.A | Volatile Uncorr. ECC |
+| Fan  Temp   Perf          Pwr:Usage/Cap |           Memory-Usage | GPU-Util  Compute M. |
+|                                         |                        |               MIG M. |
+|=========================================+========================+======================|
+|   0  NVIDIA GeForce RTX 5060 Ti   WDDM  |   00000000:08:00.0 Off |                  N/A |
+| 45%   40C    P3             14W /  180W |    1378MiB /  16311MiB |      0%      Default |
+|                                         |                        |                  N/A |
++-----------------------------------------+------------------------+----------------------+
+
++-----------------------------------------------------------------------------------------+
+| Processes:                                                                              |
+|  GPU   GI   CI              PID   Type   Process name                        GPU Memory |
+|        ID   ID                                                               Usage      |
+|=========================================================================================|
+|    0   N/A  N/A            1180    C+G   ...Browser\Application\brave.exe      N/A      |
+|    0   N/A  N/A            2488    C+G   ...y\StartMenuExperienceHost.exe      N/A      |
+|    0   N/A  N/A            4852    C+G   ..._cw5n1h2txyewy\SearchHost.exe      N/A      |
+|    0   N/A  N/A            5208    C+G   ...8ztgkx496\Elgato.WaveLink.exe      N/A      |
+|    0   N/A  N/A            6496    C+G   ...indows\System32\ShellHost.exe      N/A      |
+|    0   N/A  N/A            6704    C+G   ...indows\System32\ShellHost.exe      N/A      |
+|    0   N/A  N/A            6968    C+G   ...s\Mozilla Firefox\firefox.exe      N/A      |
+|    0   N/A  N/A            7520    C+G   ...lus\logioptionsplus_agent.exe      N/A      |
+|    0   N/A  N/A           13508    C+G   ...yApp\MicrosoftSecurityApp.exe      N/A      |
+|    0   N/A  N/A           14044    C+G   C:\Windows\explorer.exe               N/A      |
+|    0   N/A  N/A           14668    C+G   ...5n1h2txyewy\TextInputHost.exe      N/A      |
+|    0   N/A  N/A           16244    C+G   ...IA app\CEF\NVIDIA Overlay.exe      N/A      |
+|    0   N/A  N/A           16352    C+G   ....0.4370.61\msedgewebview2.exe      N/A      |
+|    0   N/A  N/A           16520    C+G   ...1g1gvanyjgm\WhatsApp.Root.exe      N/A      |
+|    0   N/A  N/A           17596    C+G   ...UI3Apps\PowerToys.Peek.UI.exe      N/A      |
+|    0   N/A  N/A           18464    C+G   ...mba6cd70vzyy\ArmouryCrate.exe      N/A      |
+|    0   N/A  N/A           18500    C+G   ....0.4370.61\msedgewebview2.exe      N/A      |
+|    0   N/A  N/A           18832    C+G   ...IA app\CEF\NVIDIA Overlay.exe      N/A      |
+|    0   N/A  N/A           20588    C+G   ...8bbwe\PhoneExperienceHost.exe      N/A      |
+|    0   N/A  N/A           20676    C+G   ..._pzs8sxrjxfjjc\app\claude.exe      N/A      |
+|    0   N/A  N/A           22664    C+G   ...App_cw5n1h2txyewy\LockApp.exe      N/A      |
+|    0   N/A  N/A           23544    C+G   ...s\Mozilla Firefox\firefox.exe      N/A      |
+|    0   N/A  N/A           24648    C+G   ...s\PowerToys.PowerLauncher.exe      N/A      |
+|    0   N/A  N/A           26352    C+G   ...8bbwe\Microsoft.CmdPal.UI.exe      N/A      |
+|    0   N/A  N/A           26488    C+G   ...Browser\Application\brave.exe      N/A      |
+|    0   N/A  N/A           27280    C+G   ... Magician\SamsungMagician.exe      N/A      |
+|    0   N/A  N/A           29024    C+G   ...em32\ApplicationFrameHost.exe      N/A      |
+|    0   N/A  N/A           31084    C+G   ...ntrolPanel\SystemSettings.exe      N/A      |
++-----------------------------------------------------------------------------------------+

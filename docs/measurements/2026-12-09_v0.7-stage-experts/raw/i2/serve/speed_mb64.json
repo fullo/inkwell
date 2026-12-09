@@ -1,0 +1,46 @@
+[
+ {
+  "tag": "mb64",
+  "run": 1,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 3.428597899,
+  "eval_count": 500,
+  "eval_duration_s": 7.5922895,
+  "gen_tok_s": 65.85628748745685,
+  "prompt_tok_s": 1061.6584700882127
+ },
+ {
+  "tag": "mb64",
+  "run": 1,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.0342628,
+  "eval_count": 500,
+  "eval_duration_s": 7.8547395,
+  "gen_tok_s": 63.65583479884979,
+  "prompt_tok_s": 1044.1128845299634
+ },
+ {
+  "tag": "mb64",
+  "run": 2,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 3.4304399,
+  "eval_count": 500,
+  "eval_duration_s": 7.9751331,
+  "gen_tok_s": 62.69487840898856,
+  "prompt_tok_s": 1061.0884044346615
+ },
+ {
+  "tag": "mb64",
+  "run": 2,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.0378397,
+  "eval_count": 500,
+  "eval_duration_s": 7.7483874,
+  "gen_tok_s": 64.52955617577923,
+  "prompt_tok_s": 1042.2802146802812
+ }
+]

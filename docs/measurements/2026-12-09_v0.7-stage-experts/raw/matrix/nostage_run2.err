@@ -1,0 +1,7 @@
+kernels compiled in 913.12ms
+weights in RAM (PCIe): 334 least used experts (35 in the looped layers; profile: built-in, prefill weight 4), 1.39 GiB (free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+uploaded 12.66 GiB of weights in 9.47s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.43 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
