@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **`--ctx auto`** (also `--ctx-precise auto`, `--ctx-ultra-fast auto`): the largest context that keeps every weight
+  in VRAM, sized at startup from the free VRAM with the same formula the engine allocates by (`src/vram.rs`). The
+  defaults do not change.
+- **`/v1/inkwell/profile`** gains `vram` (free VRAM at startup and, per mode, the context, whether every weight
+  stays in VRAM, and the largest context that does for each prompt chunk) and `engine` (what the loaded engine
+  really got: context, prompt chunk, GiB of experts in RAM).
+
 ## v0.6.0 (2026-12-05)
 
 Faster than llama.cpp at the same number of bits, in prompt reading as well as generation

@@ -937,6 +937,9 @@ pub struct Models {
     pub ctx_fast: usize,
     pub ctx_precise: usize,
     pub ctx_ultra: usize,
+    /// for the profile: free VRAM at startup and, per mode, the context and the largest ones that keep every
+    /// weight in VRAM (vram.rs)
+    pub vram: Value,
     /// "auto", "fast", "precise" or "ultra_fast"
     pub policy: String,
 }
@@ -988,6 +991,20 @@ struct Loaded {
     sess: Session,
 }
 
+/// What the loaded engine really got, for /v1/inkwell/profile.
+fn engine_status(mode: Mode, eng: &Engine) -> Value {
+    let experts_in_ram: usize = eng.host_experts.iter().flatten().sum();
+    json!({
+        "mode": mode.name(),
+        "context": eng.max_ctx,
+        "prefill_chunk": eng.pt,
+        "experts_in_ram_gib": crate::vram::gib(experts_in_ram),
+        "all_in_vram": experts_in_ram == 0,
+        "vram_used_gib": crate::vram::gib(eng.vram_used),
+        "kv_bytes_per_token": eng.kv_per_tok,
+    })
+}
+
 fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64, usize)>) -> Result<Loaded> {
     let t = Instant::now();
     let (g, ctx) = match mode {
@@ -1019,6 +1036,8 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         let mut st = status.lock().unwrap();
         st["current_mode"] = json!(l.as_ref().map(|l| l.mode.name()));
         st["cached_tokens"] = json!(l.as_ref().map_or(0, |l| l.sess.cached.len()));
+        // the engine in VRAM now: what was really allocated (the plan in "vram" is the estimate made at startup)
+        st["engine"] = json!(l.as_ref().map(|l| engine_status(l.mode, &l.eng)));
         st["disk_cache_entries"] = json!(l.as_ref().and_then(|l| l.sess.disk.as_ref()).map(|d| d.entries.iter().map(|e| json!({"tokens": e.lmax, "checkpoints": e.ckpts.iter().map(|c| c.0).collect::<Vec<_>>()})).collect::<Vec<_>>()));
     };
     let tok = match Tokenizer::load(models.fast) {
@@ -1184,6 +1203,7 @@ fn harness_hints() -> Value {
         "Do not edit or reorder earlier messages: any change invalidates the cached state from that point on.",
         "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond (ultra_fast weights instead when the fast ones do not fit in VRAM). 'inkling-2-mini-precise' / 'inkling-2-mini-fast' / 'inkling-2-mini-ultra-fast' force a mode; switching weights takes 15-30 s.",
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
+        "A reserved context costs no speed while every weight is in VRAM: what slows generation is the number of tokens in the context. Take contexts.* as given and choose when to compact; engine.* says what the loaded engine really got (context, prefill_chunk, experts_in_ram_gib) and vram.modes.* the largest context that keeps every weight in VRAM for each prompt chunk.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
         "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
         "Loops: the generation stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times in the thinking, twice as many in the answer; tool calls are not watched); it ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have'; keep the reasoning effort, since changing it makes Inkwell read the whole prompt again.",
@@ -2059,6 +2079,7 @@ pub fn serve(
                      "precise": if models.precise.is_some() { json!(models.ctx_precise) } else { Value::Null },
                      "ultra_fast": if models.ultra.is_some() { json!(models.ctx_ultra) } else { Value::Null }},
         "kv": std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
+        "vram": models.vram,
     })));
     let status_w = status.clone();
     let profile: Value = std::fs::read_to_string(&profile_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);

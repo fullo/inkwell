@@ -11,6 +11,7 @@ mod spec;
 mod tables;
 mod telemetry;
 mod tokenizer;
+mod vram;
 
 use anyhow::Result;
 use std::collections::BTreeMap;
@@ -97,11 +98,16 @@ fn default_corpus() -> String {
     config_value("corpus").unwrap_or_else(|| ".".into())
 }
 
+/// `--ctx auto`: no context above this, and this much of the free VRAM left alone (other programs may take
+/// some between the estimate and the load).
+const AUTO_CTX_MAX: usize = 262144;
+const AUTO_CTX_MARGIN: usize = 64 << 20;
+
 const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800] [--ctx-precise 65536] [--ctx-ultra-fast N] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -224,13 +230,49 @@ fn main() -> Result<()> {
         } else {
             (ultra.ok_or_else(|| anyhow::anyhow!("no model found: {}", fast_path.display()))?, false)
         };
+        // `auto` for a context: the largest one that keeps every weight in VRAM (vram.rs), sized now, before any
+        // engine is loaded, so that the profile gives clients the real contexts from the first request
+        let mut vram_modes = serde_json::Map::new();
+        let mut sized = |name: &str, weights: Option<&'static gguf::Gguf>, asked: &str, min: usize| -> Result<usize> {
+            let Some(w) = weights else { return Ok(if asked == "auto" { min } else { asked.parse()? }) };
+            let plan = vram::Plan::new(&model::Model::load(w)?.cfg, gpu::KvMode::from_env());
+            let bytes = gpu::vram_weight_bytes(w);
+            let auto = vram::auto_ctx(&plan, bytes, free, gpu::forced_chunk(), min, AUTO_CTX_MAX, AUTO_CTX_MARGIN);
+            let ctx = if asked == "auto" { auto.ctx } else { asked.parse()? };
+            if asked == "auto" {
+                if auto.all_in_vram {
+                    eprintln!("{name} context: {ctx} tokens, the largest that keeps every weight in VRAM ({:.2} GiB free)", vram::gib(free));
+                } else {
+                    eprintln!("{name} context: {ctx} tokens; no context keeps every weight in VRAM ({:.2} GiB free), the least used experts go to RAM", vram::gib(free));
+                }
+            }
+            let pt = gpu::forced_chunk().unwrap_or_else(|| plan.chunk(bytes, free, ctx));
+            vram_modes.insert(
+                name.to_string(),
+                serde_json::json!({
+                    "context": ctx,
+                    "auto": asked == "auto",
+                    "all_in_vram": plan.fits(bytes, free, pt, ctx),
+                    "weights_gib": vram::gib(bytes),
+                    "kv_bytes_per_token": plan.per_tok,
+                    "largest_context_in_vram": vram::ladder(&plan, bytes, free, AUTO_CTX_MAX)
+                        .into_iter()
+                        .map(|(p, c)| serde_json::json!({"prefill_chunk": p, "context": c}))
+                        .collect::<Vec<_>>(),
+                }),
+            );
+            Ok(ctx)
+        };
         // ultra-fast context: what fits next to the weights (at most 256K), unless --ctx-ultra-fast is given
         let ctx_ultra = match f.get("ctx-ultra-fast") {
-            Some(v) => v.parse()?,
-            None => ultra.map_or(0, |u| {
-                let room = free.saturating_sub(u.mmap.len() + (1.65 * 1073741824.0) as usize);
-                (room / kv_bytes).clamp(8192, 262144) / 1024 * 1024
-            }),
+            Some(v) => sized("ultra_fast", ultra, v, 8192)?,
+            None => {
+                let n = ultra.map_or(0, |u| {
+                    let room = free.saturating_sub(u.mmap.len() + (1.65 * 1073741824.0) as usize);
+                    (room / kv_bytes).clamp(8192, 262144) / 1024 * 1024
+                });
+                sized("ultra_fast", ultra, &n.to_string(), 8192)?
+            }
         };
         if !fast_ok {
             eprintln!(
@@ -250,9 +292,10 @@ fn main() -> Result<()> {
             fast_ok,
             precise,
             ultra,
-            ctx_fast: get("ctx", "204800").parse()?,
-            ctx_precise: get("ctx-precise", "65536").parse()?,
+            ctx_fast: sized("fast", if fast_ok && fast_path.exists() { Some(g) } else { None }, &get("ctx", "204800"), 32768)?,
+            ctx_precise: sized("precise", precise, &get("ctx-precise", "65536"), 65536)?,
             ctx_ultra,
+            vram: serde_json::json!({"free_at_start_gib": vram::gib(free), "modes": vram_modes}),
             policy: mode,
         };
         let gb: f64 = get("kv-cache-gb", "40").parse()?;

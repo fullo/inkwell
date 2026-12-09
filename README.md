@@ -557,9 +557,9 @@ Options of `serve`:
 | `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
 | `--model-ultra-fast` | auto-discovered IQ2_XXS | weights of the ultra-fast mode (used when the fast ones do not fit) |
 | `--mode` | `auto` | `auto`, `fast`, `precise` or `ultra_fast` |
-| `--ctx` | `204800` | context of the fast mode, in tokens |
-| `--ctx-precise` | `65536` | context of the precise mode |
-| `--ctx-ultra-fast` | what fits, at most 262144 | context of the ultra-fast mode |
+| `--ctx` | `204800` | context of the fast mode, in tokens; `auto`: the largest one that keeps every weight in VRAM (at most 262144) |
+| `--ctx-precise` | `65536` | context of the precise mode; `auto` as above (65536 when the weights do not fit in VRAM anyway) |
+| `--ctx-ultra-fast` | what fits, at most 262144 | context of the ultra-fast mode; `auto` sizes it with the engine's own formula |
 | `--kv` | `mix` | KV cache storage: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | default reasoning effort: `none`, `minimal`, `low`, `medium`, `high`, `max` (or `xhigh`, the same) or 0-0.99 |
 | `--max-tokens` | `32768` | answer length of a request that sets no `max_tokens` (before: the whole context) |
@@ -616,7 +616,12 @@ configuration), `bench`, `dbench`, `profile`, `pprof` (per-kernel times of one p
 ## For harness authors
 
 `GET /v1/inkwell/profile` returns the current mode, the context of every mode, the KV storage, the files of the disk
-cache, the measured speeds and costs of every mode on this machine (from `--profile`), and these rules:
+cache, the measured speeds and costs of every mode on this machine (from `--profile`), and these rules.
+`vram` holds the plan made at startup: the free VRAM and, per mode, the context, whether every weight stays in VRAM
+with it, and the largest context that does for each prompt chunk (2,048, 1,024 and 512 tokens). `engine` holds what the
+loaded engine really got: context, prompt chunk and GiB of experts in RAM. A reserved context costs no speed while
+every weight is in VRAM (what slows generation is the number of tokens in it), so a harness can take the context as
+given and choose only when to compact.
 
 1. Put stable content first (system prompt, memory files, the book) and append new turns at the end: the prefix is
    reused from VRAM or from disk.
