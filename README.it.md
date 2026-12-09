@@ -572,9 +572,9 @@ Opzioni di `serve`:
 | `--model-precise` | NVFP4 ufficiale trovata da sola, altrimenti Q4_K_XL | pesi della modalità precisa (se manca: solo veloce) |
 | `--model-ultra-fast` | IQ2_XXS trovata da sola | pesi della modalità ultra-veloce (usati se quelli veloci non ci stanno) |
 | `--mode` | `auto` | `auto`, `fast`, `precise` o `ultra_fast` |
-| `--ctx` | `204800` | contesto della modalità veloce, in token |
-| `--ctx-precise` | `65536` | contesto della modalità precisa |
-| `--ctx-ultra-fast` | quello che ci sta, al massimo 262144 | contesto della modalità ultra-veloce |
+| `--ctx` | `204800` | contesto della modalità veloce, in token; `auto`: il più grande che lascia tutti i pesi in VRAM (al massimo 262144) |
+| `--ctx-precise` | `65536` | contesto della modalità precisa; `auto` come sopra (65536 se i pesi non stanno comunque in VRAM) |
+| `--ctx-ultra-fast` | quello che ci sta, al massimo 262144 | contesto della modalità ultra-veloce; `auto` lo calcola con la formula del motore |
 | `--kv` | `mix` | formato della KV: `f16`, `q8`, `q4`, `mix[:N]` |
 | `--effort` | `medium` | livello di ragionamento predefinito: `none`, `minimal`, `low`, `medium`, `high`, `max` (o `xhigh`, uguale) o 0-0,99 |
 | `--max-tokens` | `32768` | lunghezza della risposta quando la richiesta non indica `max_tokens` (prima: tutto il contesto) |
@@ -631,8 +631,22 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 ## Per chi scrive harness
 
 `GET /v1/inkwell/profile` restituisce la modalità attuale, i contesti di ogni modalità, il formato della KV, i file
-della cache su disco, le velocità e i costi misurati di ogni modalità su questa macchina (da `--profile`) e queste
-regole:
+della cache su disco, le velocità e i costi misurati di ogni modalità su questa macchina (da `--profile`) e le regole
+qui sotto. `vram` contiene il piano fatto all'avvio: la VRAM libera e, per ogni modalità, il contesto, se con quel
+contesto tutti i pesi restano in VRAM, e il contesto più grande che lo permette per ogni blocco di lettura del prompt
+(2.048, 1.024 e 512 token). `engine` contiene quello che il motore caricato ha ottenuto davvero: contesto, blocco di
+lettura e GiB di esperti in RAM. Un contesto riservato non costa velocità finché tutti i pesi sono in VRAM (a
+rallentare la generazione sono i token che contiene), quindi un harness può prendere il contesto così com'è e
+scegliere solo quando compattare.
+
+`--ctx auto` chiede il più grande di quei contesti. Misurato sulla scheda da 16 GB
+([docs/measurements/2026-12-09_ctx-auto](docs/measurements/2026-12-09_ctx-auto/results.md)): 156.672 token per la
+modalità veloce con la KV a 8 bit (163.840 manda già 18 esperti in RAM), 262.144 con la KV mista e per la modalità
+ultra-veloce; nella modalità precisa nessun contesto lascia tutti i pesi in VRAM, quindi `auto` dà 65.536. `auto`
+dimensiona il contesto per blocchi di lettura da 512 token, e i blocchi più piccoli leggono il prompt più lentamente:
+con i pesi veloci e 8 bit, un prompt di 98.304 token viene letto a 1.231 token/s in blocchi da 512 e a 1.451 in blocchi
+da 1.024 (la generazione è 57,1 token/s con entrambi). `INKWELL_PT=1024` insieme a `--ctx auto` dà invece il contesto
+più grande per il blocco da 1.024 (131.072 token a 8 bit).
 
 1. Mettere prima il contenuto stabile (system prompt, file di memoria, il libro) e aggiungere i turni nuovi in fondo:
    il prefisso viene riusato dalla VRAM o dal disco.
