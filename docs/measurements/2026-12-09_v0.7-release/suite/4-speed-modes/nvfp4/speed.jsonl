@@ -1,0 +1,4 @@
+{"kv":"mix","ctx":32768,"runs":3,"prompt_median":1309.5,"prompt_min":1307.6,"prompt_max":1309.7,"gen_median":46.6,"gen_min":46.4,"gen_max":51.6}
+{"kv":"mix","ctx":131072,"runs":3,"prompt_median":915,"prompt_min":914.2,"prompt_max":915,"gen_median":35.9,"gen_min":35.8,"gen_max":36}
+{"kv":"q8","ctx":32768,"runs":3,"prompt_median":1268.6,"prompt_min":1267.9,"prompt_max":1268.8,"gen_median":45.1,"gen_min":44.5,"gen_max":45.3}
+{"kv":"q8","ctx":131072,"runs":3,"prompt_median":725.2,"prompt_min":724.7,"prompt_max":726.2,"gen_median":28.3,"gen_min":28.2,"gen_max":28.4}

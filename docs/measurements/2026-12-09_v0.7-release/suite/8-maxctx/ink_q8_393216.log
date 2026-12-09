@@ -1,0 +1,9 @@
+kernels compiled in 803.97ms
+weights in RAM (PCIe): 1308 least used experts (290 in the looped layers; profile: built-in, prefill weight 4), 4.05 GiB (free VRAM 14.81 GiB, KV+buffers 7.98 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 146 MB of staging buffers
+uploaded 6.56 GiB of weights in 7.19s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.42 GiB free of 15.90 GiB
+Fast mode ready in 8.4s (context 393216)
+inkwell listening on http://127.0.0.1:8095  (GUI: /  OpenAI: /v1  Ollama: /api)

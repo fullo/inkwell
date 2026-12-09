@@ -1,0 +1,9 @@
+corpus: llama.cpp v1.1.0 (171527522610996f5f0acf12334e185156ca8f44) in bench/corpus/llama.cpp
+environment: F:\claude\v07suite\0-same-bit-iq3/env.json
+{"kv":"q8","ctx":32768,"runs":3,"prompt_median":1887.8,"prompt_min":1887.2,"prompt_max":1889.5,"gen_median":68.1,"gen_min":68.1,"gen_max":68.1}
+{"kv":"q8","ctx":131072,"runs":3,"prompt_median":1335.3,"prompt_min":1335.2,"prompt_max":1335.6,"gen_median":52.5,"gen_min":52.5,"gen_max":52.5}
+{"kv":"mix","ctx":32768,"runs":3,"prompt_median":1890.3,"prompt_min":1889.7,"prompt_max":1890.4,"gen_median":70.3,"gen_min":70.3,"gen_max":70.3}
+{"kv":"mix","ctx":131072,"runs":3,"prompt_median":1473.5,"prompt_min":1458.3,"prompt_max":1473.7,"gen_median":58.7,"gen_min":58.7,"gen_max":58.7}
+{"kv":"q4","ctx":32768,"runs":3,"prompt_median":1894.3,"prompt_min":1894,"prompt_max":1894.7,"gen_median":71.1,"gen_min":71,"gen_max":71.1}
+{"kv":"q4","ctx":131072,"runs":3,"prompt_median":1477,"prompt_min":1476.9,"prompt_max":1477.1,"gen_median":59.9,"gen_min":59.9,"gen_max":60}
+summary: F:\claude\v07suite\0-same-bit-iq3/summary.md

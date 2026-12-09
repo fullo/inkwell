@@ -1,0 +1,168 @@
+inkwell.exe : kernels compiled in 838.97ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 838.97ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 362 least used experts (41 in the looped layers; profile: built-in, prefill weight 4), 1.51 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.02 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.54 GiB of weights in 50.75s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 859.06ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 859.06ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 362 least used experts (41 in the looped layers; profile: built-in, prefill weight 4), 1.51 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.02 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.54 GiB of weights in 9.56s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 760.18ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 760.18ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 362 least used experts (41 in the looped layers; profile: built-in, prefill weight 4), 1.51 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.02 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.54 GiB of weights in 8.95s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 851.74ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 851.74ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 564 least used experts (84 in the looped layers; profile: built-in, prefill weight 4), 2.35 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 11.70 GiB of weights in 9.31s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 903.14ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 903.14ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 564 least used experts (84 in the looped layers; profile: built-in, prefill weight 4), 2.35 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 11.70 GiB of weights in 9.56s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.42 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 881.40ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 881.40ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 564 least used experts (84 in the looped layers; profile: built-in, prefill weight 4), 2.35 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 11.70 GiB of weights in 9.13s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 849.34ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 849.34ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 392 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.64 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.42 GiB of weights in 9.34s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.42 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 863.40ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 863.40ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 392 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.64 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.42 GiB of weights in 9.00s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 749.21ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 749.21ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 392 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.64 GiB 
+(free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.42 GiB of weights in 8.85s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 874.19ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 874.19ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 774 least used experts (138 in the looped layers; profile: built-in, prefill weight 4), 3.23 
+GiB (free VRAM 14.81 GiB, KV+buffers 3.74 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 10.82 GiB of weights in 8.96s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.42 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 888.74ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 888.74ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 774 least used experts (138 in the looped layers; profile: built-in, prefill weight 4), 3.23 
+GiB (free VRAM 14.81 GiB, KV+buffers 3.74 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 10.82 GiB of weights in 10.06s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 836.19ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 836.19ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+weights in RAM (PCIe): 774 least used experts (138 in the looped layers; profile: built-in, prefill weight 4), 3.23 
+GiB (free VRAM 14.81 GiB, KV+buffers 3.74 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 10.82 GiB of weights in 8.87s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.42 GiB free of 15.90 GiB

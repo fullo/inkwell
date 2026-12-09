@@ -1,0 +1,114 @@
+# The README measurements repeated with Inkwell 0.7 (2026-12-09 and 10)
+
+The measurements of `../../2026-12-05_v0.6` repeated with the 0.7 engine (`perf/stage-experts` at f4d8d76), same protocol and same
+folder numbers. RTX 5060 Ti 16 GB, driver 621.47, Ryzen 5 3600, 48 GB RAM, Windows 11. Tokens/s, median (range).
+Other programs held 1.4-1.6 GiB of VRAM and no other engine was running.
+
+Two things changed since 0.6: the engine and the UD-IQ3_XXS file (revision 8078d14, same weights in a new layout, `../models.md`).
+
+**In progress**: ultra-fast speed (4), 256K (3), needle in a haystack (7) and the full 393,216 context (11) are still to come.
+
+## 0. Fast mode (UD-IQ3_XXS), 3 runs
+
+| KV | context | prompt | generation | 0.6 prompt | 0.6 generation |
+|---|---|---|---|---|---|
+| q8 | 32K | 1,888 (1,887-1,890) | 68.1 (68.1-68.1) | 1,861 | 68.5 |
+| q8 | 128K | 1,335 (1,335-1,336) | 52.5 (52.5-52.5) | 1,321 | 52.7 |
+| mix | 32K | 1,890 (1,890-1,890) | 70.3 (70.3-70.3) | 1,864 | 70.8 |
+| mix | 128K | 1,474 (1,458-1,474) | 58.7 (58.7-58.7) | 1,458 | 59.0 |
+| q4 | 32K | 1,894 (1,894-1,895) | 71.1 (71.0-71.1) | 1,869 | 71.5 |
+| q4 | 128K | 1,477 (1,477-1,477) | 59.9 (59.9-60.0) | 1,461 | 60.3 |
+
+Everything fits in VRAM here, so 0.7 changes little: about +1% in prompt reading, less than 1% slower in generation.
+
+## 4. Precise mode (official NVFP4), 3 runs
+
+| KV | context | prompt | generation | 0.6 prompt | 0.6 generation |
+|---|---|---|---|---|---|
+| mix | 32K | 1,310 (1,308-1,310) | 46.6 (46.4-51.6) | 813 | 45.7 |
+| q8 | 32K | 1,269 (1,268-1,269) | 45.1 (44.5-45.3) | 811 | 44.8 |
+| mix | 128K | 915 (914-915) | 35.9 (35.8-36.0) | 610 | 35.4 |
+| q8 | 128K | 725 (725-726) | 28.3 (28.2-28.4) | 485 | 28.0 |
+
+Prompt reading is 1.5-1.6 times as fast as with 0.6. Generation on this corpus gains only 1-2%: the larger gains of `../K` are on
+other texts. The first mix 32K run generated at 51.6 and the other two at 46.4 and 46.6; the cause is not known.
+
+## 1. Quality
+
+Same top-1 token and mean ΔNLL (nats/token) against UD-Q8_K_XL with f16 KV, 32,768 tokens, one run per row.
+
+| weights | KV | same top-1 | ΔNLL | 0.6 top-1 | 0.6 ΔNLL |
+|---|---|---|---|---|---|
+| official NVFP4 | f16 | 97.34% | +0.0015 | 97.28% | +0.0011 |
+| official NVFP4 | q8 | 97.38% | +0.0018 | 97.30% | +0.0019 |
+| official NVFP4 | mix | 97.21% | +0.0018 | 97.24% | +0.0019 |
+| official NVFP4 | q4 | 96.97% | +0.0027 | 97.04% | +0.0024 |
+| UD-IQ3_XXS | f16 | 95.94% | +0.0058 | 95.92% | +0.0057 |
+| UD-IQ3_XXS | q8 | 95.84% | +0.0063 | 95.93% | +0.0056 |
+| UD-IQ3_XXS | mix | 95.97% | +0.0060 | 95.92% | +0.0059 |
+| UD-IQ3_XXS | q4 | 95.81% | +0.0062 | 95.87% | +0.0060 |
+| UD-IQ2_XXS | f16 | 92.16% | +0.0259 | 92.26% | +0.0262 |
+| UD-IQ2_XXS | q8 | 92.20% | +0.0257 | 92.28% | +0.0262 |
+| UD-IQ2_XXS | mix | 92.24% | +0.0261 | 92.24% | +0.0267 |
+| UD-IQ2_XXS | q4 | 92.14% | +0.0271 | 92.18% | +0.0274 |
+
+The same UD-IQ3_XXS q4 run three times: +0.0056, +0.0067, +0.0066. Every difference from 0.6 (at most 0.0007) is smaller than this
+spread of 0.0011, so no change in quality can be seen.
+
+## 2. Cost of the compressed KV, UD-IQ3_XXS against its own f16, 49,152 tokens
+
+| KV | runs | same top-1 as f16 | ΔNLL | 0.6 |
+|---|---|---|---|---|
+| q8 | 1 | 98.51% | -0.0001 | 98.51%, -0.0003 |
+| mix | 1 | 98.35% | -0.0000 | 98.31%, -0.0002 |
+| q4 | 3 | 97.88% (97.87-97.93%) | +0.0009 (+0.0008 to +0.0014) | 97.85%, +0.0007 |
+
+## 6. Resume after a restart, 130,676 tokens, one run
+
+| | q8 | q4 | 0.6 q8 / q4 |
+|---|---|---|---|
+| first request | 123.7 s | 97.9 s | 125.0 / 98.4 s |
+| state on disk | 3.04 GB | 2.73 GB | the same |
+| server start | 6.3 s | 6.3 s | 5.2 / 5.2 s |
+| restore, inside the request | 0.77 s | 0.62 s | 0.71 / 0.55 s |
+| answer after the restart | 2.9 s | 2.9 s | 2.7 / 2.7 s |
+| **from start to answer** | **9.2 s** | **9.2 s** | 7.9 / 7.9 s |
+
+The restart takes 1.3 s longer than with 0.6, mostly in the server start. Cause not measured.
+
+## 8. Largest contexts, UD-IQ3_XXS, one short request, one run
+
+| KV | context | experts in RAM | generation | 0.6 in RAM | 0.6 generation |
+|---|---|---|---|---|---|
+| q4 | 327,680 | 124, 0.39 GiB | 73.1 | 0.24 GiB | 73.9 |
+| q4 | 393,216 | 329, 1.02 GiB | 58.0 | 0.97 GiB | 58.6 |
+| q8 | 327,680 | 963, 2.98 GiB | 36.6 | 2.76 GiB | 38.5 |
+| q8 | 393,216 | 1,308, 4.05 GiB | 31.7 | 3.83 GiB | 32.0 |
+
+All four start and answer. With a short prompt 0.7 is 1-5% slower here and keeps slightly more in RAM. This is not the speed with the
+context full (measurements 3 and 11).
+
+## 10. Cost of an open console, 929-token prompt, 256 generated, 3 runs
+
+| console | generation | against closed | 0.6 |
+|---|---|---|---|
+| closed | 75.9 (75.7-76.0) | | 76.8 |
+| open, cumulative | 74.8 (74.6-74.8) | -1.5% | -0.9% |
+| open, token by token, no pause | 72.5 (72.4-72.6) | -4.4% | -4.2% |
+| closed again | 76.1 (76.1-76.1) | +0.3% | 0.0% |
+
+## How to reproduce
+Model files: `../models.md`. From a clone of this repository, with nothing else on the GPU:
+
+```powershell
+.\bench\bench.ps1 corpus                                                          # downloads the fixed corpus
+.\bench\bench.ps1 ref     -ModelRef <UD-Q8_K_XL.gguf> -Inkwell <inkwell.exe>      # reference for the quality rows
+.\bench\bench.ps1 speed   -Model <UD-IQ3_XXS.gguf> -Inkwell <inkwell.exe> -Kvs "q8 mix q4" -Ctxs "32768 131072" -Repeat 3 -Out <dir>   # 0
+.\bench\bench.ps1 speed   -Model <NVFP4.gguf>      -Inkwell <inkwell.exe> -Kvs "mix q8" -Ctxs "32768 131072" -Repeat 3 -Out <dir>      # 4
+.\bench\bench.ps1 quality -Model <model.gguf>      -Inkwell <inkwell.exe> -Kvs "f16 q8 mix q4" -Out <dir>                               # 1
+.\bench\bench.ps1 noise   -Model <UD-IQ3_XXS.gguf> -Inkwell <inkwell.exe> -Noise 3 -NoiseKv q4 -Out <dir>                               # 1
+```
+Commands and client scripts of 2, 6, 8 and 10 are the ones in the same folders of `../../2026-12-05_v0.6`, unchanged.
+
+`scripts/run.sh` is the record of what ran, with the paths of the measurement PC. `env.json` is in every folder. The `speed.log` files were
+converted from UTF-16 to UTF-8. The cache files of 6 and the reference file of 2 are not committed.
