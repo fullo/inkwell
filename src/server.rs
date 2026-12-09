@@ -371,7 +371,8 @@ impl<'de> serde::Deserialize<'de> for Members {
 /// Reads one tool call written by the model: `{"name": ..., "args": {...}}` (or `"arguments"`; an arguments value
 /// that is a string holding a JSON object is accepted too). The name falls back to the message header.
 ///
-/// Two wrong shapes that Inkling-2-Mini writes are repaired (seen on 8/12: 12 and 2 of 14 unreadable calls):
+/// Wrong shapes that Inkling-2-Mini writes are repaired (seen on 8/12: 12 and 2 of 14 unreadable calls; on 9/12 also
+/// both together, with the object closed too early and the name after it):
 ///  - a parameter written next to "args" instead of inside it, with the brace that should close "args" left at the
 ///    end: `{"name":"bash","args":{"command":"ls"},"timeout":120}}`. The extra closing braces are dropped and the
 ///    parameter goes into the arguments (an argument of the same name already there wins);
@@ -398,8 +399,21 @@ fn parse_tool_json(header: &str, raw: &[u8]) -> Result<(String, Value, Option<St
             text.to_string()
         }
     };
-    let t = text.trim();
+    let mut t = text.trim().to_string();
     let mut repairs: Vec<&str> = Vec::new();
+    // a third shape (seen on 9/12): the object closed too early and more members after it,
+    // `{"name":"bash","args":{...},"timeout":30},"name":"bash"}`: drop that early brace
+    {
+        let mut first = serde_json::Deserializer::from_str(&t).into_iter::<Members>();
+        if let Some(Ok(_)) = first.next() {
+            let end = first.byte_offset();
+            if t[end..].trim_start().starts_with(',') && t[..end].ends_with('}') {
+                t = format!("{}{}", &t[..end - 1], &t[end..]);
+                repairs.push("object closed too early, the members after it read too");
+            }
+        }
+    }
+    let t = t.as_str();
     let mut stream = serde_json::Deserializer::from_str(t).into_iter::<Members>();
     let members = match stream.next() {
         Some(Ok(m)) => m.0,
@@ -2170,6 +2184,12 @@ mod tests {
         assert_eq!(name, "bash");
         assert_eq!(args, json!({"command": "git add index.html && git push -u origin r2-task-12", "timeout": 120}));
         assert_eq!(note.as_deref(), Some("arguments read from under \"name\""));
+        // both mistakes together: the object closed after "timeout", then the name again (1 call on 9/12)
+        let raw = br#"{"name":"bash","args":{"command":"npm test"},"timeout":30},"name":"bash"}"#;
+        let (name, args, note) = parse_tool_json("bash", raw).unwrap();
+        assert_eq!(name, "bash");
+        assert_eq!(args, json!({"command": "npm test", "timeout": 30}));
+        assert!(note.unwrap().starts_with("object closed too early"));
         // an argument already inside wins over the one next to it
         let (_, args, _) = parse_tool_json("bash", br#"{"name":"bash","args":{"command":"ls","timeout":5},"timeout":60}"#).unwrap();
         assert_eq!(args, json!({"command": "ls", "timeout": 5}));
