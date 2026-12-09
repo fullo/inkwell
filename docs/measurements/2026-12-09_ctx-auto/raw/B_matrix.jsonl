@@ -1,0 +1,15 @@
+{"file":"B_c98304_pt512_r1.out","ctx":98304,"decode_tok_s":57.09509352867706,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1231.402248487594,"vram_gib":14.464462280273438}
+{"file":"B_c98304_pt512_r2.out","ctx":98304,"decode_tok_s":57.143681134330635,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1232.0866666485936,"vram_gib":14.442550659179688}
+{"file":"B_c98304_pt512_r3.out","ctx":98304,"decode_tok_s":57.131091708658396,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1231.2666657702875,"vram_gib":14.442550659179688}
+{"file":"B_c98304_pt1024_r1.out","ctx":98304,"decode_tok_s":57.13086476222715,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1450.7913130646934,"vram_gib":14.870712280273438}
+{"file":"B_c98304_pt1024_r2.out","ctx":98304,"decode_tok_s":57.12173485134939,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1450.9569531503957,"vram_gib":14.894149780273438}
+{"file":"B_c98304_pt1024_r3.out","ctx":98304,"decode_tok_s":57.124434512726786,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1449.5467659612493,"vram_gib":14.848800659179688}
+{"file":"B_c32768_pt512_r1.out","ctx":32768,"decode_tok_s":68.0026134254372,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1417.764963626982,"vram_gib":13.401962280273438}
+{"file":"B_c32768_pt512_r2.out","ctx":32768,"decode_tok_s":68.16068498080371,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1419.8585029193587,"vram_gib":13.380050659179688}
+{"file":"B_c32768_pt512_r3.out","ctx":32768,"decode_tok_s":68.1770402205655,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1419.06477230816,"vram_gib":13.401962280273438}
+{"file":"B_c32768_pt1024_r1.out","ctx":32768,"decode_tok_s":68.11623332768714,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1712.0072823005075,"vram_gib":13.808212280273438}
+{"file":"B_c32768_pt1024_r2.out","ctx":32768,"decode_tok_s":68.12273694804284,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1710.526514291126,"vram_gib":13.808212280273438}
+{"file":"B_c32768_pt1024_r3.out","ctx":32768,"decode_tok_s":68.12875589706277,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1711.7618238049097,"vram_gib":13.808212280273438}
+{"file":"B_c32768_pt2048_r1.out","ctx":32768,"decode_tok_s":68.15520473610518,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1886.9766735695916,"vram_gib":14.651962280273438}
+{"file":"B_c32768_pt2048_r2.out","ctx":32768,"decode_tok_s":68.1224033988396,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1887.9659742069784,"vram_gib":14.651962280273438}
+{"file":"B_c32768_pt2048_r3.out","ctx":32768,"decode_tok_s":68.14230604956214,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"bench","prefill_tok_s":1888.0862460833937,"vram_gib":14.688854217529297}

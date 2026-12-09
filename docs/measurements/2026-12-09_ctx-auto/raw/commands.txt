@@ -1,0 +1,42 @@
+# Commands and desktop VRAM, copied from the .cmd files of each run (times are UTC, 2026-12-09).
+# <IQ3> = F:\Claude\Unsloth\hub\blobs\64\642af3bb8bc95d634f3170b443be43db39e55efbc775bad4f3705b7b93aaa59e
+# <IQ2> = F:\GitHub\Inference\models\Inkling-2-Mini-UD-IQ2_XXS.gguf
+# <NV>  = F:\GitHub\Inference\models\Inkling-2-Mini-official-NVFP4.gguf
+#
+# A. inkwell.exe serve <arguments>, run from F:\GitHub\Inference
+# name | arguments | vram_before_mib | start | vram_loaded_mib | end
+A_fast_q8_131072 | --mode fast --model <IQ3> --kv q8 --ctx 131072 --port 8095 --kv-cache-gb 0 | 1379 | 14:34:38 | 15616 | 14:35:27
+A_fast_q8_139264 | --mode fast --model <IQ3> --kv q8 --ctx 139264 --port 8095 --kv-cache-gb 0 | 1318 | 14:35:28 | 15356 | 14:35:38
+A_fast_q8_147456 | --mode fast --model <IQ3> --kv q8 --ctx 147456 --port 8095 --kv-cache-gb 0 | 1409 | 14:35:39 | 15454 | 14:35:50
+A_fast_q8_155648 | --mode fast --model <IQ3> --kv q8 --ctx 155648 --port 8095 --kv-cache-gb 0 | 1347 | 14:35:51 | 15644 | 14:36:01
+A_fast_q8_163840 | --mode fast --model <IQ3> --kv q8 --ctx 163840 --port 8095 --kv-cache-gb 0 | 1378 | 14:36:02 | 15707 | 14:36:13
+A_fast_q8_auto | --mode fast --model <IQ3> --kv q8 --ctx auto --port 8095 --kv-cache-gb 0 | 1378 | 14:36:14 | 15613 | 14:36:24
+A_fast_mix_131072 | --mode fast --model <IQ3> --kv mix --ctx 131072 --port 8095 --kv-cache-gb 0 | 1348 | 14:36:25 | 15643 | 14:36:35
+A_fast_mix_139264 | --mode fast --model <IQ3> --kv mix --ctx 139264 --port 8095 --kv-cache-gb 0 | 1348 | 14:36:36 | 15707 | 14:36:46
+A_fast_mix_147456 | --mode fast --model <IQ3> --kv mix --ctx 147456 --port 8095 --kv-cache-gb 0 | 1378 | 14:36:47 | 14971 | 14:36:57
+A_fast_mix_155648 | --mode fast --model <IQ3> --kv mix --ctx 155648 --port 8095 --kv-cache-gb 0 | 1349 | 14:36:58 | 14974 | 14:37:09
+A_fast_mix_163840 | --mode fast --model <IQ3> --kv mix --ctx 163840 --port 8095 --kv-cache-gb 0 | 1378 | 14:37:10 | 15038 | 14:37:20
+A_fast_mix_auto | --mode fast --model <IQ3> --kv mix --ctx auto --port 8095 --kv-cache-gb 0 | 1379 | 14:37:21 | 15484 | 14:37:32
+A_ultra_q8_auto | --mode ultra_fast --model-ultra-fast <IQ2> --ctx-ultra-fast auto --kv q8 --port 8095 --kv-cache-gb 0 | 1409 | 14:37:33 | 15589 | 14:37:59
+A_precise_q8_auto | --mode precise --model <IQ3> --model-precise <NV> --ctx-precise auto --kv q8 --port 8095 --kv-cache-gb 0 | 1260 | 14:37:59 | 15710 | 14:38:58
+A_fast_q8_auto_pt1024 | INKWELL_PT=1024 --mode fast --model <IQ3> --kv q8 --ctx auto --port 8095 --kv-cache-gb 0 | 1320 | 14:38:59 | 15676 | 14:39:33
+#
+# B. INKWELL_CORPUS=bench/corpus/llama.cpp INKWELL_PT=<PT> inkwell.exe matrix <IQ3> q8 <CTX> bench, run from F:\GitHub\Inference-bench; every run ended with exit=0
+# name | vram_before_mib | start | end | stderr: kernels compiled | uploaded 10.61 GiB of weights in | prefill chunk | VRAM free of 15.90 GiB
+B_c98304_pt512_r1 | 1348 | 14:39:38 | 14:41:12 | 935.92ms | 4.36s | 512 | 1.44
+B_c98304_pt512_r2 | 1348 | 14:41:13 | 14:42:47 | 890.22ms | 4.82s | 512 | 1.46
+B_c98304_pt512_r3 | 1379 | 14:42:47 | 14:44:21 | 793.61ms | 4.42s | 512 | 1.46
+B_c98304_pt1024_r1 | 1349 | 14:44:21 | 14:45:43 | 845.86ms | 4.57s | 1024 | 1.03
+B_c98304_pt1024_r2 | 1410 | 14:45:44 | 14:47:05 | 905.58ms | 4.51s | 1024 | 1.01
+B_c98304_pt1024_r3 | 1409 | 14:47:06 | 14:48:27 | 822.00ms | 4.52s | 1024 | 1.05
+B_c32768_pt512_r1 | 1379 | 14:48:28 | 14:49:03 | 766.82ms | 4.55s | 512 | 2.50
+B_c32768_pt512_r2 | 1318 | 14:49:03 | 14:49:38 | 903.04ms | 4.58s | 512 | 2.52
+B_c32768_pt512_r3 | 1317 | 14:49:39 | 14:50:13 | 789.37ms | 4.60s | 512 | 2.50
+B_c32768_pt1024_r1 | 1378 | 14:50:14 | 14:50:45 | 885.37ms | 4.99s | 1024 | 2.09
+B_c32768_pt1024_r2 | 1378 | 14:50:45 | 14:51:16 | 898.54ms | 5.05s | 1024 | 2.09
+B_c32768_pt1024_r3 | 1378 | 14:51:17 | 14:51:48 | 914.02ms | 5.03s | 1024 | 2.09
+B_c32768_pt2048_r1 | 1379 | 14:51:49 | 14:52:18 | 875.91ms | 5.05s | 2048 | 1.25
+B_c32768_pt2048_r2 | 1318 | 14:52:18 | 14:52:47 | 828.83ms | 5.01s | 2048 | 1.25
+B_c32768_pt2048_r3 | 1288 | 14:52:48 | 14:53:17 | 917.19ms | 4.97s | 2048 | 1.21
+# The stderr of every B run has six lines: kernels compiled, uploaded, "KV cache of the global-attention layers: Q8",
+# prefill chunk, VRAM free, "VRAM released: 14.81 GiB free". None has a "weights in RAM" line.

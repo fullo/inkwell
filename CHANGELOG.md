@@ -4,7 +4,11 @@
 
 - **`--ctx auto`** (also `--ctx-precise auto`, `--ctx-ultra-fast auto`): the largest context that keeps every weight
   in VRAM, sized at startup from the free VRAM with the same formula the engine allocates by (`src/vram.rs`). The
-  defaults do not change.
+  defaults do not change. Measured on the 16 GB card
+  ([docs/measurements/2026-12-09_ctx-auto](docs/measurements/2026-12-09_ctx-auto/results.md)): 156,672 tokens for the
+  fast mode with the KV at 8 bits, 262,144 with the mixed KV and for the ultra-fast mode, 65,536 for the precise mode
+  (where no context keeps every weight in VRAM). `auto` reads the prompt in chunks of 512 tokens: at 98,304 tokens
+  and 8 bits that is 1,231 tokens/s against 1,451 with chunks of 1,024; generation is the same.
 - **`/v1/inkwell/profile`** gains `vram` (free VRAM at startup and, per mode, the context, whether every weight
   stays in VRAM, and the largest context that does for each prompt chunk) and `engine` (what the loaded engine
   really got: context, prompt chunk, GiB of experts in RAM).

@@ -639,6 +639,15 @@ lettura e GiB di esperti in RAM. Un contesto riservato non costa velocità finch
 rallentare la generazione sono i token che contiene), quindi un harness può prendere il contesto così com'è e
 scegliere solo quando compattare.
 
+`--ctx auto` chiede il più grande di quei contesti. Misurato sulla scheda da 16 GB
+([docs/measurements/2026-12-09_ctx-auto](docs/measurements/2026-12-09_ctx-auto/results.md)): 156.672 token per la
+modalità veloce con la KV a 8 bit (163.840 manda già 18 esperti in RAM), 262.144 con la KV mista e per la modalità
+ultra-veloce; nella modalità precisa nessun contesto lascia tutti i pesi in VRAM, quindi `auto` dà 65.536. `auto`
+dimensiona il contesto per blocchi di lettura da 512 token, e i blocchi più piccoli leggono il prompt più lentamente:
+con i pesi veloci e 8 bit, un prompt di 98.304 token viene letto a 1.231 token/s in blocchi da 512 e a 1.451 in blocchi
+da 1.024 (la generazione è 57,1 token/s con entrambi). `INKWELL_PT=1024` insieme a `--ctx auto` dà invece il contesto
+più grande per il blocco da 1.024 (131.072 token a 8 bit).
+
 1. Mettere prima il contenuto stabile (system prompt, file di memoria, il libro) e aggiungere i turni nuovi in fondo:
    il prefisso viene riusato dalla VRAM o dal disco.
 2. Non modificare né riordinare i messaggi precedenti: invalida la cache dal primo cambiamento in poi.

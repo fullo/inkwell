@@ -623,6 +623,15 @@ loaded engine really got: context, prompt chunk and GiB of experts in RAM. A res
 every weight is in VRAM (what slows generation is the number of tokens in it), so a harness can take the context as
 given and choose only when to compact.
 
+`--ctx auto` asks for the largest of those contexts. Measured on the 16 GB card
+([docs/measurements/2026-12-09_ctx-auto](docs/measurements/2026-12-09_ctx-auto/results.md)): 156,672 tokens for the
+fast mode with the KV at 8 bits (163,840 already sends 18 experts to RAM), 262,144 with the mixed KV and for the
+ultra-fast mode; in the precise mode no context keeps every weight in VRAM, so `auto` gives 65,536. `auto` sizes the
+context for prompt chunks of 512 tokens, and smaller chunks read the prompt more slowly: with the fast weights and
+8 bits, a 98,304-token prompt is read at 1,231 tokens/s in chunks of 512 and at 1,451 in chunks of 1,024 (generation is
+57.1 tokens/s with both). `INKWELL_PT=1024` with `--ctx auto` gives the largest context for the 1,024 chunk instead
+(131,072 tokens at 8 bits).
+
 1. Put stable content first (system prompt, memory files, the book) and append new turns at the end: the prefix is
    reused from VRAM or from disk.
 2. Do not edit or reorder earlier messages: that invalidates the cache from the first change on.
