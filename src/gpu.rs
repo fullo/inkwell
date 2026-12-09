@@ -776,7 +776,12 @@ impl Engine {
         let staging = std::env::var_os("INKWELL_NO_STAGE_EXPERTS").is_none();
         // INKWELL_STAGE_MB caps each staging buffer: per layer only the first experts of its cold block that fit are
         // copied, the others are still read over PCIe. Smaller buffers leave more VRAM to the experts.
-        let stage_cap: usize = std::env::var("INKWELL_STAGE_MB").ok().and_then(|v| v.parse::<usize>().ok()).map_or(usize::MAX, |mb| mb << 20);
+        // Default 128 MB: the best of 32 / 64 / 128 / no cap measured on 9/12 (measurement I2: prompt reading as fast as
+        // with no cap, generation 2-4% below no staging instead of 6-12%). 0 means no cap.
+        let stage_cap: usize = match std::env::var("INKWELL_STAGE_MB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(128) {
+            0 => usize::MAX,
+            mb => mb << 20,
+        };
         // per layer: how many of its cold experts are copied (a prefix of its cold block)
         let mut stage_n: Vec<usize> = Vec::new();
         let host_set: std::collections::HashSet<String> = {
