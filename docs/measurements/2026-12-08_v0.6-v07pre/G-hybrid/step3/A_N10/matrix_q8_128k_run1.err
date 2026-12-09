@@ -1,0 +1,7 @@
+kernels compiled in 675.54ms
+weights in RAM (PCIe): 6 expert tensors, 1.64 GiB (free VRAM 14.81 GiB, KV+buffers 3.74 GiB)
+uploaded 12.58 GiB of weights in 5.16s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.62 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free

@@ -1,0 +1,8 @@
+first poll keys ['config', 'gpu', 'last_token_seq', 'memory', 'model', 'open_for_s', 'requests', 'routing', 'state', 'tokens', 'tracing_note'] model "precise"
+console config -> {'delay_ms': 400, 'mode': 'cumulative'}
+request seconds 23.41 usage {'completion_tokens': 800, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 3629, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 4429} finish length
+n_expert 128 k 8 visits 48
+total_prefill rows 48 sum 1393536
+total_decode rows 48 sum 307200
+requests [{"decode_s": 18.192146, "decode_tps": 43.97502086889584, "elapsed_s": 23.4045945, "gen_tokens": 800, "id": 1, "prefill_s": 5.2124031, "prefill_tps": 696.2239739286472, "prompt_tokens": 3629, "reason": "length", "reused": 0, "traced": true}]
+memory {"host_weight_bytes": 2403136512, "kv_per_token": 9216, "kv_read_per_token": 40817664, "kv_reserved": 998244352, "kv_type": "Mix(8192)", "kv_used": 40817664, "pcie_per_token_expected": 119439360, "vram_used": 16258121728, "weights_read_per_token": 3997154304}

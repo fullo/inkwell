@@ -1,0 +1,1 @@
+cmd: (cd F:\claude\v07pre\E; inkwell.exe serve --mode precise --port 8099 --model <UD-IQ3_XXS snapshot path> --model-precise F:\GitHub\Inference\models\Inkling-2-Mini-official-NVFP4.gguf) vram_before_mib=1752 start=17:18:07

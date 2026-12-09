@@ -1,0 +1,10 @@
+max_draft 0: 1500 token in 19.74s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 35.14s = 42.7 tok/s | verify 217 drafted 1726 accepted 894 (52%) steps 389
+identical prefix: 33 / 1500 tokens
+--- output (speculative):
+<|message_model|><|content_thinking|>The user wants me to rewrite the file replacing every comment with its Italian translation, without changing the code. Need answer only with the file. Need translate comments: doc comments and inline comments. Keep code unchanged. Need be careful: comments include `//!`, `///`, `//`. Translate to Italian. No code changes. Need produce full file.
+
+Let's translate:
+//! Loop guard: stops a generation that keeps repeating itself (in the thinking, or with twice the repeats in the answer).
+//!
+//! Inkling-2-Mini sometimes gets stuck in long reasoning loops (model

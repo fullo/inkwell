@@ -1,0 +1,15 @@
+﻿
+Name                                     Id
+----                                     --
+EpicGamesLauncher                     22808
+EpicOnlineServicesUserHelper            408
+EpicOnlineServicesUserHelper          17868
+EpicWebHelper                         12072
+EpicWebHelper                         23824
+FortniteBootstrapper                   4920
+FortniteClient-Win64-Shipping         28032
+FortniteClient-Win64-Shipping_EAC_EOS 24356
+FortniteLauncher                      11704
+
+
+

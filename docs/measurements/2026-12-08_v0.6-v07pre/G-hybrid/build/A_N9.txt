@@ -1,0 +1,22 @@
+cmd: python make_hybrid.py <NVFP4> <UD-IQ3_XXS> F:/GitHub/Inference/models/hybrid/A_N9.gguf 0,1,2,3,4,5,18,19,20
+  blk.0.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.0.ffn_gate_up_exps.weight        NVFP4  -> IQ2_XXS                         364.5 ->    167.1 MiB
+  blk.1.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.1.ffn_gate_up_exps.weight        NVFP4  -> IQ2_S                           364.5 ->    207.6 MiB
+  blk.2.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.2.ffn_gate_up_exps.weight        NVFP4  -> IQ2_S                           364.5 ->    207.6 MiB
+  blk.3.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.3.ffn_gate_up_exps.weight        NVFP4  -> IQ2_S                           364.5 ->    207.6 MiB
+  blk.4.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.4.ffn_gate_up_exps.weight        NVFP4  -> IQ2_XS                          364.5 ->    187.3 MiB
+  blk.5.ffn_down_exps.weight           NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.5.ffn_gate_up_exps.weight        NVFP4  -> IQ2_S                           364.5 ->    207.6 MiB
+  blk.18.ffn_down_exps.weight          NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.18.ffn_gate_up_exps.weight       NVFP4  -> IQ2_S                           364.5 ->    207.6 MiB
+  blk.19.ffn_down_exps.weight          NVFP4  -> NVFP4                           182.2 ->    182.2 MiB
+  blk.19.ffn_gate_up_exps.weight       NVFP4  -> IQ3_XXS                         364.5 ->    248.1 MiB
+  blk.20.ffn_down_exps.scale           F32    -> (dropped: not in IQ3 file)        0.0 ->      0.0 MiB
+  blk.20.ffn_down_exps.weight          NVFP4  -> IQ4_NL                          182.2 ->    182.2 MiB
+  blk.20.ffn_gate_up_exps.scale        F32    -> (dropped: not in IQ3 file)        0.0 ->      0.0 MiB
+  blk.20.ffn_gate_up_exps.weight       NVFP4  -> IQ3_XXS                         364.5 ->    248.1 MiB
+layers [0, 1, 2, 3, 4, 5, 18, 19, 20]: 20 tensors replaced/dropped, saving 1.360 GiB, out 13.161 GiB

@@ -1,0 +1,12 @@
+max_draft 0: 1500 token in 19.74s = 76.0 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 34.77s = 43.1 tok/s | verify 219 drafted 1744 accepted 956 (55%) steps 325
+identical prefix: 23 / 1500 tokens
+--- output (speculative):
+<|message_model|><|content_thinking|>The user wants me to rewrite the file replacing every comment with its Italian translation, without changing the code. I need to translate comments only, keeping code identical.
+
+Let me identify comments:
+- `//! Loop guard: stops a generation that keeps repeating itself (in the thinking, or with twice the repeats in the`
+- `//! answer).`
+- `//!`
+- `//! Inkling-2-Mini sometimes gets stuck in long reasoning loops (model card, "Repetitive reasoning"), especially`
+- `//! while debugging code. The guard counts every run of `ngram` consecutive generated tokens; w
