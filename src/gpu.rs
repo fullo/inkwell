@@ -154,6 +154,16 @@ impl KvMode {
     }
 }
 
+/// The prefill chunk forced with INKWELL_PT (a multiple of 256 between PT and PT_MAX), if any.
+pub fn forced_chunk() -> Option<usize> {
+    std::env::var("INKWELL_PT").ok().and_then(|v| v.parse::<usize>().ok()).map(|p| p.clamp(PT, PT_MAX) / 256 * 256)
+}
+
+/// Bytes of the weights the engine wants in VRAM: every tensor but the token embeddings, which stay in RAM.
+pub fn vram_weight_bytes(g: &Gguf) -> usize {
+    g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum()
+}
+
 /// Environment switches, read once (the hot paths call these per kernel launch).
 pub fn env_flag(name: &str) -> bool {
     static CACHE: std::sync::OnceLock<std::sync::Mutex<HashMap<String, bool>>> = std::sync::OnceLock::new();
@@ -785,32 +795,18 @@ impl Engine {
         // per layer: how many of its cold experts are copied (a prefix of its cold block)
         let mut stage_n: Vec<usize> = Vec::new();
         let host_set: std::collections::HashSet<String> = {
-            let kv_mode = KvMode::from_env();
-            let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
-            let per_tok = match kv_mode {
-                KvMode::F16 => 4096,
-                KvMode::Q8 => 2176,
-                KvMode::Q4 | KvMode::Mix(_) => 1152,
-            } * n_full;
+            // the sizes of the KV cache and of the buffers come from vram.rs, shared with `serve --ctx auto`
+            let plan = crate::vram::Plan::new(&cfg, KvMode::from_env());
             let (free, _) = ctx.mem_get_info()?;
-            let total: usize = g.tensors.values().filter(|t| t.name != "token_embd.weight").map(|t| t.size).sum();
-            let n_swa_slots = cfg.n_phys - 4 + (cfg.n_passes - 1) * (cfg.core_end - cfg.core_start - 2);
-            // KV + buffers for a prefill chunk of `p` tokens: the prefill buffers grow by about 0.67 MB per token
-            // of chunk (measured: +1.28 GB from 512 to 2048, SWA rings included)
-            let reserve_for = |p: usize| {
-                let ring = if let KvMode::Mix(r) = kv_mode { r.max(p).min(max_ctx) * 2176 * n_full } else { 0 };
-                let swa_kv = n_swa_slots * (cfg.n_swa + p) * 4096;
-                let bufs = (1400usize << 20) + (p - PT) * (p > PT) as usize * 700_000;
-                (per_tok * max_ctx + ring + swa_kv, per_tok * max_ctx + ring + swa_kv + bufs)
-            };
+            let total = vram_weight_bytes(g);
             // the largest chunk that keeps every weight in VRAM; INKWELL_PT forces one
-            pt = match std::env::var("INKWELL_PT").ok().and_then(|v| v.parse::<usize>().ok()) {
-                Some(p) => p.clamp(PT, PT_MAX) / 256 * 256,
-                None => [PT_MAX, 1024, PT].into_iter().find(|&p| total + reserve_for(p).1 <= free).unwrap_or(PT),
+            pt = match forced_chunk() {
+                Some(p) => p,
+                None => plan.chunk(total, free, max_ctx),
             };
-            let (kv_r, reserve) = reserve_for(pt);
+            let (kv_r, reserve) = plan.reserve(pt, max_ctx);
             kv_reserve = kv_r;
-            kv_per_tok = per_tok;
+            kv_per_tok = plan.per_tok;
             let mut set = std::collections::HashSet::new();
             let forced: Option<f64> = std::env::var("INKWELL_HOST_GB").ok().and_then(|v| v.parse().ok());
             let mut need = total + reserve;
