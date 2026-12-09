@@ -27,6 +27,8 @@ The texts and needles of v0.6 measurement 7, server context 140,000: **3/3**.
 | 90% | 130,698 | yes | 190.8 s |
 
 ## 1c. One long real request, precise mode q8, server context 128K
+**Cannot be repeated by others: the text is private.** The same test on a public book is in `public/results.md`.
+
 A whole private book (99,432 prompt tokens) and a request for a summary, 512 answer tokens, temperature 0. One run each.
 
 | | prompt | generation | whole request | experts in RAM |
@@ -50,6 +52,7 @@ On the mean of the two runs Inkwell reads 12-16% faster and generates 23-25% fas
 - The built-in expert profile was made from 48 requests that include these two, which favours Inkwell. Six requests
   outside the profile are in `K/results.md`: generation +21% on average, prompt reading +5%. llama.cpp also read these
   two faster there, so the 12-16% above overstates the difference in prompt reading.
+- corso-1 is a private text and cannot be repeated by others; rust-1 can (`../2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl`).
 - With a 32K prompt of source code llama.cpp is still ahead: 1,336 / 49.2 (v0.6 measurement 5b) against 1,258 / 46.5
   for Inkwell with 128 MB buffers (measurement I2). Those two come from different sessions.
 
@@ -73,3 +76,36 @@ figure for q4 393,216 (58.6) is generation after a 20-token prompt; 37.0 is with
 ## Files
 `env.json`; `raw/` (1a, 1b, 1c, 2, 3: commands with VRAM before the run, startup logs, results); `scripts/`. The book,
 its name and the answers are not included.
+
+## How to reproduce
+Model files, revisions and SHA-256: `models.md`. Build Inkwell at f4d8d76 (`cargo build --release`), fetch the corpus with
+`bench/bench.ps1 corpus` (or `bench/bench.sh corpus`), keep other programs off the GPU, one engine at a time.
+
+```bash
+export INKWELL_CORPUS=bench/corpus/llama.cpp
+# 1a, three times each
+inkwell matrix <NVFP4.gguf> q8 65536 bench
+inkwell matrix <NVFP4.gguf> q8 131072 bench
+inkwell matrix <NVFP4.gguf> q4 131072 bench
+# 1b: in niah_precise.py set ROOT (the corpus folder) and CACHE (any folder)
+inkwell serve --mode precise --kv q8 --ctx-precise 140000 --kv-cache-gb 0 --port 8095 --model <UD-IQ3_XXS.gguf> --model-precise <NVFP4.gguf>
+python raw/1b/niah_precise.py http://127.0.0.1:8095 inkwell niah.jsonl 131072
+# 2, rust-1 only: start one server, send, stop it, then the other
+llama-server -m <NVFP4.gguf> -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -ncmoe 2 --port 8096
+python public/scripts/replay.py http://127.0.0.1:8096 llama.cpp out.jsonl 2 "../2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl#rust-1"
+inkwell serve --mode precise --kv q8 --ctx-precise 33792 --kv-cache-gb 0 --port 8099 --model <UD-IQ3_XXS.gguf> --model-precise <NVFP4.gguf>
+python public/scripts/replay.py http://127.0.0.1:8099 inkwell out.jsonl 2 "../2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl#rust-1"
+# 3
+inkwell matrix <UD-IQ3_XXS.gguf> q8 262144 bench
+inkwell matrix <UD-IQ3_XXS.gguf> q4 393216 bench
+```
+1c on a public text: `public/results.md`. `replay.py` asks for 512 answer tokens (as in K); section 2 above used 500.
+
+The needle texts are not stored here: `niah_precise.py` rebuilds them from the corpus. Checked on 2026-12-09: each file used
+is exactly the beginning of the text that `hay()` builds from the corpus at its fixed commit, with CRLF read as LF, cut at
+this length: 94,976 characters (32K), 189,952 (64K), 344,064 (128K), 777,023 (256K).
+
+The scripts in `scripts/` are the record of what ran on the measurement PC and keep its fixed paths. To run them elsewhere
+replace: `F:/claude/b-*/release/inkwell.exe` (the binary), `F:/GitHub/Inference/models/...` and `F:/Claude/Unsloth/hub/...`
+(the model files), `F:/GitHub/Inference-bench` (a clone of this repository where `bench/bench.ps1 corpus` has been run),
+`F:/claude/v07pre/...` (a working folder) and the Python path. The commands below need none of them.

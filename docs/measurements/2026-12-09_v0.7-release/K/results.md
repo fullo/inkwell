@@ -22,6 +22,10 @@ Speeds in tokens/s from each server's `timings`, both runs shown; percentages co
 | corso-1 (in the profile) | 2,124 | 1,117 / 1,105 | 1,228 / 1,230 | +11% | 52.7 / 52.6 | 63.7 / 63.6 | +21% | 1.69% |
 | **mean of the two in the profile** | | **1,164** | **1,232** | **+6%** | **52.4** | **64.8** | **+24%** | **1.47%** |
 
+**Request c and corso-1 are private texts and cannot be repeated by others.** Mean of the five public requests (a, b, d, e,
+f), from the same raw data: **llama.cpp 1,213 / 52.2, Inkwell 1,278 / 63.1** (+5% prompt reading, +21% generation), 1.84% of
+the picks on experts in RAM. A public request in place of c is in `../public/results.md`.
+
 Mean time of a whole new request: 12.8 s with llama.cpp, 11.0 s with Inkwell.
 
 ## Reading
@@ -42,3 +46,21 @@ Mean time of a whole new request: 12.8 s with llama.cpp, 11.0 s with Inkwell.
 `requests/` (request c is private: only its hash and token count are published), `raw/`, `scripts/`. The share of picks
 comes from a separate pass with telemetry on (`raw/share.jsonl`), not from the timed runs. In that file `n_host_experts`
 is wrongly named: it is the size in bytes of the experts in RAM.
+
+## How to reproduce
+Model files and revisions: `../models.md`. Start one server, send the requests, stop it, then do the same with the other.
+From this folder:
+
+```bash
+llama-server -m <NVFP4.gguf> -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -ncmoe 2 --port 8096
+python ../public/scripts/replay.py http://127.0.0.1:8096 llama.cpp out.jsonl 2 requests/a-python-review.json requests/b-c-function.json requests/d-translation.json requests/e-table-reasoning.json requests/f-tools-multiturn.json
+inkwell serve --mode precise --kv q8 --ctx-precise 33792 --kv-cache-gb 0 --port 8099 --model <UD-IQ3_XXS.gguf> --model-precise <NVFP4.gguf>
+python ../public/scripts/replay.py http://127.0.0.1:8099 inkwell out.jsonl 2 requests/a-python-review.json requests/b-c-function.json requests/d-translation.json requests/e-table-reasoning.json requests/f-tools-multiturn.json
+```
+`requests/sha256.txt` has the hashes of the files with LF line endings; a Git checkout that converts to CRLF changes them,
+but not the text that is sent.
+
+The scripts in `scripts/` are the record of what ran on the measurement PC and keep its fixed paths. To run them elsewhere
+replace: `F:/claude/b-*/release/inkwell.exe` (the binary), `F:/GitHub/Inference/models/...` and `F:/Claude/Unsloth/hub/...`
+(the model files), `F:/GitHub/Inference-bench` (a clone of this repository where `bench/bench.ps1 corpus` has been run),
+`F:/claude/v07pre/...` (a working folder) and the Python path. The commands below need none of them.

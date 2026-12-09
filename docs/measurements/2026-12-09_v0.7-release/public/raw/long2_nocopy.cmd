@@ -1,0 +1,1 @@
+cmd: INKWELL_NO_STAGE_EXPERTS=1 inkwell.exe serve --mode precise --kv q8 --ctx-precise 131072 --kv-cache-gb 0 --port 8099 --model <UD-IQ3_XXS> --model-precise <NVFP4> vram_before_mib=1448 start=19:02:00
