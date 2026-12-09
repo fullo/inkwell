@@ -1,0 +1,52 @@
+eager chunk of 512: 615.77 ms
+ 486.325 ms    96x   5065.9 us  gemmq2_nvfp4
+  36.202 ms   288x    125.7 us  gemmq2_q8_0
+  14.639 ms   336x     43.6 us  gemm_f32b
+  12.744 ms    48x    265.5 us  attn_tc_b
+  11.967 ms   384x     31.2 us  quant_q8s
+   8.784 ms   120x     73.2 us  mix2_b
+   7.291 ms    48x    151.9 us  situ_b
+   5.426 ms   192x     28.3 us  conv_b2
+   4.580 ms    48x     95.4 us  moe_combine_b
+   4.171 ms    96x     43.5 us  ctl_cat_b
+   3.398 ms    64x     53.1 us  gemm_bf16
+   3.328 ms    97x     34.3 us  rmsnorm
+   2.737 ms   192x     14.3 us  conv_b_hist
+   2.672 ms    96x     27.8 us  ctl_combine_b
+   1.762 ms    48x     36.7 us  qkvr_post_b
+   1.210 ms     1x   1210.1 us  gemv_q8_0 g6282x1
+   0.813 ms    48x     16.9 us  moe_sort
+   0.787 ms    48x     16.4 us  moe_route_b
+   0.351 ms    13x     27.0 us  copy_f32
+   0.219 ms     1x    218.9 us  embed_b
+   0.187 ms     8x     23.4 us  attn_tc_merge
+   0.016 ms     1x     16.1 us  lsamp1
+   0.013 ms     1x     12.7 us  pos_add
+   0.012 ms     1x     12.3 us  lsamp3
+   0.011 ms     1x     11.4 us  lsamp2
+eager chunk of 512: 611.93 ms
+ 482.525 ms    96x   5026.3 us  gemmq2_nvfp4
+  36.091 ms   288x    125.3 us  gemmq2_q8_0
+  14.672 ms   336x     43.7 us  gemm_f32b
+  12.716 ms    48x    264.9 us  attn_tc_b
+  11.984 ms   384x     31.2 us  quant_q8s
+   8.817 ms   120x     73.5 us  mix2_b
+   7.193 ms    48x    149.9 us  situ_b
+   5.397 ms   192x     28.1 us  conv_b2
+   4.604 ms    48x     95.9 us  moe_combine_b
+   4.371 ms    96x     45.5 us  ctl_cat_b
+   3.411 ms    64x     53.3 us  gemm_bf16
+   3.326 ms    97x     34.3 us  rmsnorm
+   2.855 ms   192x     14.9 us  conv_b_hist
+   2.622 ms    96x     27.3 us  ctl_combine_b
+   1.853 ms    48x     38.6 us  qkvr_post_b
+   1.210 ms     1x   1210.1 us  gemv_q8_0 g6282x1
+   0.800 ms    48x     16.7 us  moe_sort
+   0.767 ms    48x     16.0 us  moe_route_b
+   0.387 ms    13x     29.8 us  copy_f32
+   0.220 ms     1x    220.4 us  embed_b
+   0.189 ms     8x     23.7 us  attn_tc_merge
+   0.016 ms     1x     16.0 us  lsamp1
+   0.013 ms     1x     12.7 us  pos_add
+   0.012 ms     1x     12.3 us  lsamp3
+   0.011 ms     1x     11.4 us  lsamp2

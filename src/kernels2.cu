@@ -307,7 +307,7 @@ __device__ void gemv_down_situ_impl(const u8* __restrict__ W, long long mat_stri
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int r_end = min(rows, (int)(blockIdx.x + 1) * GEMV_ROWS);
     for (int r = blockIdx.x * GEMV_ROWS + warp; r < r_end; r += nw) {
-        const u8* rowp = W + (long long)mat * mat_stride + (long long)r * row_bytes;
+        const u8* rowp = expert_w(W, mat_stride, mat) + (long long)r * row_bytes;
         float acc = warp_sum(row_dot<T>(rowp, xs, nff >> 3, lane));
         if (lane == 0) y[(long long)slot * rows + r] = acc;
     }

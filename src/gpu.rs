@@ -257,6 +257,15 @@ struct GT {
     cols: usize,
     row_bytes: usize,
     mat_stride: usize,
+    /// expert tensor split between VRAM and host memory: `ptr` is a table of one address per expert
+    table: bool,
+}
+
+impl GT {
+    /// the stride argument of the kernels: bytes between experts, or -1 when `ptr` is a table of addresses
+    fn ms(&self) -> i64 {
+        if self.table { -1 } else { self.mat_stride as i64 }
+    }
 }
 
 struct GLayer {
@@ -418,6 +427,8 @@ pub struct Engine {
     /// per physical layer: bytes of one expert (gate+up and down), and the part of them kept in pinned host memory
     pub expert_bytes: Vec<usize>,
     pub host_expert_bytes: Vec<usize>,
+    /// per physical layer and expert: bytes of it in pinned host memory (read over PCIe when it is picked)
+    pub host_experts: Vec<Vec<usize>>,
     /// KV cache type and the VRAM reserved for it (and the attention buffers) at load
     pub kv_desc: String,
     pub kv_reserve: usize,
@@ -729,6 +740,16 @@ impl Engine {
         let kv_reserve: usize;
         let kv_per_tok: usize;
         let pt: usize;
+        // per physical layer, size of one expert (all its expert tensors together)
+        let mut one_expert = vec![0usize; cfg.n_phys];
+        for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
+            let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+            if il < cfg.n_phys {
+                one_expert[il] += t.size / cfg.n_expert;
+            }
+        }
+        // experts in host memory one by one (the least used, from the profile): [layer][expert]
+        let mut cold: Vec<Vec<bool>> = Vec::new();
         let host_set: std::collections::HashSet<String> = {
             let kv_mode = KvMode::from_env();
             let n_full = 2 + 2 * cfg.n_passes; // global layers outside the loop + those inside, per pass
@@ -763,7 +784,23 @@ impl Engine {
                 Some(gb) => total.saturating_sub((gb * 1073741824.0) as usize) + reserve,
                 None => free,
             };
-            if need > target {
+            let profile = if need > target { crate::experts::load(cfg.n_phys, cfg.n_expert) } else { None };
+            if let Some(p) = profile.filter(|_| need > target) {
+                let visits: Vec<usize> =
+                    (0..cfg.n_phys).map(|il| if il >= cfg.core_start && il < cfg.core_end { cfg.n_passes } else { 1 }).collect();
+                let pw: f64 = std::env::var("INKWELL_EXPERT_PREFILL_WEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
+                cold = crate::experts::choose_cold(&p, &one_expert, &visits, cfg.n_expert_used, pt, pw, need - target);
+                let n: usize = cold.iter().map(|l| l.iter().filter(|&&c| c).count()).sum();
+                let bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();
+                let n_loop: usize = cold[cfg.core_start..cfg.core_end].iter().map(|l| l.iter().filter(|&&c| c).count()).sum();
+                eprintln!(
+                    "weights in RAM (PCIe): {n} least used experts ({n_loop} in the looped layers; profile: {}, prefill weight {pw}), {:.2} GiB (free VRAM {:.2} GiB, KV+buffers {:.2} GiB)",
+                    p.source,
+                    bytes as f64 / 1073741824.0,
+                    free as f64 / 1073741824.0,
+                    reserve as f64 / 1073741824.0
+                );
+            } else if need > target {
                 // candidates: experts of layers outside the loop first, then inside; largest first
                 let mut cands: Vec<(bool, usize, String)> = g
                     .tensors
@@ -797,17 +834,32 @@ impl Engine {
             }
             set
         };
-        let mut expert_bytes = vec![0usize; cfg.n_phys];
-        let mut host_expert_bytes = vec![0usize; cfg.n_phys];
-        for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
-            let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
-            if il < cfg.n_phys {
-                expert_bytes[il] += t.size / cfg.n_expert;
-                if host_set.contains(&t.name) {
-                    host_expert_bytes[il] += t.size / cfg.n_expert;
+        let expert_bytes = one_expert.clone();
+        // per layer and expert: bytes of it in host memory. Split experts: all of it or nothing; whole tensors: the
+        // part of every expert in the tensors moved (e.g. only ffn_gate_up_exps of a layer)
+        let host_experts: Vec<Vec<usize>> = (0..cfg.n_phys)
+            .map(|il| {
+                if let Some(c) = cold.get(il) {
+                    c.iter().map(|&x| if x { one_expert[il] } else { 0 }).collect()
+                } else {
+                    let part: usize = g
+                        .tensors
+                        .values()
+                        .filter(|t| {
+                            t.name.contains("_exps.weight")
+                                && host_set.contains(&t.name)
+                                && t.name.split('.').nth(1).and_then(|x| x.parse::<usize>().ok()) == Some(il)
+                        })
+                        .map(|t| t.size / cfg.n_expert)
+                        .sum();
+                    vec![part; cfg.n_expert]
                 }
-            }
-        }
+            })
+            .collect();
+        // per layer: bytes in host memory per expert, averaged over the 128 (what a uniform pick would read)
+        let host_expert_bytes: Vec<usize> =
+            host_experts.iter().map(|l| l.iter().sum::<usize>() / cfg.n_expert.max(1)).collect();
+        let cold_ref = &cold;
         let mut layer_dense_bytes = vec![0usize; cfg.n_phys];
         let mut head_bytes = 0usize;
         for t in g.tensors.values().filter(|t| !t.name.contains("_exps.weight") && t.name != "token_embd.weight") {
@@ -820,6 +872,49 @@ impl Engine {
         let uploaded = std::cell::Cell::new(0usize);
         let up = |t: &TensorInfo| -> Result<GT> {
             let data = g.data(t);
+            let cols = t.dims[0] as usize;
+            let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
+            let row_bytes = quant::row_bytes(t.ty, cols);
+            let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+            let split = t.name.contains("_exps.weight") && cold_ref.get(il).is_some_and(|c| c.iter().any(|&x| x));
+            if split {
+                // hot experts in one VRAM block, cold ones in one pinned host block, and a table of addresses
+                let c = &cold_ref[il];
+                let ms = rows * row_bytes;
+                if ms * cfg.n_expert != data.len() {
+                    bail!("{}: {} bytes, not {} experts of {ms}", t.name, data.len(), cfg.n_expert);
+                }
+                let n_cold = c.iter().filter(|&&x| x).count();
+                let n_hot = cfg.n_expert - n_cold;
+                let host = unsafe { result::malloc_host(n_cold * ms, 0x02) }? as *mut u8;
+                track_host(host as u64);
+                let mut hdev: sys::CUdeviceptr = 0;
+                unsafe { sys::cuMemHostGetDevicePointer_v2(&mut hdev, host as *mut std::ffi::c_void, 0) }.result()?;
+                let mut hot_bytes = Vec::with_capacity(n_hot * ms);
+                let (mut ih, mut ic) = (0usize, 0usize);
+                let mut addr = vec![0u64; cfg.n_expert];
+                for e in 0..cfg.n_expert {
+                    let src = &data[e * ms..(e + 1) * ms];
+                    if c[e] {
+                        unsafe { std::ptr::copy_nonoverlapping(src.as_ptr(), host.add(ic * ms), ms) };
+                        addr[e] = hdev + (ic * ms) as u64;
+                        ic += 1;
+                    } else {
+                        hot_bytes.extend_from_slice(src);
+                        addr[e] = ih as u64 * ms as u64; // offset, made absolute below
+                        ih += 1;
+                    }
+                }
+                let hot = if n_hot > 0 { stream.clone_htod(&hot_bytes)?.leak().tracked() } else { 0 };
+                for e in 0..cfg.n_expert {
+                    if !c[e] {
+                        addr[e] += hot;
+                    }
+                }
+                let table = stream.clone_htod(&addr)?.leak().tracked();
+                uploaded.set(uploaded.get() + n_hot * ms + addr.len() * 8);
+                return Ok(GT { ptr: table, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: true });
+            }
             let dev = if host_set.contains(&t.name) {
                 let host = unsafe { result::malloc_host(data.len(), 0x02) }? as *mut u8;
                 track_host(host as u64);
@@ -831,9 +926,6 @@ impl Engine {
                 stream.clone_htod(data)?.leak().tracked()
             };
             uploaded.set(uploaded.get() + data.len());
-            let cols = t.dims[0] as usize;
-            let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
-            let row_bytes = quant::row_bytes(t.ty, cols);
             Ok(GT {
                 ptr: dev,
                 ty: t.ty,
@@ -841,6 +933,7 @@ impl Engine {
                 cols,
                 row_bytes,
                 mat_stride: rows * row_bytes,
+                table: false,
             })
         };
         let mut w = |n: &str| -> Result<GT> { up(g.tensor(n)?) };
@@ -860,7 +953,7 @@ impl Engine {
             let cols = t.dims[0] as usize;
             let rows = t.dims[1] as usize;
             let row_bytes = quant::row_bytes(t.ty, cols);
-            GT { ptr: dptr, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes }
+            GT { ptr: dptr, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: false }
         };
         let tok_norm = w("token_embd_norm.weight")?.ptr;
         let output = w("output.weight")?;
@@ -1221,7 +1314,10 @@ impl Engine {
             free as f64 / 1073741824.0,
             total as f64 / 1073741824.0
         );
-        let host_weight_bytes: usize = host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + tok_embd.rows * tok_embd.row_bytes;
+        // whole tensors in host memory, the experts split out one by one, and the embedding table
+        let cold_bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();
+        let host_weight_bytes: usize =
+            host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + cold_bytes + tok_embd.rows * tok_embd.row_bytes;
         Ok(Engine {
             vram_used: total - free,
             host_weight_bytes,
@@ -1259,6 +1355,7 @@ impl Engine {
             tr,
             expert_bytes,
             host_expert_bytes,
+            host_experts,
             kv_desc: format!("{:?}", KvMode::from_env()),
             kv_reserve,
             kv_per_tok,
@@ -1432,8 +1529,8 @@ impl Engine {
             }
         }
         cases.push(("lm_head".into(), self.output, false));
-        {
-            let w = &self.layers[9].gate_up;
+        // VRAM read bandwidth on one whole expert tensor (none left whole when the experts are split: skipped)
+        if let Some(w) = self.layers.iter().map(|l| &l.gate_up).skip(9).chain(self.layers.iter().map(|l| &l.gate_up)).find(|w| !w.table) {
             let n = (w.mat_stride * 128 / 16) as i64;
             for blocks in [144u32, 288, 576, 1152] {
                 self.launch(
@@ -1630,7 +1727,7 @@ impl Engine {
             (w.cols * 4) as u32,
             &[
                 A::P(w.ptr),
-                A::L(w.mat_stride as i64),
+                A::L(w.ms()),
                 A::I(w.row_bytes as i32),
                 A::P(ids),
                 A::P(x),
@@ -2436,7 +2533,7 @@ impl Engine {
                 smem(gt),
                 &[
                     A::P(gt.ptr),
-                    A::L(gt.mat_stride as i64),
+                    A::L(gt.ms()),
                     A::I(gt.row_bytes as i32),
                     A::P(b.ids),
                     A::P(b.xq),
@@ -2491,7 +2588,7 @@ impl Engine {
                 smem(dt),
                 &[
                     A::P(dt.ptr),
-                    A::L(dt.mat_stride as i64),
+                    A::L(dt.ms()),
                     A::I(dt.row_bytes as i32),
                     A::P(b.ids),
                     A::P(b.xq),

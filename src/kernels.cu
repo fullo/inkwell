@@ -7,6 +7,13 @@ typedef unsigned short u16;
 typedef unsigned int u32;
 typedef unsigned long long u64;
 
+// Base of expert e in an expert tensor. ms >= 0: the experts are contiguous, ms bytes apart (W + e*ms).
+// ms < 0: W points to a table of one address per expert, so that each expert can live in VRAM or in pinned
+// host memory (the most used ones in VRAM, the rarely used ones in RAM, read over PCIe).
+__device__ __forceinline__ const u8* expert_w(const u8* W, long long ms, int e) {
+    return ms < 0 ? ((const u8* const*)W)[e] : W + (long long)e * ms;
+}
+
 __device__ __forceinline__ float h2f(u16 h) {
     float f;
     asm("{ .reg .b16 t; mov.b16 t, %1; cvt.f32.f16 %0, t; }" : "=f"(f) : "h"(h));
@@ -235,7 +242,7 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
     int G = cols >> 3;
     int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
     for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
-        const u8* rowp = W + (long long)mat * mat_stride + (long long)r * row_bytes;
+        const u8* rowp = expert_w(W, mat_stride, mat) + (long long)r * row_bytes;
         float acc = 0.0f;
         #pragma unroll 4
         for (int g = lane; g < G; g += 32) {

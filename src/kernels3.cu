@@ -194,7 +194,7 @@ __device__ void moe_q8_impl(const u8* __restrict__ W, long long mat_stride, int 
     int U = units_per_row<T>(cols);
     int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
     for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
-        const u8* rowp = W + (long long)mat * mat_stride + (long long)r * row_bytes;
+        const u8* rowp = expert_w(W, mat_stride, mat) + (long long)r * row_bytes;
         float acc = 0.0f;
         for (int u = lane; u < U; u += 32) acc += unit_dot<T>(rowp, u, xs, ds);
         acc = warp_sum(acc);
@@ -213,7 +213,7 @@ __device__ void moe_q8s_impl(const u8* __restrict__ W, long long mat_stride, int
     const float* ds = xd + (long long)slot * (x_stride / 32);
     int r0 = blockIdx.x * rpc;
     int nr = min(rpc, rows - r0);
-    const u8* src = W + (long long)mat * mat_stride + (long long)r0 * row_bytes;
+    const u8* src = expert_w(W, mat_stride, mat) + (long long)r0 * row_bytes;
     unsigned long long a0 = (unsigned long long)src & ~15ull;
     int off = (int)((unsigned long long)src - a0);
     int nvec = (off + nr * row_bytes + 15) >> 4;

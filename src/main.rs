@@ -1,5 +1,6 @@
 mod chat;
 mod eval;
+mod experts;
 mod gguf;
 mod gpu;
 mod loopguard;

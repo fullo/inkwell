@@ -271,7 +271,7 @@ __device__ void gemmq_impl(const u8* __restrict__ W, long long mat_stride, int r
     if (n0 >= cnt) return;
     int nn = min(QBN, cnt - n0);
     if (threadIdx.x < QBN) arow[threadIdx.x] = threadIdx.x < nn ? (alist ? alist[base + n0 + threadIdx.x] : n0 + threadIdx.x) : -1;
-    const u8* Wm = W + (long long)(alist ? e : 0) * mat_stride;
+    const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
     const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, gid = lane >> 2, tig = lane & 3;
     constexpr int NT = QBN / 8;  // n-tiles of 8 activation rows per warp
     float acc[NT][4];

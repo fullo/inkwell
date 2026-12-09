@@ -41,6 +41,7 @@ struct Static {
     visits: Vec<(usize, usize, usize, bool)>,
     expert_bytes: Vec<usize>,
     host_expert_bytes: Vec<usize>,
+    host_experts: Vec<Vec<usize>>,
     layer_dense_bytes: Vec<usize>,
     head_bytes: usize,
     vram_used: usize,
@@ -147,6 +148,7 @@ pub fn engine_ready(model: &str, mode: &str, eng: &crate::gpu::Engine) {
         visits: eng.visits(),
         expert_bytes: eng.expert_bytes.clone(),
         host_expert_bytes: eng.host_expert_bytes.clone(),
+        host_experts: eng.host_experts.clone(),
         layer_dense_bytes: eng.layer_dense_bytes.clone(),
         head_bytes: eng.head_bytes,
         vram_used: eng.vram_used,
@@ -230,7 +232,7 @@ pub fn token(fed: u32, pos: usize, tr: Option<&crate::gpu::TokenTrace>, tok: &cr
                     c.hist_dec[i] += 1;
                     c.total_dec[i] += 1;
                 }
-                pcie += c.st.host_expert_bytes.get(layer).copied().unwrap_or(0);
+                pcie += c.st.host_experts.get(layer).and_then(|h| h.get(e as usize)).copied().unwrap_or(0);
             }
         }
     }
@@ -394,6 +396,7 @@ pub fn snapshot(since: u64) -> Value {
             "visits": st.visits.iter().map(|&(slot, layer, pass, swa)| json!({"slot": slot, "layer": layer, "pass": pass, "attn": if swa { "window" } else { "global" }})).collect::<Vec<_>>(),
             "expert_bytes": st.expert_bytes,
             "host_expert_bytes": st.host_expert_bytes,
+            "host_experts": st.host_experts,
         },
         "memory": {
             "vram_used": st.vram_used,

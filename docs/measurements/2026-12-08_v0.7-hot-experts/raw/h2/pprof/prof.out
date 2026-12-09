@@ -1,0 +1,52 @@
+eager chunk of 512: 625.58 ms
+ 495.565 ms    96x   5162.1 us  gemmq2_nvfp4
+  36.902 ms   288x    128.1 us  gemmq2_q8_0
+  14.623 ms   336x     43.5 us  gemm_f32b
+  12.616 ms    48x    262.8 us  attn_tc_b
+  11.873 ms   384x     30.9 us  quant_q8s
+   8.813 ms   120x     73.4 us  mix2_b
+   7.439 ms    48x    155.0 us  situ_b
+   5.279 ms   192x     27.5 us  conv_b2
+   4.872 ms    48x    101.5 us  moe_combine_b
+   4.359 ms    96x     45.4 us  ctl_cat_b
+   3.370 ms    64x     52.7 us  gemm_bf16
+   3.217 ms    97x     33.2 us  rmsnorm
+   2.735 ms   192x     14.2 us  conv_b_hist
+   2.496 ms    96x     26.0 us  ctl_combine_b
+   1.905 ms    48x     39.7 us  qkvr_post_b
+   1.212 ms     1x   1211.9 us  gemv_q8_0 g6282x1
+   0.836 ms    48x     17.4 us  moe_sort
+   0.735 ms    48x     15.3 us  moe_route_b
+   0.347 ms    13x     26.7 us  copy_f32
+   0.243 ms     1x    243.1 us  embed_b
+   0.198 ms     8x     24.7 us  attn_tc_merge
+   0.037 ms     1x     37.3 us  lsamp2
+   0.015 ms     1x     15.1 us  lsamp1
+   0.014 ms     1x     14.1 us  lsamp3
+   0.011 ms     1x     11.1 us  pos_add
+eager chunk of 512: 625.70 ms
+ 497.399 ms    96x   5181.2 us  gemmq2_nvfp4
+  36.577 ms   288x    127.0 us  gemmq2_q8_0
+  14.574 ms   336x     43.4 us  gemm_f32b
+  12.742 ms    48x    265.5 us  attn_tc_b
+  11.852 ms   384x     30.9 us  quant_q8s
+   8.688 ms   120x     72.4 us  mix2_b
+   7.226 ms    48x    150.5 us  situ_b
+   4.991 ms   192x     26.0 us  conv_b2
+   4.642 ms    48x     96.7 us  moe_combine_b
+   4.223 ms    96x     44.0 us  ctl_cat_b
+   3.406 ms    64x     53.2 us  gemm_bf16
+   3.120 ms    97x     32.2 us  rmsnorm
+   2.674 ms   192x     13.9 us  conv_b_hist
+   2.484 ms    96x     25.9 us  ctl_combine_b
+   1.787 ms    48x     37.2 us  qkvr_post_b
+   1.212 ms     1x   1211.9 us  gemv_q8_0 g6282x1
+   0.825 ms    48x     17.2 us  moe_sort
+   0.723 ms    48x     15.1 us  moe_route_b
+   0.343 ms    13x     26.4 us  copy_f32
+   0.197 ms     8x     24.7 us  attn_tc_merge
+   0.189 ms     1x    189.0 us  embed_b
+   0.016 ms     1x     16.1 us  lsamp1
+   0.013 ms     1x     13.4 us  lsamp3
+   0.013 ms     1x     12.5 us  pos_add
+   0.010 ms     1x     10.0 us  lsamp2

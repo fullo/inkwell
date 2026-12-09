@@ -37,7 +37,7 @@ __device__ void gemvt_impl(const u8* __restrict__ W, long long mat_stride, int r
         ar[i] = a;
         xr[i] = a / x_div;
     }
-    const u8* Wm = W + (long long)(alist ? e : 0) * mat_stride;
+    const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
     for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {

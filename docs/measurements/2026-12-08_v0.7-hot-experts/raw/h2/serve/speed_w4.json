@@ -1,0 +1,46 @@
+[
+ {
+  "tag": "w4",
+  "run": 1,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 4.2291438,
+  "eval_count": 500,
+  "eval_duration_s": 7.3361605,
+  "gen_tok_s": 68.15554267112886,
+  "prompt_tok_s": 860.6943088575044
+ },
+ {
+  "tag": "w4",
+  "run": 1,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.7604535,
+  "eval_count": 500,
+  "eval_duration_s": 7.7129481,
+  "gen_tok_s": 64.82605529265781,
+  "prompt_tok_s": 769.4387896771309
+ },
+ {
+  "tag": "w4",
+  "run": 2,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 4.219255699,
+  "eval_count": 500,
+  "eval_duration_s": 7.2709906,
+  "gen_tok_s": 68.76642090556409,
+  "prompt_tok_s": 862.7114021230597
+ },
+ {
+  "tag": "w4",
+  "run": 2,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.758015,
+  "eval_count": 500,
+  "eval_duration_s": 7.7420602,
+  "gen_tok_s": 64.58229296641223,
+  "prompt_tok_s": 770.1190892725384
+ }
+]

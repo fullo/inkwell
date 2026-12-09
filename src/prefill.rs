@@ -183,7 +183,7 @@ impl Engine {
                 256,
                 &[
                     A::P(w.ptr),
-                    A::L(w.mat_stride as i64),
+                    A::L(w.ms()),
                     A::I(w.row_bytes as i32),
                     A::I(w.rows as i32),
                     A::I(w.cols as i32),
@@ -235,7 +235,7 @@ impl Engine {
             // dense q8_0 projections on the same kernel: grid of 64x64 tiles over all the chunk's tokens
             if !grouped && w.ty == GgmlType::Q8_0 && w.cols % 128 == 0 && !env_flag("INKWELL_GEMMQ1D") {
                 let args = |out: u64| {
-                    vec![A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                    vec![A::P(w.ptr), A::L(w.ms()), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
                          A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(out), A::I(n as i32), A::P(0), A::P(0),
                          A::I(self.cfg.n_expert as i32)]
                 };
@@ -266,7 +266,7 @@ impl Engine {
                         &format!("{tc}_32"),
                         (w.rows.div_ceil(128) as u32, (n.div_ceil(32) + self.cfg.n_expert.min(n)) as u32, 1),
                         256,
-                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                        &[A::P(w.ptr), A::L(w.ms()), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
                           A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(tmp), A::I(n as i32), A::P(alist), A::P(off),
                           A::I(self.cfg.n_expert as i32)],
                     )?;
@@ -274,7 +274,7 @@ impl Engine {
                         g2,
                         (w.rows.div_ceil(64) as u32, (n.div_ceil(g2bn) + self.cfg.n_expert.min(n)) as u32, 1),
                         128,
-                        &[A::P(w.ptr), A::L(w.mat_stride as i64), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
+                        &[A::P(w.ptr), A::L(w.ms()), A::I(w.row_bytes as i32), A::I(w.rows as i32), A::I(w.cols as i32),
                           A::P(p.qx), A::P(p.qxd), A::I(x_div as i32), A::P(y), A::I(n as i32), A::P(alist), A::P(off),
                           A::I(self.cfg.n_expert as i32)],
                     )?;
@@ -299,7 +299,7 @@ impl Engine {
                     128,
                     &[
                         A::P(w.ptr),
-                        A::L(w.mat_stride as i64),
+                        A::L(w.ms()),
                         A::I(w.row_bytes as i32),
                         A::I(w.rows as i32),
                         A::I(w.cols as i32),
@@ -327,7 +327,7 @@ impl Engine {
                 256,
                 &[
                     A::P(w.ptr),
-                    A::L(w.mat_stride as i64),
+                    A::L(w.ms()),
                     A::I(w.row_bytes as i32),
                     A::I(w.rows as i32),
                     A::I(w.cols as i32),
@@ -399,7 +399,7 @@ impl Engine {
             256,
             &[
                 A::P(w.ptr),
-                A::L(w.mat_stride as i64),
+                A::L(w.ms()),
                 A::I(w.row_bytes as i32),
                 A::I(w.rows as i32),
                 A::I(w.cols as i32),
