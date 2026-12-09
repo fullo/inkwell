@@ -47,8 +47,9 @@ both runs shown.
 | corso-1 | 2,124 | 1,068 / 1,023 | **1,214 / 1,212** | 51.6 / 51.5 | **63.6 / 62.8** |
 
 On the mean of the two runs Inkwell reads 12-16% faster and generates 23-25% faster. Limits of this comparison:
-- The built-in expert profile was made from 48 requests that include these two, which favours Inkwell. Requests outside
-  the profile were not measured.
+- The built-in expert profile was made from 48 requests that include these two, which favours Inkwell. Six requests
+  outside the profile are in `K/results.md`: generation +21% on average, prompt reading +5%. llama.cpp also read these
+  two faster there, so the 12-16% above overstates the difference in prompt reading.
 - With a 32K prompt of source code llama.cpp is still ahead: 1,336 / 49.2 (v0.6 measurement 5b) against 1,258 / 46.5
   for Inkwell with 128 MB buffers (measurement I2). Those two come from different sessions.
 
