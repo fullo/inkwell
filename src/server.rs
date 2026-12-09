@@ -341,6 +341,128 @@ struct OutParser<'a> {
     pending: Vec<u8>,
     tool_json: Vec<u8>,
     answer: String,
+    /// the first tool call whose JSON could not be read: the request ends with this error
+    invalid: Option<String>,
+}
+
+/// The members of a JSON object in the order written, duplicates kept (a plain `Value` keeps only the last one).
+struct Members(Vec<(String, Value)>);
+
+impl<'de> serde::Deserialize<'de> for Members {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        struct V;
+        impl<'de> serde::de::Visitor<'de> for V {
+            type Value = Members;
+            fn expecting(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+            fn visit_map<A: serde::de::MapAccess<'de>>(self, mut m: A) -> Result<Members, A::Error> {
+                let mut v = Vec::new();
+                while let Some(kv) = m.next_entry::<String, Value>()? {
+                    v.push(kv);
+                }
+                Ok(Members(v))
+            }
+        }
+        d.deserialize_map(V)
+    }
+}
+
+/// Reads one tool call written by the model: `{"name": ..., "args": {...}}` (or `"arguments"`; an arguments value
+/// that is a string holding a JSON object is accepted too). The name falls back to the message header.
+///
+/// Wrong shapes that Inkling-2-Mini writes are repaired (seen on 8/12: 12 and 2 of 14 unreadable calls; on 9/12 also
+/// both together, with the object closed too early and the name after it):
+///  - a parameter written next to "args" instead of inside it, with the brace that should close "args" left at the
+///    end: `{"name":"bash","args":{"command":"ls"},"timeout":120}}`. The extra closing braces are dropped and the
+///    parameter goes into the arguments (an argument of the same name already there wins);
+///  - the arguments written under "name", and the name after them: `{"name":{"command":"ls"},"name":"bash"}`.
+/// The third value is a short note when a repair was made. Anything else is an error whose message includes the
+/// raw text, so that the client and the model can see it.
+fn parse_tool_json(header: &str, raw: &[u8]) -> Result<(String, Value, Option<String>), String> {
+    let text = String::from_utf8_lossy(raw);
+    let shown = || {
+        // the start and the end: a mistake is often in the last characters
+        const HEAD: usize = 2000;
+        const TAIL: usize = 1500;
+        if text.len() > HEAD + TAIL + 100 {
+            let mut a = HEAD;
+            while !text.is_char_boundary(a) {
+                a -= 1;
+            }
+            let mut b = text.len() - TAIL;
+            while !text.is_char_boundary(b) {
+                b += 1;
+            }
+            format!("{} [... {} bytes left out ...] {}", &text[..a], b - a, &text[b..])
+        } else {
+            text.to_string()
+        }
+    };
+    let mut t = text.trim().to_string();
+    let mut repairs: Vec<&str> = Vec::new();
+    // a third shape (seen on 9/12): the object closed too early and more members after it,
+    // `{"name":"bash","args":{...},"timeout":30},"name":"bash"}`: drop that early brace
+    {
+        let mut first = serde_json::Deserializer::from_str(&t).into_iter::<Members>();
+        if let Some(Ok(_)) = first.next() {
+            let end = first.byte_offset();
+            if t[end..].trim_start().starts_with(',') && t[..end].ends_with('}') {
+                t = format!("{}{}", &t[..end - 1], &t[end..]);
+                repairs.push("object closed too early, the members after it read too");
+            }
+        }
+    }
+    let t = t.as_str();
+    let mut stream = serde_json::Deserializer::from_str(t).into_iter::<Members>();
+    let members = match stream.next() {
+        Some(Ok(m)) => m.0,
+        Some(Err(e)) => return Err(format!("tool call JSON is not valid ({e}); raw text of the tool call: {}", shown())),
+        None => return Err(format!("tool call is empty; raw text of the tool call: {}", shown())),
+    };
+    let rest = &t[stream.byte_offset()..];
+    if !rest.is_empty() {
+        if rest.chars().all(|c| c == '}' || c.is_whitespace()) {
+            repairs.push("extra closing brace dropped");
+        } else {
+            let e = serde_json::from_str::<Value>(t).err().map(|e| e.to_string()).unwrap_or_default();
+            return Err(format!("tool call JSON is not valid ({e}); raw text of the tool call: {}", shown()));
+        }
+    }
+    let name = members
+        .iter()
+        .find_map(|(k, v)| (k == "name").then(|| v.as_str()).flatten())
+        .map(str::to_string)
+        .unwrap_or_else(|| header.trim().to_string());
+    if name.is_empty() {
+        return Err(format!("tool call without a tool name; raw text of the tool call: {}", shown()));
+    }
+    let mut args = match members.iter().find(|(k, _)| k == "args" || k == "arguments").map(|(_, v)| v) {
+        Some(a @ Value::Object(_)) => a.clone(),
+        Some(Value::String(s)) => match serde_json::from_str::<Value>(s) {
+            Ok(a @ Value::Object(_)) => a,
+            _ => return Err(format!("tool call arguments are a string that is not a JSON object; raw text of the tool call: {}", shown())),
+        },
+        Some(_) => return Err(format!("tool call arguments are not a JSON object; raw text of the tool call: {}", shown())),
+        None => match members.iter().find(|(k, v)| k == "name" && v.is_object()) {
+            Some((_, a)) => {
+                repairs.push("arguments read from under \"name\"");
+                a.clone()
+            }
+            None => return Err(format!("tool call without \"args\" or \"arguments\"; raw text of the tool call: {}", shown())),
+        },
+    };
+    let obj = args.as_object_mut().expect("arguments are an object");
+    for (k, v) in &members {
+        if matches!(k.as_str(), "name" | "args" | "arguments" | "id" | "type") || obj.contains_key(k) {
+            continue;
+        }
+        obj.insert(k.clone(), v.clone());
+        repairs.push("parameter next to the arguments moved inside them");
+    }
+    repairs.dedup();
+    let note = (!repairs.is_empty()).then(|| repairs.join(", "));
+    Ok((name, args, note))
 }
 
 impl<'a> OutParser<'a> {
@@ -362,19 +484,21 @@ impl<'a> OutParser<'a> {
                 "<|end_message|>" => {
                     if self.mode == 3 {
                         let header = String::from_utf8_lossy(&self.header).into_owned();
-                        let v: Value =
-                            serde_json::from_slice(&self.tool_json).unwrap_or(Value::Null);
-                        let name = v
-                            .get("name")
-                            .and_then(Value::as_str)
-                            .map(str::to_string)
-                            .unwrap_or(header);
-                        let args = v
-                            .get("args")
-                            .or(v.get("arguments"))
-                            .cloned()
-                            .unwrap_or(json!({}));
-                        let _ = tx.send(Ev::ToolCall { name, args });
+                        match parse_tool_json(&header, &self.tool_json) {
+                            Ok((name, args, repaired)) => {
+                                if let Some(r) = repaired {
+                                    eprintln!("tool call repaired ({r}): {}", String::from_utf8_lossy(&self.tool_json));
+                                }
+                                let _ = tx.send(Ev::ToolCall { name, args });
+                            }
+                            Err(msg) => {
+                                // no silent `{}`: the request ends with an error that carries the raw text
+                                eprintln!("tool call not readable: {msg}");
+                                if self.invalid.is_none() {
+                                    self.invalid = Some(msg);
+                                }
+                            }
+                        }
                     }
                     self.mode = 0;
                 }
@@ -636,6 +760,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         pending: Vec::new(),
         tool_json: Vec::new(),
         answer: String::new(),
+        invalid: None,
     };
     let mut n = 0;
     let mut reason = "length";
@@ -702,6 +827,10 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         if reason == "loop" {
             break;
         }
+        if parser.invalid.is_some() {
+            reason = "tool_json_invalid";
+            break;
+        }
         if !job.stop.is_empty() && parser.answer.len() > before {
             if job
                 .stop
@@ -761,6 +890,11 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 })
         })
         .collect();
+    if let Some(msg) = parser.invalid.take() {
+        // an error instead of a tool call with empty arguments; the KV cache stays valid
+        let _ = job.tx.send(Ev::Error(msg));
+        return Ok(());
+    }
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),
@@ -2013,5 +2147,51 @@ mod tests {
         let (m, t) = anthropic_to_openai(&body).unwrap();
         let (_, marks) = render_marked(&m, Some(&t), 0.0).unwrap();
         assert_eq!(marks, vec![(1, 0), (3, 0)]);
+    }
+
+    /// A tool call the model wrote in a shape that cannot be read becomes an error with the raw text, never `{}`.
+    #[test]
+    fn tool_json_errors_carry_the_raw_text() {
+        let ok = parse_tool_json("bash", br#"{"name": "bash", "args": {"command": "ls"}}"#).unwrap();
+        assert_eq!(ok, ("bash".to_string(), json!({"command": "ls"}), None));
+        let ok = parse_tool_json("bash", br#" {"arguments": "{\"command\": \"ls\"}"} "#).unwrap();
+        assert_eq!(ok, ("bash".to_string(), json!({"command": "ls"}), None));
+        let bad = parse_tool_json("write", b"{\"name\": \"write\", \"args\": {\"content\": \"line\nnext\"").unwrap_err();
+        assert!(bad.contains("not valid") && bad.contains("raw text") && bad.contains("\"content\""), "{bad}");
+        let flat = parse_tool_json("bash", br#"{"name": "bash", "command": "ls"}"#).unwrap_err();
+        assert!(flat.contains("without \"args\"") && flat.contains("\"command\": \"ls\""), "{flat}");
+        let s = parse_tool_json("bash", br#"{"args": "ls -la"}"#).unwrap_err();
+        assert!(s.contains("not a JSON object"), "{s}");
+        let junk = parse_tool_json("bash", br#"{"name": "bash", "args": {"command": "ls"}} and more"#).unwrap_err();
+        assert!(junk.contains("not valid") && junk.contains("and more"), "{junk}");
+        let long = format!("{{\"args\": {{\"content\": \"{}END", "é".repeat(5000));
+        let e = parse_tool_json("write", long.as_bytes()).unwrap_err();
+        assert!(e.contains("bytes left out ...]") && e.ends_with("END"), "long raw text: start and end, cut on character boundaries");
+    }
+
+    /// The two wrong shapes seen on 8/12 (raw text from the second Anne Pro 2 run) are repaired.
+    #[test]
+    fn tool_json_known_shapes_are_repaired() {
+        // a parameter next to "args", and the brace that should close "args" at the end (12 of 14)
+        let raw = br#"{"name":"bash","args":{"command":"sleep 20 && gh pr checks 15 2>&1 | head -20"},"timeout":60}}"#;
+        let (name, args, note) = parse_tool_json("bash", raw).unwrap();
+        assert_eq!(name, "bash");
+        assert_eq!(args, json!({"command": "sleep 20 && gh pr checks 15 2>&1 | head -20", "timeout": 60}));
+        assert_eq!(note.as_deref(), Some("extra closing brace dropped, parameter next to the arguments moved inside them"));
+        // the arguments under "name", the name after them (2 of 14)
+        let raw = br#"{"name":{"command":"git add index.html && git push -u origin r2-task-12","timeout":120},"name":"bash"}"#;
+        let (name, args, note) = parse_tool_json("bash", raw).unwrap();
+        assert_eq!(name, "bash");
+        assert_eq!(args, json!({"command": "git add index.html && git push -u origin r2-task-12", "timeout": 120}));
+        assert_eq!(note.as_deref(), Some("arguments read from under \"name\""));
+        // both mistakes together: the object closed after "timeout", then the name again (1 call on 9/12)
+        let raw = br#"{"name":"bash","args":{"command":"npm test"},"timeout":30},"name":"bash"}"#;
+        let (name, args, note) = parse_tool_json("bash", raw).unwrap();
+        assert_eq!(name, "bash");
+        assert_eq!(args, json!({"command": "npm test", "timeout": 30}));
+        assert!(note.unwrap().starts_with("object closed too early"));
+        // an argument already inside wins over the one next to it
+        let (_, args, _) = parse_tool_json("bash", br#"{"name":"bash","args":{"command":"ls","timeout":5},"timeout":60}"#).unwrap();
+        assert_eq!(args, json!({"command": "ls", "timeout": 5}));
     }
 }
