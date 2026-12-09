@@ -1,0 +1,2 @@
+{"chapters_used": 25, "chapters_total": 25, "prompt_tokens_counted": 99432, "prompt_tokens": 99432, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 768.5774787306027, "gen_tok_s": 39.99756171114038, "total_s": 142.38, "finish": "length"}
+{"chapters_used": 25, "chapters_total": 25, "prompt_tokens_counted": 99432, "prompt_tokens": 99432, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 477.9753272022255, "gen_tok_s": 41.242088295396265, "total_s": 220.65, "finish": "length"}

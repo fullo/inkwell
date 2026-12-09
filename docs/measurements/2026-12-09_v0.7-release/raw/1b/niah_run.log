@@ -1,0 +1,3 @@
+{"engine": "inkwell-0.7-precise-q8", "ctx": 131072, "prompt_tokens": 130697, "depth": 0.1, "code": 37045, "hit": true, "seconds": 193.7, "answer": "37045 | ion. Answer only with the number.\n\nNeed final only number. Ensure no extra text."}
+{"engine": "inkwell-0.7-precise-q8", "ctx": 131072, "prompt_tokens": 130699, "depth": 0.5, "code": 44964, "hit": true, "seconds": 192.4, "answer": "44964 | reading text. Answer only number.\n\nNeed final only number. Ensure no extra text."}
+{"engine": "inkwell-0.7-precise-q8", "ctx": 131072, "prompt_tokens": 130698, "depth": 0.9, "code": 52883, "hit": true, "seconds": 190.8, "answer": "52883 | ad docs. It's allowed to extract from user-provided document. Final only number."}
