@@ -1,5 +1,7 @@
 # Prompt reading: experts in RAM copied to VRAM once per layer (measure I), 2026-12-09
 
+Measured binaries: measure I on commit dbb4aec, measure I2 on commit d7736bc. The later commit d78aac1 makes 128 MB the default of INKWELL_STAGE_MB (Francesco's choice of 2026-12-09, after I2); it changes nothing else.
+
 ## Conditions
 - **Code:** branch `perf/stage-experts`, commit dbb4aec, on top of main bf8039f (which holds v0.7, #38).
   - In prompt chunks of 64 tokens or more, the experts in RAM of each layer visit are copied by DMA into one of two VRAM buffers, while the previous visit computes. The DMA is `cuMemcpyHtoDAsync` on a second stream.
