@@ -544,9 +544,9 @@ while it answers. It is meant for learning how a mixture-of-experts model runs, 
 page. The five alternatives of each token are computed only in token-by-token mode. After 30 s without mouse or
 keyboard input the page goes to standby and stops polling (a Resume button brings it back). With the console closed
 nothing changes, and the token-by-token pause does not apply either. Measured with a 929-token prompt and 256
-generated tokens, median of 3 requests ([measurement 10](docs/measurements/2026-12-05_v0.6/10-console/results.md)):
-console closed 76.8 tokens/s, open in cumulative mode 76.1 (−0.9%), open in token-by-token mode with no pause 73.6
-(−4.2%); prompt reading unchanged.
+generated tokens, median of 3 requests ([measurement 10](docs/measurements/2026-12-09_v0.7-release/suite/results.md#10-cost-of-an-open-console-929-token-prompt-256-generated-3-runs)):
+console closed 75.9 tokens/s, open in cumulative mode 74.8 (−1.5%), open in token-by-token mode with no pause 72.5
+(−4.4%).
 
 ## Reference
 
@@ -719,16 +719,18 @@ from three things:
 
 Reading a prompt is different: all its tokens are processed together, so each weight read from memory serves many
 tokens and the limit becomes the arithmetic. Inkwell turns the compressed weights into 8-bit integers inside the
-chip and multiplies them on the card's tensor cores. In fast mode it reads prompts 24-36% faster than llama.cpp at
-32K and 128K tokens (same bits); in precise mode, where part of the experts is in system memory, llama.cpp reads
-them 65% faster (1,336 against 811 tokens/s). The disk cache avoids reading a text twice: a book or a long system
+chip and multiplies them on the card's tensor cores. In fast mode it reads prompts 1.17-1.41 times as fast as the
+faster llama.cpp build measured, from 32K to 256K tokens (same bits). In precise mode part of the experts is in
+system memory: v0.7 copies them to the card in bulk while a prompt is read, and reads 32K tokens of source code at
+1,269 tokens/s against 1,225 for Unsloth's llama.cpp build and 986 for the official one
+([Measured against llama.cpp](#measured-against-llamacpp)). The disk cache avoids reading a text twice: a book or a long system
 prompt is read once and restored from disk afterwards.
 
 ### Accuracy: where the errors come from, and how Inkwell limits them
 
 Every compression rounds numbers. The loss is measured with two numbers, always against the largest Unsloth file
 (UD-Q8_K_XL, 8 bits) with 16-bit memory, on 32,768 tokens of the llama.cpp sources
-([measurement 1](docs/measurements/2026-12-05_v0.6/1-quality/results.md)):
+([measurement 1](docs/measurements/2026-12-09_v0.7-release/suite/results.md#1-quality)):
 
 - **same top-1 token**: how often the compressed model would pick the same next token as the reference;
 - **ΔNLL**: how much more "surprised" the compressed model is by the real text, on average, in nats per token.
@@ -895,7 +897,7 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 - `src/model.rs` is a plain f32 CPU implementation of the model, written for readability. `gpu-check` and `pcheck`
   compare the GPU with it step by step: on a 25-token prompt the median KL divergence is 0.0012 per token when
   generating one token at a time and 0.014 at the end of a batched prompt read; the greedy token differs at 2 of 41
-  positions, both near-ties ([measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md)).
+  positions, both near-ties (measured with v0.6.0, [measurement 9](docs/measurements/2026-12-05_v0.6/9-checks/results.md); not repeated with 0.7).
 - Every dequantizer is checked bit for bit against `gguf-py` (`tools/check_dequant.py`).
 - Long-context recall: needle in a haystack in the llama.cpp sources, depths 10%, 50% and 90%, fast mode
   ([measurement 7](docs/measurements/2026-12-09_v0.7-release/suite/results.md#7-needle-in-a-haystack-ud-iq3_xxs-19-of-21-06-21-of-21)): 19 of 21. Every test from 64K to
