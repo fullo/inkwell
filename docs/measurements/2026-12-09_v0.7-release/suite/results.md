@@ -2,11 +2,14 @@
 
 The measurements of `../../2026-12-05_v0.6` repeated with the 0.7 engine (`perf/stage-experts` at f4d8d76), same protocol and same
 folder numbers. RTX 5060 Ti 16 GB, driver 621.47, Ryzen 5 3600, 48 GB RAM, Windows 11. Tokens/s, median (range).
-Other programs held 1.4-1.6 GiB of VRAM and no other engine was running.
+Other programs held 1.4-1.8 GiB of VRAM and no other engine was running.
 
 Two things changed since 0.6: the engine and the UD-IQ3_XXS file (revision 8078d14, same weights in a new layout, `../models.md`).
 
-**In progress**: ultra-fast speed (4), 256K (3), needle in a haystack (7) and the full 393,216 context (11) are still to come.
+**In progress**: the full 393,216 context (11) is still to come.
+
+The measurements ran in two parts. The first stopped on 2026-12-09 at 21:27, when the app that had started it restarted, during the
+ultra-fast speed runs: those were discarded and repeated from the start. The second part (4 ultra-fast, 7, 3) started at 00:10.
 
 ## 0. Fast mode (UD-IQ3_XXS), 3 runs
 
@@ -32,6 +35,39 @@ Everything fits in VRAM here, so 0.7 changes little: about +1% in prompt reading
 
 Prompt reading is 1.5-1.6 times as fast as with 0.6. Generation on this corpus gains only 1-2%: the larger gains of `../K` are on
 other texts. The first mix 32K run generated at 51.6 and the other two at 46.4 and 46.6; the cause is not known.
+
+## 4. Ultra-fast mode (UD-IQ2_XXS), 3 runs
+
+| KV | context | prompt | generation | 0.6 prompt | 0.6 generation |
+|---|---|---|---|---|---|
+| mix | 32K | 1,580 (1,580-1,582) | 72.5 (72.5-72.5) | 1,554 | 72.4 |
+| q8 | 32K | 1,575 (1,574-1,575) | 69.9 (69.9-69.9) | 1,549 | 69.9 |
+| mix | 128K | 1,277 (1,276-1,277) | 60.1 (60.0-60.1) | 1,259 | 60.0 |
+| q8 | 128K | 1,251 (1,251-1,251) | 53.6 (53.6-53.6) | 1,243 | 54.0 |
+
+Everything fits in VRAM: the same as 0.6 within 2%.
+
+## 3. Fast mode with 256K tokens, 3 runs
+
+| KV | prompt | generation | experts in RAM | 0.6 prompt | 0.6 generation |
+|---|---|---|---|---|---|
+| q8 | 777 (777-778) | 31.0 (30.9-31.0) | 621, 1.93 GiB | 409 | 29.9 |
+| mix | 935 (935-935) | 48.7 (48.7-48.7) | none | 921 | 48.8 |
+| q4 | 937 (924-937) | 50.5 (50.3-50.5) | none | 923 | 50.5 |
+
+With q8 some experts are in RAM, and there the prompt is read 1.9 times as fast as with 0.6.
+
+## 7. Needle in a haystack, UD-IQ3_XXS: 19 of 21 (0.6: 21 of 21)
+
+| KV | 32K | 64K | 128K | 256K |
+|---|---|---|---|---|
+| q8 | **2/3** (26-31 s) | 3/3 (53-55 s) | 3/3 (116-120 s) | |
+| q4 | **2/3** (27-31 s) | 3/3 (54 s) | 3/3 (113-114 s) | 3/3 (283-289 s) |
+
+The two misses are at 32K (q8 at depth 90%, q4 at 10%). In both the visible answer is empty and the reasoning breaks off in the middle of a
+sentence about whether the code may be given, so the 600-token limit was probably reached. The script records neither the
+reason for stopping nor the whole reasoning, so this is not proven. Both tests pass with the other KV format. One run per test: it
+cannot tell a worse engine from run-to-run variation.
 
 ## 1. Quality
 
@@ -108,7 +144,7 @@ Model files: `../models.md`. From a clone of this repository, with nothing else 
 .\bench\bench.ps1 quality -Model <model.gguf>      -Inkwell <inkwell.exe> -Kvs "f16 q8 mix q4" -Out <dir>                               # 1
 .\bench\bench.ps1 noise   -Model <UD-IQ3_XXS.gguf> -Inkwell <inkwell.exe> -Noise 3 -NoiseKv q4 -Out <dir>                               # 1
 ```
-Commands and client scripts of 2, 6, 8 and 10 are the ones in the same folders of `../../2026-12-05_v0.6`, unchanged.
+Ultra-fast: the command of 4 with the UD-IQ2_XXS file. Commands and client scripts of 2, 3, 6, 7, 8 and 10 are the ones in the same folders of `../../2026-12-05_v0.6`, unchanged.
 
-`scripts/run.sh` is the record of what ran, with the paths of the measurement PC. `env.json` is in every folder. The `speed.log` files were
+`scripts/run.sh` (first part), `run_part2.sh` and `queue.sh` (second part) are the record of what ran, with the paths of the measurement PC. `env.json` is in every folder. The `speed.log` files were
 converted from UTF-16 to UTF-8. The cache files of 6 and the reference file of 2 are not committed.

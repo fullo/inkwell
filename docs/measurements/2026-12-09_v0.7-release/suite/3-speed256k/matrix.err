@@ -1,0 +1,60 @@
+kernels compiled in 855.63ms
+weights in RAM (PCIe): 621 least used experts (103 in the looped layers; profile: built-in, prefill weight 4), 1.93 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 140 MB of staging buffers
+uploaded 8.68 GiB of weights in 8.57s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.36 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 862.47ms
+weights in RAM (PCIe): 621 least used experts (103 in the looped layers; profile: built-in, prefill weight 4), 1.93 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 140 MB of staging buffers
+uploaded 8.68 GiB of weights in 7.70s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.34 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 791.45ms
+weights in RAM (PCIe): 621 least used experts (103 in the looped layers; profile: built-in, prefill weight 4), 1.93 GiB (free VRAM 14.81 GiB, KV+buffers 5.87 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 140 MB of staging buffers
+uploaded 8.68 GiB of weights in 6.36s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.36 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 990.05ms
+uploaded 10.61 GiB of weights in 4.36s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.54 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 785.83ms
+uploaded 10.61 GiB of weights in 4.29s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.57 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 830.31ms
+uploaded 10.61 GiB of weights in 4.52s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.44 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 904.94ms
+uploaded 10.61 GiB of weights in 4.49s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 0.70 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 854.58ms
+uploaded 10.61 GiB of weights in 4.43s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 0.72 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+kernels compiled in 735.74ms
+uploaded 10.61 GiB of weights in 4.24s
+KV cache of the global-attention layers: Q4
+prefill chunk: 512 tokens
+VRAM: 0.70 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
