@@ -854,7 +854,7 @@ Where the time of one token goes, kernel by kernel, is in
 
 The method and the meaning of every column are in **[docs/benchmark.md](docs/benchmark.md)**; the raw data of
 v0.7.0 are in [docs/measurements/2026-12-09_v0.7-release](docs/measurements/2026-12-09_v0.7-release/suite/results.md),
-and [how to repeat every measurement](docs/reproduce.md) lists the files, their checksums and the commands. The
+and [how to repeat every measurement](docs/benchmark.md#reproducing) lists the files, their checksums and the commands. The
 essentials, on an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context:
 
 | mode | weights | VRAM | prompt | generation | same top-1 token | ΔNLL |

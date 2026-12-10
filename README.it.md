@@ -872,7 +872,7 @@ Dove va il tempo di un token, kernel per kernel, è nella
 
 Il metodo e il significato di ogni colonna sono in **[docs/benchmark.it.md](docs/benchmark.it.md)**; i dati grezzi
 della v0.7.0 sono in [docs/measurements/2026-12-09_v0.7-release](docs/measurements/2026-12-09_v0.7-release/suite/results.md), e
-[come rifare ogni misura](docs/benchmark.it.md#come-rifare-le-misure) elenca i file, le loro impronte e i comandi.
+[come rifare ogni misura](docs/benchmark.it.md#riprodurre-le-misure) elenca i file, le loro impronte e i comandi.
 L'essenziale, su una RTX 5060 Ti 16 GB con la memoria mista e 32K token di contesto:
 
 | modalità | pesi | VRAM | prompt | generazione | stesso token top-1 | ΔNLL |
