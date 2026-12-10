@@ -545,6 +545,9 @@ d'occhio.
 
 ![La console didattica: il percorso di un token, la mappa del routing, memoria e scheda video](docs/console.png)
 
+Nell'immagine: Inkwell 0.7 in modalità precisa con un contesto di 64K, token per token senza pausa, mentre risponde a
+una richiesta di 4.327 token. I segni arancioni sulla mappa sono i 427 esperti meno usati, tenuti in RAM.
+
 - **Il percorso di un token.** Ogni token fa 48 passaggi: i layer 0-5, i layer 6-17 tre volte (il loop), poi i
   18-23. Sono segnati i passaggi con attenzione globale e quelli con alcuni esperti in RAM; in modalità token per token
   sotto ogni passaggio compaiono gli 8 esperti scelti.
