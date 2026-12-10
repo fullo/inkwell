@@ -68,9 +68,24 @@ previous UD-IQ3_XXS file (759 and 37.0, `../results.md`). Not measured with 0.6 
 | q4 | **2/3** (27-31 s) | 3/3 (54 s) | 3/3 (113-114 s) | 3/3 (283-289 s) |
 
 The two misses are at 32K (q8 at depth 90%, q4 at 10%). In both the visible answer is empty and the reasoning breaks off in the middle of a
-sentence about whether the code may be given, so the 600-token limit was probably reached. The script records neither the
-reason for stopping nor the whole reasoning, so this is not proven. Both tests pass with the other KV format. One run per test: it
-cannot tell a worse engine from run-to-run variation.
+sentence about whether the code may be given. The script records neither the reason for stopping nor the whole reasoning, and one run
+per test cannot tell a worse engine from run-to-run variation, so the 32K tests were repeated (7b). The score here stays 19 of 21.
+
+## 7b. The 32K needle tests repeated, 5 runs each
+
+Same text, needles, question and limits, with the token count, the reason for stopping and the whole reasoning saved. Found / asked:
+
+| engine and UD-IQ3_XXS file | q8 | q4 | total |
+|---|---|---|---|
+| 0.6, earlier file | 15/15 | 14/15 | 29/30 |
+| 0.7, current file | 15/15 | 13/15 | 28/30 |
+| 0.7, earlier file | 14/15 | 13/15 | 27/30 |
+
+- **All 6 misses stopped at the 600-token limit** (`finish_reason: length`). In each one the right code is already in the reasoning, but
+  the visible answer had not started. All 6 are at depth 10%. The 84 hits used 170 to 595 tokens.
+- 0.6 misses too. 29, 28 and 27 of 30 are too close to show a difference between the engines. They do not prove that there is none.
+- The two misses of 7 fit the same cause (31 s, like the misses here), but their stop reason was not recorded.
+- This repeat was decided after seeing the result of 7.
 
 ## 1. Quality
 
@@ -149,6 +164,8 @@ Model files: `../models.md`. From a clone of this repository, with nothing else 
 ```
 Ultra-fast: the command of 4 with the UD-IQ2_XXS file. Commands and client scripts of 2, 3, 6, 7, 8 and 10 are the ones in the same folders of `../../2026-12-05_v0.6`, unchanged.
 11 is the command of 3 with `q4 393216`.
+7b: the servers of 7 (`--ctx 140000` with q8, `270000` with q4), then
+`python 7b-niah32k/niah_repeat.py http://127.0.0.1:8095 <label> out.jsonl <32K text> 5`. The text is the one `niah_both.py` builds (`hay_32768.txt`).
 
 `scripts/run.sh` (first part), `run_part2.sh` and `queue.sh` (second part) are the record of what ran, with the paths of the measurement PC. `env.json` is in every folder. The `speed.log` files were
 converted from UTF-16 to UTF-8. The cache files of 6 and the reference file of 2 are not committed.

@@ -43,6 +43,10 @@ requantized with torch, and another GPU or torch version may give a slightly dif
   file `app-b12858-mix-86f7dbf-windows-x64-cuda13-newer.zip`, SHA-256
   `3cf913ce669e895178faadcb0fe059bde4d76c4390a858c35116a582eaefdfc5`. It needs the CUDA 13 runtime on `PATH`; here it came
   from PyTorch. The commit is a merge made by Unsloth and is not in the history of ggml-org/llama.cpp.
+- **llama-server of `llamacpp/`, Unsloth build**: `1.1.1-dev`, 13075, source commit `a572258166582ef316970f3145fe2b170059fea7`, from
+  [unslothai/llama.cpp, release b13075-mix-55ce265](https://github.com/unslothai/llama.cpp/releases/tag/b13075-mix-55ce265), file
+  `app-b13075-mix-55ce265-windows-x64-cuda13-newer.zip`, SHA-256 `58dbcd76e387ccb686321300b0fa5db1dc5a5167bee0b524777b5df1c0a93587`. It needs the
+  CUDA 13 runtime DLLs on the PATH. There is another release with the same build number (`b13075-mix-e7321a7`): it is not this one.
 - **llama-server of the measurements in `llamacpp/`:** official release
   [v1.1.1](https://github.com/ggml-org/llama.cpp/releases/tag/v1.1.1), binaries of build
   [b12977](https://github.com/ggml-org/llama.cpp/releases/tag/b12977), commit
