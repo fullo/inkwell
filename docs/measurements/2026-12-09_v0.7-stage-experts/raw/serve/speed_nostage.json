@@ -1,0 +1,46 @@
+[
+ {
+  "tag": "nostage",
+  "run": 1,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 4.2468307,
+  "eval_count": 500,
+  "eval_duration_s": 7.3809119,
+  "gen_tok_s": 67.74230701764643,
+  "prompt_tok_s": 857.1097501014109
+ },
+ {
+  "tag": "nostage",
+  "run": 1,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.7742059,
+  "eval_count": 500,
+  "eval_duration_s": 7.6352987,
+  "gen_tok_s": 65.48532279424772,
+  "prompt_tok_s": 765.6244981672053
+ },
+ {
+  "tag": "nostage",
+  "run": 2,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 4.232499599,
+  "eval_count": 500,
+  "eval_duration_s": 7.8192863,
+  "gen_tok_s": 63.944454879468985,
+  "prompt_tok_s": 860.0118948292428
+ },
+ {
+  "tag": "nostage",
+  "run": 2,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 2.7696135,
+  "eval_count": 500,
+  "eval_duration_s": 7.6484844,
+  "gen_tok_s": 65.37242855591103,
+  "prompt_tok_s": 766.8940088571925
+ }
+]

@@ -269,6 +269,25 @@ struct GT {
     mat_stride: usize,
     /// expert tensor split between VRAM and host memory: `ptr` is a table of one address per expert
     table: bool,
+    /// split tensors: the cold experts, contiguous in pinned host memory (host address, bytes), and two more tables
+    /// in which they point into staging buffer 0 or 1 in VRAM (prompt reading copies them there once per layer)
+    cold_host: u64,
+    cold_bytes: usize,
+    stage_tab: [u64; 2],
+    /// staging buffers 0 and 1 of this tensor kind
+    stage_dst: [u64; 2],
+}
+
+/// Copies of the cold experts to VRAM during prompt reading: a second stream for the copies, and per staging
+/// buffer an event "copied" (recorded on the copy stream) and an event "free" (recorded on the main stream after the
+/// last kernel that reads it). Visit v uses buffer v % 2; the copy of visit v + 1 runs while visit v computes.
+pub(crate) struct StageRt {
+    pub(crate) copy: Arc<CudaStream>,
+    pub(crate) copied: [sys::CUevent; 2],
+    pub(crate) free: [sys::CUevent; 2],
+    /// on for the current chunk, and the index of the next layer visit
+    pub(crate) on: std::cell::Cell<bool>,
+    pub(crate) v: std::cell::Cell<usize>,
 }
 
 impl GT {
@@ -425,6 +444,7 @@ pub struct Engine {
     /// (x, rows, cols) of the activations last quantized for gemvt; any other kernel invalidates it
     pub(crate) qcache: std::cell::Cell<(u64, usize, usize)>,
     pgraphs: std::cell::RefCell<HashMap<(usize, bool), CudaGraph>>,
+    pub(crate) stage: Option<StageRt>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -760,6 +780,20 @@ impl Engine {
         }
         // experts in host memory one by one (the least used, from the profile): [layer][expert]
         let mut cold: Vec<Vec<bool>> = Vec::new();
+        // prompt reading with experts in RAM: per expert tensor kind, the bytes of the largest set of cold experts of
+        // one layer, i.e. the size of each of the two VRAM staging buffers (0: no staging)
+        let mut stage_bytes: HashMap<String, usize> = HashMap::new();
+        let staging = std::env::var_os("INKWELL_NO_STAGE_EXPERTS").is_none();
+        // INKWELL_STAGE_MB caps each staging buffer: per layer only the first experts of its cold block that fit are
+        // copied, the others are still read over PCIe. Smaller buffers leave more VRAM to the experts.
+        // Default 128 MB: the best of 32 / 64 / 128 / no cap measured on 9/12 (measurement I2: prompt reading as fast as
+        // with no cap, generation 2-4% below no staging instead of 6-12%). 0 means no cap.
+        let stage_cap: usize = match std::env::var("INKWELL_STAGE_MB").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(128) {
+            0 => usize::MAX,
+            mb => mb << 20,
+        };
+        // per layer: how many of its cold experts are copied (a prefix of its cold block)
+        let mut stage_n: Vec<usize> = Vec::new();
         let host_set: std::collections::HashSet<String> = {
             // the sizes of the KV cache and of the buffers come from vram.rs, shared with `serve --ctx auto`
             let plan = crate::vram::Plan::new(&cfg, KvMode::from_env());
@@ -785,7 +819,34 @@ impl Engine {
                 let visits: Vec<usize> =
                     (0..cfg.n_phys).map(|il| if il >= cfg.core_start && il < cfg.core_end { cfg.n_passes } else { 1 }).collect();
                 let pw: f64 = std::env::var("INKWELL_EXPERT_PREFILL_WEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
-                cold = crate::experts::choose_cold(&p, &one_expert, &visits, cfg.n_expert_used, pt, pw, need - target);
+                // the two staging buffers take VRAM too: choose, size the buffers, choose again with that much more to
+                // free, until the buffers needed fit in what was set aside
+                let mut extra = 0usize;
+                for _ in 0..4 {
+                    cold = crate::experts::choose_cold(&p, &one_expert, &visits, cfg.n_expert_used, pt, pw, need - target + extra);
+                    stage_bytes.clear();
+                    if !staging {
+                        break;
+                    }
+                    stage_n = cold
+                        .iter()
+                        .enumerate()
+                        .map(|(il, c)| c.iter().filter(|&&x| x).count().min(stage_cap / one_expert[il].max(1)))
+                        .collect();
+                    for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
+                        let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
+                        let Some(&m) = stage_n.get(il) else { continue };
+                        let kind = t.name.split('.').nth(2).unwrap_or("").to_string();
+                        let b = m * (t.size / cfg.n_expert);
+                        let e = stage_bytes.entry(kind).or_insert(0);
+                        *e = (*e).max(b);
+                    }
+                    let want = 2 * stage_bytes.values().sum::<usize>();
+                    if want <= extra {
+                        break;
+                    }
+                    extra = want;
+                }
                 let n: usize = cold.iter().map(|l| l.iter().filter(|&&c| c).count()).sum();
                 let bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();
                 let n_loop: usize = cold[cfg.core_start..cfg.core_end].iter().map(|l| l.iter().filter(|&&c| c).count()).sum();
@@ -856,6 +917,39 @@ impl Engine {
         let host_expert_bytes: Vec<usize> =
             host_experts.iter().map(|l| l.iter().sum::<usize>() / cfg.n_expert.max(1)).collect();
         let cold_ref = &cold;
+        // the two staging buffers of each expert tensor kind (gate_up, down)
+        let mut stage_buf: HashMap<String, [u64; 2]> = HashMap::new();
+        for (kind, &b) in &stage_bytes {
+            if b > 0 {
+                let a0 = stream.alloc_zeros::<u8>(b)?.leak().tracked();
+                let a1 = stream.alloc_zeros::<u8>(b)?.leak().tracked();
+                stage_buf.insert(kind.clone(), [a0, a1]);
+            }
+        }
+        if !stage_buf.is_empty() {
+            eprintln!(
+                "prompt reading: experts in RAM copied to VRAM once per layer, 2 x {:.0} MB of staging buffers",
+                stage_bytes.values().sum::<usize>() as f64 / 1e6
+            );
+        }
+        let stage_ref = &stage_buf;
+        let stage_n_ref = &stage_n;
+        let stage = if stage_buf.is_empty() {
+            None
+        } else {
+            let mk = || -> Result<sys::CUevent> {
+                let mut ev: sys::CUevent = std::ptr::null_mut();
+                unsafe { sys::cuEventCreate(&mut ev, sys::CUevent_flags::CU_EVENT_DISABLE_TIMING as u32) }.result()?;
+                Ok(ev)
+            };
+            Some(StageRt {
+                copy: ctx.new_stream()?,
+                copied: [mk()?, mk()?],
+                free: [mk()?, mk()?],
+                on: std::cell::Cell::new(false),
+                v: std::cell::Cell::new(0),
+            })
+        };
         let mut layer_dense_bytes = vec![0usize; cfg.n_phys];
         let mut head_bytes = 0usize;
         for t in g.tensors.values().filter(|t| !t.name.contains("_exps.weight") && t.name != "token_embd.weight") {
@@ -909,7 +1003,25 @@ impl Engine {
                 }
                 let table = stream.clone_htod(&addr)?.leak().tracked();
                 uploaded.set(uploaded.get() + n_hot * ms + addr.len() * 8);
-                return Ok(GT { ptr: table, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: true });
+                let kind = t.name.split('.').nth(2).unwrap_or("");
+                let mut stage_tab = [0u64; 2];
+                let m = stage_n_ref.get(il).copied().unwrap_or(0);
+                if let Some(bufs) = stage_ref.get(kind).filter(|_| m > 0) {
+                    for (k, tab) in stage_tab.iter_mut().enumerate() {
+                        let mut a = addr.clone();
+                        let mut ic = 0usize;
+                        for e in 0..cfg.n_expert {
+                            if c[e] {
+                                if ic < m {
+                                    a[e] = bufs[k] + (ic * ms) as u64;
+                                }
+                                ic += 1;
+                            }
+                        }
+                        *tab = stream.clone_htod(&a)?.leak().tracked();
+                    }
+                }
+                return Ok(GT { ptr: table, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: true, cold_host: host as u64, cold_bytes: if stage_tab[0] != 0 { m * ms } else { n_cold * ms }, stage_tab, stage_dst: stage_ref.get(kind).copied().unwrap_or([0; 2]) });
             }
             let dev = if host_set.contains(&t.name) {
                 let host = unsafe { result::malloc_host(data.len(), 0x02) }? as *mut u8;
@@ -930,6 +1042,10 @@ impl Engine {
                 row_bytes,
                 mat_stride: rows * row_bytes,
                 table: false,
+                cold_host: 0,
+                cold_bytes: 0,
+                stage_tab: [0; 2],
+                stage_dst: [0; 2],
             })
         };
         let mut w = |n: &str| -> Result<GT> { up(g.tensor(n)?) };
@@ -949,7 +1065,7 @@ impl Engine {
             let cols = t.dims[0] as usize;
             let rows = t.dims[1] as usize;
             let row_bytes = quant::row_bytes(t.ty, cols);
-            GT { ptr: dptr, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: false }
+            GT { ptr: dptr, ty: t.ty, rows, cols, row_bytes, mat_stride: rows * row_bytes, table: false, cold_host: 0, cold_bytes: 0, stage_tab: [0; 2], stage_dst: [0; 2] }
         };
         let tok_norm = w("token_embd_norm.weight")?.ptr;
         let output = w("output.weight")?;
@@ -1342,6 +1458,7 @@ impl Engine {
             hseq_all,
             qcache: std::cell::Cell::new((0, 0, 0)),
             pgraphs: std::cell::RefCell::new(HashMap::new()),
+            stage,
             hist_all,
             hist_bytes,
             snaps,
@@ -1553,6 +1670,34 @@ impl Engine {
                     "readbw {blocks} CTAs: {:.1} GB/s",
                     (n * 16) as f64 / dt / 1e9
                 );
+            }
+        }
+        // experts in RAM: kernel reads of the mapped host memory (what generation does) against one DMA copy to VRAM
+        // (what prompt reading does with staging), on the largest block of cold experts
+        if let Some(w) = self.layers.iter().flat_map(|l| [&l.gate_up, &l.down]).filter(|w| w.cold_bytes > 0).max_by_key(|w| w.cold_bytes) {
+            let mut dptr: sys::CUdeviceptr = 0;
+            unsafe { sys::cuMemHostGetDevicePointer_v2(&mut dptr, w.cold_host as *mut std::ffi::c_void, 0) }.result()?;
+            let n = (w.cold_bytes / 16) as i64;
+            for blocks in [144u32, 576] {
+                self.launch("readbw", (blocks, 1), 256, 0, &[A::P(dptr), A::L(n), A::P(self.b.ids)])?;
+                self.stream.synchronize()?;
+                let t = std::time::Instant::now();
+                for _ in 0..5 {
+                    self.launch("readbw", (blocks, 1), 256, 0, &[A::P(dptr), A::L(n), A::P(self.b.ids)])?;
+                }
+                self.stream.synchronize()?;
+                let dt = t.elapsed().as_secs_f64() / 5.0;
+                println!("host read by kernel {blocks} CTAs: {:.1} GB/s ({:.0} MB)", w.cold_bytes as f64 / dt / 1e9, w.cold_bytes as f64 / 1e6);
+            }
+            if w.stage_dst[0] != 0 {
+                let cs = self.stream.cu_stream();
+                let t = std::time::Instant::now();
+                for _ in 0..5 {
+                    unsafe { sys::cuMemcpyHtoDAsync_v2(w.stage_dst[0], w.cold_host as *const std::ffi::c_void, w.cold_bytes, cs) }.result()?;
+                }
+                self.stream.synchronize()?;
+                let dt = t.elapsed().as_secs_f64() / 5.0;
+                println!("host to VRAM copy (DMA): {:.1} GB/s ({:.0} MB)", w.cold_bytes as f64 / dt / 1e9, w.cold_bytes as f64 / 1e6);
             }
         }
         // graph launch overhead: 1000 tiny kernels in one graph

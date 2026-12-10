@@ -1,0 +1,3 @@
+{"engine": "llama.cpp", "label": "q4_0", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 799.7002612720057, "gen_n": 128, "gen_tok_s": 31.330013338691504}
+{"engine": "llama.cpp", "label": "q4_0", "ctx": 262144, "run": 2, "prompt_n": 262144, "prompt_tok_s": 799.9823734352534, "gen_n": 128, "gen_tok_s": 31.420120158456367}
+{"engine": "llama.cpp", "label": "q4_0", "ctx": 262144, "run": 3, "prompt_n": 262144, "prompt_tok_s": 800.1775687014334, "gen_n": 128, "gen_tok_s": 31.312331881131485}

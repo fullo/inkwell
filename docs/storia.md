@@ -33,7 +33,9 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
    come sono stati riscritti.
 4. Il [capitolo 7](#7-la-06-ogni-parte-del-token-e-cosa-non-ha-funzionato): i cambiamenti della 0.6, quelli che non
    hanno funzionato e gli obiettivi mancati.
-5. Il [capitolo 8](#8-come-si-controlla-che-più-veloce-non-voglia-dire-peggiore) e [Prova tu](#prova-tu): come
+5. Il [capitolo 8](#8-la-07-gli-esperti-che-servono-di-più-restano-sulla-scheda): la 0.7, quali pesi tenere sulla
+   scheda quando non ci stanno tutti, e cosa cambia per chi usa Inkwell da un agente.
+6. Il [capitolo 9](#9-come-si-controlla-che-più-veloce-non-voglia-dire-peggiore) e [Prova tu](#prova-tu): come
    misurare, sul proprio PC.
 
 Tutti i numeri vengono da misure fatte su una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti
@@ -57,6 +59,8 @@ timeline
                         : benchmark riproducibili
     v0.6.0 (2026-12-05) : più veloce di llama.cpp a parità di bit, nel prompt e nella generazione
                         : attenzione con gli interi, nuovo kernel degli esperti, guardia contro i loop
+    v0.7.0 (2026-12-10) : in RAM solo gli esperti meno usati, uno per uno
+                        : copia in blocco nella scheda durante la lettura del prompt
 ```
 
 ![La velocità di Inkwell versione per versione, e llama.cpp](history_speed.png)
@@ -134,7 +138,7 @@ della GPU, che moltiplica quattro coppie di numeri a 8 bit in un colpo solo) a 6
 
 **Che cosa può andare storto per la qualità:** nell'idea in sé, niente. I kernel fusi devono calcolare esattamente
 quello che calcolavano i passaggi separati; lo si verifica confrontandoli con un'implementazione semplice del modello
-su CPU (capitolo 8).
+su CPU (capitolo 9).
 
 <details><summary><b>Domanda 1.1</b> La tua scheda ha 448 GB/s e il modello legge 2,8 GB per token. Qual è la
 velocità massima possibile, e perché non la raggiungerai mai?</summary>
@@ -197,7 +201,7 @@ passata da 471 a 906 token/s (KV a 4 bit), circa il doppio.
 **Che cosa può andare storto per la qualità:** le attivazioni (i numeri che passano da uno strato all'altro) vengono
 arrotondate a 8 bit con una scala ogni 32 valori prima della moltiplicazione. La verifica: la perplessità (quanto il
 modello è sorpreso da un testo vero; più bassa è, meglio è) rispetto al
-modello di riferimento a 8 bit è rimasta la stessa entro il rumore (capitolo 8).
+modello di riferimento a 8 bit è rimasta la stessa entro il rumore (capitolo 9).
 
 <details><summary><b>Domanda 2.1</b> Perché il prefill prende 512 token alla volta e non tutto il prompt in un colpo
 solo?</summary>
@@ -415,7 +419,7 @@ due passi prima, e quelle in NVFP4 e Q8_0 sono diventate 2,2 volte più veloci.
 ![Inkwell 0.5 e llama.cpp con la KV allo stesso numero di bit](history_vs_llamacpp.png)
 
 **Che cosa può andare storto per la qualità:** una divisione in parti o una somma in un ordine diverso cambiano gli
-arrotondamenti. Il motore comunque non è deterministico bit per bit (capitolo 8), quindi la verifica è statistica:
+arrotondamenti. Il motore comunque non è deterministico bit per bit (capitolo 9), quindi la verifica è statistica:
 perplessità su più giri e test dell'ago.
 
 <details><summary><b>Domanda 6.1</b> Perché leggere 16 byte per thread aiuta, se il numero totale di byte è lo
@@ -553,7 +557,7 @@ calcola una volta per query. In virgola mobile resta una sola moltiplicazione pe
 
 **Che cosa può andare storto per la qualità:** arrotondare la query a 8 bit aggiunge un errore di al più mezzo passo
 su 127, molto più piccolo dell'arrotondamento a 4 bit che la chiave salvata ha già. È stato controllato come ogni
-altra modifica (capitolo 8):
+altra modifica (capitolo 9):
 - ppl ΔNLL con memoria a 8 bit / mista / a 4 bit: +0,0058 / +0,0056 / +0,0056, dentro la banda di rumore da +0,0057 a
   +0,0067;
 - test dell'ago a 128K token: 3 su 3;
@@ -636,7 +640,203 @@ velocità della memoria dipende da quante letture sono in volo, e meno blocchi v
 stesso momento.
 </details>
 
-## 8. Come si controlla che "più veloce" non voglia dire "peggiore"
+## 8. La 0.7: gli esperti che servono di più restano sulla scheda
+
+Questo capitolo racconta la versione 0.7. Riguarda soprattutto la modalità precisa, l'unica in cui una parte del
+modello non sta nella scheda. Le misure sono in
+[measurements/2026-12-09_v0.7-release](measurements/2026-12-09_v0.7-release/suite/results.md); le misure che hanno
+portato alle scelte sono in [2026-12-08_v0.7-hot-experts](measurements/2026-12-08_v0.7-hot-experts/results.md) (H, H2)
+e [2026-12-09_v0.7-stage-experts](measurements/2026-12-09_v0.7-stage-experts/results.md) (I, I2).
+
+### Il problema
+
+Il file preciso (i pesi ufficiali in NVFP4) pesa 15,6 GB e la scheda ne ha 16, da dividere con la memoria della
+conversazione (la cache KV) e con i buffer di lavoro. Con 32K token di contesto restano fuori circa 1,4 GiB di esperti.
+Quei pesi stanno nella RAM del PC e la scheda li legge attraverso il bus PCIe. Il bus è molto più lento della memoria
+della scheda: su questo PC 13-14 GB/s (misura I), contro 423-429 GB/s. Con la 0.6 ogni GiB in RAM costava circa 5 ms
+in più per ogni token generato
+([misura A](measurements/2026-12-08_v0.6-v07pre/A-host-gb/results.md)).
+
+Fino alla 0.6 Inkwell sceglieva in modo semplice *quali* pesi mettere in RAM: tutti gli esperti di alcuni layer interi
+(0, 1, 2, 18 e 19), cioè di layer che il modello attraversa una volta sola per token.
+
+### L'idea: non tutti gli esperti lavorano allo stesso modo
+
+In ogni layer Inkling-2-Mini ha 128 esperti e per ogni token ne sceglie 8. La scelta non è uniforme. In 48 richieste di
+8 tipi diversi (codice Rust, CUDA e TypeScript, scrittura di un corso, analisi di documenti, tabelle di dati, inglese
+tecnico, uso di strumenti), l'11% degli esperti meno usati ha ricevuto circa l'1% delle scelte durante la generazione
+([misura F](measurements/2026-12-08_v0.6-v07pre/F-tasks/analysis.md)).
+
+Un paragone: in una piccola biblioteca i libri chiesti ogni giorno stanno sul bancone e quelli rari in magazzino. Se il
+bibliotecario mettesse in magazzino scaffali interi scelti per posizione, andrebbe in magazzino molto più spesso che se
+ci mettesse, uno per uno, solo i libri che nessuno chiede.
+
+La 0.7 fa questo:
+
+- un **profilo** dice quante volte è stato scelto ogni esperto di ogni layer. È costruito una volta sola dalle 48
+  richieste ed è incluso nel programma (`profiles/inkling-2-mini-experts.json`). 36 delle 48 richieste sono pubbliche
+  ([prompts.jsonl](measurements/2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl)); le 12 dei compiti "corso" e "tabelle
+  di dati" non sono pubblicate;
+- all'avvio Inkwell manda in RAM, uno per uno, gli esperti che costano meno, finché il resto sta nella scheda;
+- i kernel non trovano più gli esperti di un layer tutti di seguito: leggono da una piccola tabella l'indirizzo di
+  ciascuno, nella scheda o in RAM (`expert_w` in `src/kernels.cu`).
+
+I pesi non cambiano, cambia solo il posto in cui stanno. Per questo la qualità è identica alla 0.6, cifra per cifra,
+quando le somme vengono fatte in un ordine fisso (`INKWELL_NO_SPLITK=1`).
+
+### La sorpresa: il loop rende alcuni esperti tre volte più cari
+
+La prima versione sceglieva solo in base alla frequenza d'uso. La generazione è salita, ma la lettura del prompt è
+scesa fino al 12% rispetto alla 0.6 (misura H). Il motivo è il loop di Inkling: i layer dal 6 al 17 vengono percorsi
+**tre volte** per ogni token. Quando il modello legge un prompt, un blocco di 512 token usa quasi tutti i 128 esperti
+di ogni layer. Un esperto in RAM che sta in un layer del loop attraversa quindi il bus tre volte per blocco, anche se
+in generazione viene scelto di rado.
+
+Per tornare al paragone: un libro raro che serve in tre lezioni dello stesso giorno conviene tenerlo sul bancone.
+
+Ora il costo di un esperto, per ogni byte, è la somma di due termini:
+
+- quante volte viene scelto per ogni token generato (dal profilo, che conta già le tre visite del loop);
+- quante volte viene letto per ogni token di prompt, cioè le visite del suo layer divise per la dimensione del blocco,
+  moltiplicato per un peso (`INKWELL_EXPERT_PREFILL_WEIGHT`).
+
+Abbiamo misurato i pesi 0, 1 e 4. Il 4 è il migliore dei tre ed è il valore predefinito: con il peso 4 restano in RAM
+35 esperti dei layer del loop invece di 101 (misura H2).
+
+### Il secondo passo: copiare in blocco durante la lettura del prompt
+
+Con la sola scelta per frequenza, durante la lettura del prompt i kernel prendevano ancora gli esperti direttamente
+dalla RAM, attraverso il PCIe, ogni volta che servivano. Il kernel degli esperti lavora a riquadri di 64 token, quindi
+un esperto scelto da più di 64 token dello stesso blocco veniva letto dalla RAM più di una volta.
+
+llama.cpp fa diversamente. Quando deve elaborare un gruppo di almeno 32 token, copia nella scheda i pesi che stanno in
+RAM, una volta sola, e poi calcola sulla scheda (lo si legge nel suo codice, `ggml-cuda.cu`, funzione
+[`offload_op`](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-cuda/ggml-cuda.cu)). Durante la
+generazione, invece, calcola quegli esperti sul processore.
+
+La 0.7 adotta la prima metà di questa idea. Per ogni blocco di prompt di almeno 64 token, gli esperti in RAM di un
+layer vengono copiati nella scheda con un trasferimento in blocco (DMA), su una seconda coda di lavoro della scheda,
+mentre il layer precedente fa i suoi calcoli. Due buffer da 128 MB si alternano: mentre uno viene letto, l'altro si
+riempie. La generazione continua a leggere dalla RAM, perché un token ha bisogno solo di pochi esperti per layer.
+
+Un paragone: invece di andare in magazzino ogni volta che un lettore chiede un libro, il bibliotecario porta sul
+bancone, prima della lezione, tutti i libri del magazzino che serviranno in quella lezione.
+
+Due misure dicono da dove viene il guadagno (misura I, `inkwell profile`):
+
+- un kernel che legge direttamente dalla RAM arriva a 13,0 GB/s;
+- una copia in blocco arriva a 14,1 GB/s.
+
+Il collegamento è quasi lo stesso: il guadagno viene dal leggere ogni byte una volta sola per blocco, non da un
+collegamento più veloce.
+
+C'è un costo. I buffer occupano memoria della scheda, quindi qualche esperto in più va in RAM e la generazione può
+rallentare un poco. Con buffer senza limite (2 × 269 MB) la generazione delle richieste in chat scendeva del 6-12%;
+con il limite di 128 MB per buffer, scelto dopo la misura I2, scende del 2-4% e la lettura resta quasi la stessa.
+
+### Cosa abbiamo misurato
+
+Modalità precisa, KV a 8 bit; lettura del prompt / generazione in token al secondo
+([suite, misura 4](measurements/2026-12-09_v0.7-release/suite/results.md#4-precise-mode-official-nvfp4-3-runs),
+[testo pubblico](measurements/2026-12-09_v0.7-release/public/results.md)):
+
+| prova | 0.6 | 0.7 |
+|---|---|---|
+| 32K token di codice sorgente | 811 / 44,8 | 1.269 / 45,1 |
+| 128K token di codice sorgente | 485 / 28,0 | 725 / 28,3 |
+| *I promessi sposi*, 99.206 token, una richiesta | 420 / 33,6 (0.7 senza copia) | 771 / 33,4 |
+
+- **Qualità:** con `INKWELL_NO_SPLITK=1` la ppl è identica alla 0.6 cifra per cifra (97,32% di token uguali al
+  riferimento, ΔNLL +0,00125, con la memoria a 16 bit).
+- **La prova di controllo:** con il profilo rovesciato, cioè con in RAM gli esperti *più* usati, la generazione scende
+  a 23,7 token/s. Quindi conta davvero quali esperti stanno in RAM, non solo quanti GiB.
+- **La generazione cresce poco sul codice lungo e di più sulle richieste in chat.** Su `rust-1` (trovare un difetto in
+  un file Rust di questo repository, 3.640 token) è passata da 48,1 token/s con la disposizione della 0.6 a 64,7 con
+  quella della 0.7 e i buffer della copia. Il motivo: quelle richieste scelgono raramente gli esperti rimasti in RAM
+  (1-2% delle scelte, contro 3,5-6,5% del codice sorgente grezzo).
+- **Il limite:** con più pesi in RAM il vantaggio della scelta per frequenza si riduce. Con 3,2 GiB forzati in RAM
+  (`INKWELL_HOST_GB`) e senza copia la lettura è l'8% più lenta della 0.6 (482 contro 522).
+
+### Cosa cambia per chi usa Inkwell da un harness o da un altro modello
+
+Un *harness* è il programma che fa lavorare il modello come agente: pi, Claude Code, un editor. L'harness manda la
+conversazione, il modello risponde con richieste di strumenti (leggi un file, esegui un comando), l'harness esegue e
+rimanda i risultati. Ogni giro aggiunge testo al prompt: risultati di comandi, file letti, pagine web. Inkwell riusa la
+parte già letta (dalla scheda o dal disco), quindi a ogni giro legge solo i token nuovi; ma quei token nuovi sono spesso
+migliaia, e quando l'harness compatta la conversazione il riassunto viene letto di nuovo da capo.
+
+Per questo tipo di uso la lettura del prompt conta quanto la generazione. Nella modalità precisa la 0.7 legge 1,5-1,8
+volte più in fretta: un risultato di 10.000 token, per esempio, viene letto in circa 8 s invece di 12 (10.000 ÷ 1.269
+contro 10.000 ÷ 811, velocità misurate a 32K; con più contesto le velocità scendono per tutte e due le versioni).
+
+Lo stesso vale quando Inkwell lavora come *sotto-modello*: un modello più grande (per esempio Claude) divide il lavoro
+e affida pezzi a un agente locale (pi con Inkwell), poi controlla il risultato. Ogni pezzo parte con un prompt lungo
+(istruzioni, file, righe di documentazione incollate), e la velocità di lettura decide quanto aspetta chi coordina.
+
+Il 9 dicembre abbiamo provato questo schema su un compito vero: una modifica a un configuratore per tastiere che genera
+codice C per il firmware QMK, con test automatici e una compilazione su GitHub come verifica. È un caso singolo, non un
+benchmark: il repository è privato e altri non possono ripeterlo. Il racconto completo, con i numeri, è in
+[measurements/2026-12-09_pi-master](measurements/2026-12-09_pi-master/results.md). Le lezioni:
+
+- **Il compito dato intero non è arrivato in fondo** in 2 ore e 21 minuti (modalità precisa, 64K token): 14
+  compattazioni della conversazione e una ricerca su tutto il disco senza limite di tempo.
+- **Lo stesso compito diviso in 5 pezzi da 1-3 file**, con le righe di documentazione necessarie incollate dal modello
+  che coordinava, è stato consegnato con tutti i test verdi al primo colpo: 26 minuti in modalità precisa, circa 15 in
+  modalità veloce e ultra-veloce, nessuna compattazione, nessun intervento.
+- Quelle prove sono state fatte con Inkwell 403d031, poco prima della 0.7. La prova in modalità veloce è stata ripetuta con
+  il motore 0.7 il 10 dicembre: 4 pezzi su 4 consegnati senza interventi, tutti i test locali verdi (32 unitari, 7 nel
+  browser), nessuna compattazione, e la compilazione nella CI non è stata eseguita. La generazione andava a 68 token/s
+  contro 66. Il lavoro vero è durato di più (10 min 46 s contro 8 min 28 s), quasi tutto in un pezzo in cui il modello
+  ha ripetuto 26 volte un comando che non fa nulla. Con una prova per versione questo non dice nulla sul motore: qui
+  questi tempi non dicono se il motore ha reso il compito più veloce o più lento.
+  ([dettagli](measurements/2026-12-09_pi-master/results.md#fast-mode-repeated-with-inkwell-07-10-december))
+
+### Cosa non abbiamo fatto, e perché
+
+- **Un profilo per ogni compito.** La misura F ha mostrato che un profilo unico, costruito su almeno 16 richieste di
+  codice e di testo, funziona quasi come quello dello stesso compito (1,01% contro 0,55% delle scelte sugli esperti in
+  RAM). Non serve.
+- **Il file ibrido** (alcuni layer a 3 bit, così tutto sta nella scheda): più veloce (1.447 token/s in lettura, 66,8
+  in generazione), ma cambia i pesi e peggiora la qualità oltre il limite fissato prima della misura (ΔNLL +0,0039
+  contro +0,0035, misura G).
+- **Calcolare sul processore gli esperti in RAM durante la generazione**, come fa llama.cpp: non provato.
+- **Riusare tra i tre passaggi del loop un esperto copiato dalla RAM:** il secondo passaggio di un layer arriva dopo
+  che il primo ha attraversato tutti gli altri 11 layer del loop, quindi bisognerebbe tenere l'esperto da parte nella
+  scheda, cioè proprio la memoria che manca. Non misurato.
+
+### Domande
+
+<details><summary><b>Domanda 8.1</b> Perché spostare in RAM gli esperti meno usati non cambia la qualità delle
+risposte?</summary>
+
+Perché i pesi sono gli stessi byte, solo in un'altra memoria: i calcoli sono identici. Infatti la ppl, misurata con
+le somme in ordine fisso, coincide cifra per cifra con quella della 0.6.
+</details>
+
+<details><summary><b>Domanda 8.2</b> Un esperto viene scelto poco in generazione, ma sta in un layer del loop. Perché
+può convenire tenerlo nella scheda?</summary>
+
+Perché nella lettura del prompt ogni blocco lo usa quasi certamente, e lo usa tre volte (una per passaggio). In RAM
+costerebbe tre trasferimenti per blocco.
+</details>
+
+<details><summary><b>Domanda 8.3</b> La copia in blocco usa lo stesso collegamento della lettura diretta, e il
+collegamento va quasi alla stessa velocità (14,1 contro 13,0 GB/s). Da dove viene allora il guadagno?</summary>
+
+Dal numero di letture. Leggendo direttamente, lo stesso esperto attraversa il bus una volta per ogni riquadro di 64
+token che lo usa; copiandolo, lo attraversa una volta per blocco e poi viene letto dalla memoria della scheda, che è
+trenta volte più veloce.
+</details>
+
+<details><summary><b>Domanda 8.4</b> Una prova mostra +1% in generazione e un'altra +35%. Quale numero descrive il tuo
+uso, e come lo verifichi?</summary>
+
+Quello della prova più simile al tuo lavoro. Si verifica guardando nella console quale parte delle scelte cade sugli
+esperti in RAM con le tue richieste: nelle misure era l'1-2% per le richieste in chat e il 3,5-6,5% per il codice
+sorgente grezzo.
+</details>
+
+## 9. Come si controlla che "più veloce" non voglia dire "peggiore"
 
 **Il problema in una frase:** ogni accelerazione può introdurre un errore, e un errore piccolo non si vede in una
 singola risposta.
@@ -658,14 +858,14 @@ singola risposta.
 i giri della versione vecchia e di quella nuova si è visto +0,0051 … +0,0056 per la vecchia e +0,0049 … +0,0059 per la
 nuova. Gli intervalli si sovrappongono: era rumore.
 
-<details><summary><b>Domanda 8.1</b> Un giro dice che la nuova versione è peggiore di 0,0006. Che cosa fai prima di
+<details><summary><b>Domanda 9.1</b> Un giro dice che la nuova versione è peggiore di 0,0006. Che cosa fai prima di
 crederci?</summary>
 
 Fai girare più volte entrambe le versioni, alternandole, su una GPU senza altri programmi. Confronti gli intervalli,
 non i singoli valori.
 </details>
 
-<details><summary><b>Domanda 8.2</b> Perché il test dell'ago da solo non basta?</summary>
+<details><summary><b>Domanda 9.2</b> Perché il test dell'ago da solo non basta?</summary>
 
 Verifica che un'informazione si possa ritrovare, non quanto il modello è sicuro di ogni parola. Una piccola perdita di
 perplessità può lasciare perfetto il test dell'ago.

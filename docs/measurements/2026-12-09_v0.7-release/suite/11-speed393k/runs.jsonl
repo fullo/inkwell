@@ -1,0 +1,3 @@
+{"ctx":393216,"decode_tok_s":36.650402859510244,"host_weights_gib":1.2855935096740723,"kv":"q4","label":"iq3_q4","prefill_tok_s":758.4310105905101,"vram_gib":15.434696197509766,"run":1}
+{"ctx":393216,"decode_tok_s":36.928591355997675,"host_weights_gib":1.2855935096740723,"kv":"q4","label":"iq3_q4","prefill_tok_s":756.2532807101373,"vram_gib":15.247913360595703,"run":2}
+{"ctx":393216,"decode_tok_s":37.17526210520199,"host_weights_gib":1.2855935096740723,"kv":"q4","label":"iq3_q4","prefill_tok_s":760.038887759568,"vram_gib":15.247913360595703,"run":3}

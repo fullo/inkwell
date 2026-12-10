@@ -1,0 +1,19 @@
+0.00.167.414 I srv  llama_server: initializing ...
+0.00.167.433 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.168.808 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.176.842 I srv    load_model: loading model 'F:/GitHub/Inference/models/Inkling-2-Mini-UD-IQ3_XXS.gguf'
+0.01.161.499 W load: special_eos_id is not in special_eog_ids - the tokenizer config may be incorrect
+0.06.878.950 I cmn          init: llama threadpool init, n_threads = 6
+0.07.213.782 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 140032, kv_unified = 'false'
+0.07.219.639 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.07.219.679 I srv  server_run_i: model loaded
+0.07.219.810 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.09.755.495 I slot load_slot_ch: id  0 | task -1 | restored 4 context checkpoint(s) from 'F:/claude/v07suite/llamacpp/6-resume/slots_q4_0/\hay.bin'
+0.10.152.250 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.999
+0.10.152.385 I slot launch_slot_: id  0 | task 1 | processing task, is_child = 0
+0.12.067.225 I slot print_timing: id  0 | task 1 | prompt eval time =     417.77 ms /    15 tokens (   27.85 ms per token,    35.91 tokens per second)
+0.12.067.233 I slot print_timing: id  0 | task 1 |        eval time =    1496.97 ms /    64 tokens (   23.76 ms per token,    42.09 tokens per second)
+0.12.067.235 I slot print_timing: id  0 | task 1 |       total time =    1914.74 ms /    79 tokens
+0.12.067.236 I slot print_timing: id  0 | task 1 |    graphs reused =         62
+0.12.067.237 I slot print_timing: id  0 | task 1 |   graph reallocs =          2    /     3        (same size) / (changed size)
+0.12.070.480 I slot      release: id  0 | task 1 | stop processing: n_tokens = 130735, truncated = 0

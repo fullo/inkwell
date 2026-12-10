@@ -1,0 +1,8 @@
+{"kv":"q8_0","step":"first","r":{"seconds": 220.26, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": 130676, "llama_cache_n": 0, "answer": ""}}
+{"kv":"q8_0","step":"save","seconds":6.84,"reply":{"id_slot":0,"filename":"hay.bin","n_saved":130739,"n_written":2655482876,"timings":{"save_ms":6734.914}}}
+{"kv":"q8_0","step":"restart_restore","start_s":8.87,"restore_s":1.93,"reply":{"id_slot":0,"filename":"hay.bin","n_restored":130739,"n_read":2655482876,"timings":{"restore_ms":1848.973}},"r":{"seconds": 2.19, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": 15, "llama_cache_n": 130657, "answer": ""}}
+{"kv":"q8_0","step":"restart_reread","start_s":8.79,"r":{"seconds": 220.35, "prompt_tokens": 130672, "cached": 0, "llama_prompt_n": 130672, "llama_cache_n": 0, "answer": ""}}
+{"kv":"q4_0","step":"first","r":{"seconds": 219.83, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": 130676, "llama_cache_n": 0, "answer": ""}}
+{"kv":"q4_0","step":"save","seconds":3.74,"reply":{"id_slot":0,"filename":"hay.bin","n_saved":130739,"n_written":1415877628,"timings":{"save_ms":3636.339}}}
+{"kv":"q4_0","step":"restart_restore","start_s":8.84,"restore_s":1.57,"reply":{"id_slot":0,"filename":"hay.bin","n_restored":130739,"n_read":1415877628,"timings":{"restore_ms":1500.075}},"r":{"seconds": 2.15, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": 15, "llama_cache_n": 130657, "answer": ""}}
+{"kv":"q4_0","step":"restart_reread","start_s":8.82,"r":{"seconds": 220.47, "prompt_tokens": 130672, "cached": 0, "llama_prompt_n": 130672, "llama_cache_n": 0, "answer": ""}}

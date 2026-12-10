@@ -213,3 +213,24 @@ Measured binary: commit 4341100 of `perf/hot-experts-vram` plus the profile comm
   - Same with 2.14 GiB in RAM. It only reduces the loss at 3.2 GiB.
   - I would make 4 the default. Values above 4 were not measured.
 - **The weights do not change:** NO_SPLITK is identical to v0.6.
+
+## How to reproduce
+Model files and revisions: `../2026-12-09_v0.7-release/models.md`. Corpus: `bench/bench.ps1 corpus`. Quality reference, once:
+`bench/bench.ps1 ref -ModelRef <UD-Q8_K_XL.gguf>`. Build Inkwell at the commit named in each section.
+
+```bash
+export INKWELL_CORPUS=bench/corpus/llama.cpp
+inkwell matrix <NVFP4.gguf> q8 32768 bench
+INKWELL_NO_SPLITK=1 inkwell ppl --model <NVFP4.gguf> --corpus bench/corpus/llama.cpp --n 32768 --kv q8 --ref bench/corpus/ref_q8xl_32k.bin
+inkwell serve --mode precise --kv q8 --ctx-precise 33792 --kv-cache-gb 0 --port 8099 --model <UD-IQ3_XXS.gguf> --model-precise <NVFP4.gguf>
+python ../2026-12-09_v0.7-release/public/scripts/replay.py http://127.0.0.1:8099 inkwell out.jsonl 2 "../2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl#rust-1"
+```
+The variants are the same commands with the variables given in the tables in front (`INKWELL_EXPERT_PROFILE`,
+`INKWELL_EXPERT_PREFILL_WEIGHT`, `INKWELL_HOST_GB`). corso-1 is a private text and
+cannot be repeated by others. The measurements here asked for 500 answer tokens through `/api/chat`; `replay.py` asks for 512
+through `/v1/chat/completions`.
+
+The scripts in `scripts/` are the record of what ran on the measurement PC and keep its fixed paths. To run them elsewhere
+replace: `F:/claude/b-*/release/inkwell.exe` (the binary), `F:/GitHub/Inference/models/...` and `F:/Claude/Unsloth/hub/...`
+(the model files), `F:/GitHub/Inference-bench` (a clone of this repository where `bench/bench.ps1 corpus` has been run),
+`F:/claude/v07pre/...` (a working folder) and the Python path. The commands below need none of them.

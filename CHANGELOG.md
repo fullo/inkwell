@@ -1,7 +1,46 @@
 # Changelog
 
-## Unreleased
+## v0.7.0 (2026-12-10)
 
+Precise mode reads prompts about 1.5 times as fast: the experts that do not fit in VRAM are now chosen one by one,
+least used first, and while a prompt is read they are copied to VRAM once per layer instead of being read over PCIe
+many times ([#38](https://github.com/fullo/inkwell/pull/38), [#40](https://github.com/fullo/inkwell/pull/40)).
+Measured on 2026-12-09/10 with the same tests as v0.6 ([docs/measurements/2026-12-09_v0.7-release/suite](docs/measurements/2026-12-09_v0.7-release/suite/results.md)); official NVFP4 weights,
+8-bit memory, prompt / generation in tokens/s:
+
+| test | Inkwell 0.6 | Inkwell 0.7 |
+|---|---|---|
+| 32K tokens of source code | 811 / 44.8 | 1,269 / 45.1 |
+| 128K tokens of source code | 485 / 28.0 | 725 / 28.3 |
+| *I promessi sposi*, 99,206 tokens, one request | 0.7 without the copy: 420 / 33.6 | 771 / 33.4 |
+
+The weights are the same bytes in another place, so quality does not change: with `INKWELL_NO_SPLITK=1` the ppl
+output is identical to v0.6 digit for digit. The fast and ultra-fast modes keep every weight in VRAM up to 128K tokens
+and are within 2% of v0.6; the fast mode with 8-bit memory at 256K, where some experts go to RAM, reads prompts at 777
+tokens/s against 409.
+
+### Precise mode (and any mode with experts in RAM)
+- **Experts in RAM one by one.** Every expert kernel finds an expert through `expert_w(W, ms, e)`; with `ms < 0`, `W`
+  is a table with one address per expert, in VRAM or in pinned host memory.
+- **Which experts.** A profile built into the program (`profiles/inkling-2-mini-experts.json`) counts how often each
+  expert was picked in generation in 48 requests of 8 kinds. The cost of an expert per byte is its picks per
+  generated token plus `INKWELL_EXPERT_PREFILL_WEIGHT` (default 4) × visits of its layer ÷ prompt chunk: a prompt chunk
+  uses almost every expert, and layers 6-17 are visited three times. `INKWELL_EXPERT_PROFILE=<file>` loads another
+  profile, `=off` gives the v0.6 placement (whole expert tensors). `tools/expert_profile.py` builds a profile from
+  console snapshots. 36 of the 48 requests are public
+  (`docs/measurements/2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl`); the 12 of the course and data-table tasks
+  are not published, so a profile rebuilt by others can only use those 36.
+- **Block copy while reading a prompt.** For chunks of 64 tokens or more, the experts in RAM of each layer visit are
+  copied by DMA (`cuMemcpyHtoDAsync`, second stream) into one of two VRAM buffers while the previous visit computes;
+  generation still reads RAM directly. Buffers of `INKWELL_STAGE_MB` (default 128) each; `INKWELL_NO_STAGE_EXPERTS=1`
+  turns the copy off. The idea comes from llama.cpp's `offload_op`. Measured bandwidth: 13.0 GB/s read by a kernel,
+  14.1 GB/s copied ([measurement I](docs/measurements/2026-12-09_v0.7-stage-experts/results.md)).
+- **Control:** with the profile reversed (the most used experts in RAM) generation drops to 23.7 tokens/s.
+
+### Server
+- **Tool calls that cannot be read** are returned to the client as an error with the start and end of the raw text,
+  never as empty arguments `{}`; three malformed shapes Inkling-2-Mini produces are repaired
+  ([#37](https://github.com/fullo/inkwell/pull/37)).
 - **`--ctx auto`** (also `--ctx-precise auto`, `--ctx-ultra-fast auto`): the largest context that keeps every weight
   in VRAM, sized at startup from the free VRAM with the same formula the engine allocates by (`src/vram.rs`). The
   defaults do not change. Measured on the 16 GB card
@@ -12,6 +51,34 @@
 - **`/v1/inkwell/profile`** gains `vram` (free VRAM at startup and, per mode, the context, whether every weight
   stays in VRAM, and the largest context that does for each prompt chunk) and `engine` (what the loaded engine
   really got: context, prompt chunk, GiB of experts in RAM).
+
+### Console and telemetry
+- The routing map marks the experts in RAM one by one.
+- `host_weight_bytes` counts the experts split out to RAM; the PCIe bytes per token are no longer 50% too high when
+  only `ffn_gate_up_exps` of a layer is in RAM.
+
+### Measurements and documentation
+- Every measurement quoted in the README was repeated with 0.7 ([docs/measurements/2026-12-09_v0.7-release/suite](docs/measurements/2026-12-09_v0.7-release/suite/results.md)) and against two
+  public llama.cpp builds, the official v1.1.1 and Unsloth's b13075 ([docs/measurements/2026-12-09_v0.7-release/llamacpp](docs/measurements/2026-12-09_v0.7-release/llamacpp/results.md)).
+- Model files, their SHA-256 and Hugging Face revisions are in [docs/measurements/2026-12-09_v0.7-release/models.md](docs/measurements/2026-12-09_v0.7-release/models.md). Unsloth replaced
+  `Inkling-2-Mini-UD-IQ3_XXS.gguf` on 2026-11-23 with a file that has the same weights in a new layout; Inkwell loads
+  both, llama.cpp v1.1.1 only the new one.
+- Private texts were replaced by a public one (*I promessi sposi*, Project Gutenberg 45334) in the measurements the
+  README quotes. How to repeat every measurement: [docs/benchmark.md](docs/benchmark.md#reproducing).
+
+### Limits
+- Needle in a haystack, fast mode: 19 of 21 (v0.6: 21 of 21). Both misses are at 32K and stopped at the 600-token limit
+  while reasoning; repeated 5 times each, 28 of 30 with 0.7 and 29 of 30 with 0.6.
+- Resuming a 128K-token conversation after a restart takes 9.2 s from server start to answer (v0.6: 7.9 s), mostly in
+  the server start; the cause was not measured.
+- With more weights in RAM the choice by frequency helps less: with 3.2 GiB forced into RAM and no copy, prompt
+  reading is 8% slower than v0.6 (482 against 522).
+
+### Tried and dropped
+- A profile per task: one profile built on at least 16 mixed requests is almost as good (1.01% against 0.55% of the
+  picks on experts in RAM, measurement F).
+- A hybrid file with 10 layers at 3 bits, all in VRAM: 1,447 / 66.8 tokens/s but ΔNLL +0.0039 with 8-bit memory, over
+  the +0.0035 limit set before measuring (measurement G).
 
 ## v0.6.0 (2026-12-05)
 

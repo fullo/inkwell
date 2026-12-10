@@ -1,0 +1,46 @@
+[
+ {
+  "tag": "stage",
+  "run": 1,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 2.9785583,
+  "eval_count": 500,
+  "eval_duration_s": 8.5352929,
+  "gen_tok_s": 58.58029781262691,
+  "prompt_tok_s": 1222.067736595923
+ },
+ {
+  "tag": "stage",
+  "run": 1,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 1.7334955,
+  "eval_count": 500,
+  "eval_duration_s": 8.0774756,
+  "gen_tok_s": 61.900527437062145,
+  "prompt_tok_s": 1225.26998195265
+ },
+ {
+  "tag": "stage",
+  "run": 2,
+  "id": "rust-1",
+  "prompt_eval_count": 3640,
+  "prompt_eval_duration_s": 2.9894692,
+  "eval_count": 500,
+  "eval_duration_s": 8.3858339,
+  "gen_tok_s": 59.62436246203255,
+  "prompt_tok_s": 1217.6074602140072
+ },
+ {
+  "tag": "stage",
+  "run": 2,
+  "id": "corso-1",
+  "prompt_eval_count": 2124,
+  "prompt_eval_duration_s": 1.738363699,
+  "eval_count": 500,
+  "eval_duration_s": 8.147797499,
+  "gen_tok_s": 61.36627721312003,
+  "prompt_tok_s": 1221.8386757741425
+ }
+]

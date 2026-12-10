@@ -1,0 +1,132 @@
+inkwell.exe : kernels compiled in 798.46ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 798.46ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.29s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 4.78 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 863.95ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 863.95ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.65s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 4.78 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 767.76ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 767.76ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.53s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 4.78 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 839.58ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 839.58ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.54s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 3.36 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 807.73ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 807.73ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.31s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 3.36 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 840.07ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 840.07ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.30s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 3.36 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 858.27ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 858.27ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.61s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 4.65 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 817.30ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 817.30ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.58s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 4.65 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 728.54ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 728.54ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.30s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 4.65 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 841.66ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 841.66ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.27s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 2.51 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 822.25ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 822.25ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.15s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 2.38 GiB free of 15.90 GiB
+inkwell.exe : kernels compiled in 829.72ms
+At F:\GitHub\Inference-bench\bench\bench.ps1:88 char:25
++ ...     $line = & $Inkwell matrix $Model $kv $ctx bench 2>>"$Out/speed.lo ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 829.72ms:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 7.66 GiB of weights in 3.24s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 2.48 GiB free of 15.90 GiB

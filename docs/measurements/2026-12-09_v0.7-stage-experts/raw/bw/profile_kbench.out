@@ -1,0 +1,22 @@
+host read by kernel 144 CTAs: 13.0 GB/s (137 MB)
+host read by kernel 576 CTAs: 13.0 GB/s (137 MB)
+host to VRAM copy (DMA): 14.1 GB/s (137 MB)
+graph node overhead: 0.45 us per tiny kernel
+blk0.gate_up NVFP4 2304x2304                        624.8 us    38.2 GB/s
+blk0.down NVFP4 2304x1152                           275.0 us    43.4 GB/s
+blk0.q Q8_0 3072x2304                                20.1 us   374.4 GB/s
+blk0.k Q8_0 1024x2304                                14.5 us   173.3 GB/s
+blk0.gate Q8_0 3072x2304                             23.2 us   323.7 GB/s
+blk0.o Q8_0 2304x3072                                24.5 us   306.7 GB/s
+blk0.rel Q8_0 384x2304                               16.2 us    58.1 GB/s
+blk0.sink BF16 24x2304                               19.2 us     5.7 GB/s
+blk0.router F32 128x2304                             16.8 us    70.3 GB/s
+blk1.gate_up NVFP4 2304x2304                        330.4 us    72.3 GB/s
+blk1.down NVFP4 2304x1152                           161.8 us    73.8 GB/s
+blk4.gate_up NVFP4 2304x2304                        330.7 us    72.2 GB/s
+blk4.down NVFP4 2304x1152                           161.8 us    73.8 GB/s
+blk9.gate_up NVFP4 2304x2304                        330.2 us    72.4 GB/s
+blk9.down NVFP4 2304x1152                           169.9 us    70.3 GB/s
+blk20.gate_up NVFP4 2304x2304                       606.2 us    39.4 GB/s
+blk20.down NVFP4 2304x1152                          290.6 us    41.1 GB/s
+lm_head                                            1169.6 us   420.7 GB/s

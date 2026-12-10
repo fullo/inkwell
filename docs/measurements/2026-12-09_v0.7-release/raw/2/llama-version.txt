@@ -1,0 +1,2 @@
+version: 1.1.0-dev (build 12858, commit 35002c6ef)
+built with MSVC 19.44.35230.0 for Windows AMD64 (Compiled by the Unsloth team)

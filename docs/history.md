@@ -31,7 +31,9 @@ they appear and collected in the [glossary](#glossary).
    kernels were rewritten.
 4. [Chapter 7](#7-v06-every-part-of-the-token-and-what-did-not-work): the v0.6 changes, the ones that failed and
    the targets that were missed.
-5. [Chapter 8](#8-how-we-check-that-faster-did-not-become-worse) and [Try it yourself](#try-it-yourself): how to
+5. [Chapter 8](#8-v07-the-experts-that-work-most-stay-on-the-card): v0.7, which weights to keep on the card when they
+   do not all fit, and what changes for someone who uses Inkwell from an agent.
+6. [Chapter 9](#9-how-we-check-that-faster-did-not-become-worse) and [Try it yourself](#try-it-yourself): how to
    measure, on your own PC.
 
 All numbers come from measurements on one machine: AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB, Windows
@@ -55,6 +57,8 @@ timeline
                         : reproducible benchmarks
     v0.6.0 (2026-12-05) : faster than llama.cpp at the same bits, prompt and generation
                         : integer attention, new expert kernel, loop guard
+    v0.7.0 (2026-12-10) : only the least used experts in RAM, one by one
+                        : block copy to the card while reading the prompt
 ```
 
 ![Inkwell's speed by version, and llama.cpp](history_speed.png)
@@ -127,7 +131,7 @@ in the 8 global passes, so at 128K tokens about 1.2 GB more is read per token (c
 ceiling at 128K becomes about 420 / (2.8 + 1.2) ≈ 105 tokens/s (computed); v0.5 measures 52.
 
 **What can go wrong for quality:** nothing in the idea itself. Fused kernels must compute the same thing as the
-separate steps; that is checked against a plain CPU implementation of the model (chapter 8).
+separate steps; that is checked against a plain CPU implementation of the model (chapter 9).
 
 <details><summary><b>Question 1.1</b> Your card has 448 GB/s and the model reads 2.8 GB per token. What is the
 highest possible speed, and why will you never reach it?</summary>
@@ -186,7 +190,7 @@ tensor cores, read a 512-token prompt at 1,068 tokens/s; at 32K tokens prompt re
 **What can go wrong for quality:** the activations (the numbers flowing between layers) are rounded to 8 bits with
 one scale every 32 values before the multiplication. The check: perplexity (how surprised the model is by a real
 text; lower is better) against the 8-bit reference model stayed
-the same within noise (chapter 8).
+the same within noise (chapter 9).
 
 <details><summary><b>Question 2.1</b> Why does prefill take 512 tokens at a time and not the whole prompt at
 once?</summary>
@@ -395,7 +399,7 @@ and the NVFP4 and Q8_0 ones became 2.2 times faster.
 ![Inkwell 0.5 and llama.cpp at the same KV bit depth](history_vs_llamacpp.png)
 
 **What can go wrong for quality:** a split or a reordered sum changes the rounding. The engine is not bit-for-bit
-deterministic anyway (chapter 8), so the check is statistical: perplexity over many runs and the needle test.
+deterministic anyway (chapter 9), so the check is statistical: perplexity over many runs and the needle test.
 
 <details><summary><b>Question 6.1</b> Why does reading 16 bytes per thread help, if the total number of bytes is the
 same?</summary>
@@ -526,7 +530,7 @@ The first sum is what `dp4a` computes from the raw nibbles. The second does not 
 once per query. Only one multiplication by s·d is done in floating point.
 
 **What can go wrong for quality:** rounding the query to 8 bits adds an error of up to half a step out of 127, much
-smaller than the 4-bit rounding already in the stored key. It was checked like every other change (chapter 8):
+smaller than the 4-bit rounding already in the stored key. It was checked like every other change (chapter 9):
 - ppl ΔNLL with 8-bit / mixed / 4-bit memory: +0.0058 / +0.0056 / +0.0056, inside the noise band of +0.0057 to
   +0.0067;
 - needle test at 128K tokens: 3 of 3;
@@ -606,7 +610,198 @@ Because it can use fewer blocks at once: a barrier needs every block to be on th
 on how many reads are in flight, and fewer blocks means fewer reads waiting at the same time.
 </details>
 
-## 8. How we check that faster did not become worse
+## 8. v0.7: the experts that work most stay on the card
+
+This chapter tells the story of version 0.7. It is mostly about the precise mode, the only one in which part of the
+model does not fit on the card. The measurements are in
+[measurements/2026-12-09_v0.7-release](measurements/2026-12-09_v0.7-release/suite/results.md); the measurements that
+led to the choices are in [2026-12-08_v0.7-hot-experts](measurements/2026-12-08_v0.7-hot-experts/results.md) (H, H2)
+and [2026-12-09_v0.7-stage-experts](measurements/2026-12-09_v0.7-stage-experts/results.md) (I, I2).
+
+### The problem
+
+The precise file (the official weights in NVFP4) is 15.6 GB and the card has 16 GB, shared with the memory of the
+conversation (the KV cache) and the working buffers. With 32K tokens of context about 1.4 GiB of experts do not fit.
+Those weights stay in the PC's memory (RAM), and the card reads them over the PCIe bus. The bus is much slower than
+the card's own memory: 13-14 GB/s on this PC (measurement I), against 423-429 GB/s. With v0.6 every GiB in RAM cost
+about 5 ms more for every generated token ([measurement A](measurements/2026-12-08_v0.6-v07pre/A-host-gb/results.md)).
+
+Up to v0.6 Inkwell chose *which* weights go to RAM in a simple way: all the experts of a few whole layers (0, 1, 2, 18
+and 19), layers that the model goes through once per token.
+
+### The idea: not every expert works the same amount
+
+In every layer Inkling-2-Mini has 128 experts and picks 8 of them for each token. The picks are not even. In 48
+requests of 8 kinds (Rust, CUDA and TypeScript code, writing a course, document analysis, data tables, technical
+English, tool use), the 11% of experts used least received about 1% of the picks during generation
+([measurement F](measurements/2026-12-08_v0.6-v07pre/F-tasks/analysis.md)).
+
+A comparison: in a small library the books asked for every day stay on the counter and the rare ones go to the store
+room. If the librarian sent whole shelves to the store room, chosen by where they stand, they would walk there far
+more often than if they sent, one by one, only the books nobody asks for.
+
+v0.7 does this:
+
+- a **profile** says how often each expert of each layer was picked. It was built once from the 48 requests and is
+  part of the program (`profiles/inkling-2-mini-experts.json`). 36 of the 48 requests are public
+  ([prompts.jsonl](measurements/2026-12-08_v0.6-v07pre/F-tasks/prompts.jsonl)); the 12 of the "course" and "data
+  tables" tasks are not published;
+- at startup Inkwell sends to RAM, one by one, the experts that cost least, until the rest fits on the card;
+- the kernels no longer find the experts of a layer one after the other: they read the address of each one from a
+  small table, on the card or in RAM (`expert_w` in `src/kernels.cu`).
+
+The weights do not change, only where they are kept. That is why quality is the same as v0.6, digit for digit, when
+the sums are done in a fixed order (`INKWELL_NO_SPLITK=1`).
+
+### The surprise: the loop makes some experts three times as expensive
+
+The first version chose by frequency of use alone. Generation went up, but prompt reading went down by up to 12%
+against v0.6 (measurement H). The reason is Inkling's loop: layers 6 to 17 are run **three times** for every token.
+When the model reads a prompt, a block of 512 tokens uses almost all 128 experts of every layer. An expert in RAM in
+one of the looped layers therefore crosses the bus three times per block, even if generation rarely picks it.
+
+Back to the comparison: a rare book needed in three lessons on the same day is better kept on the counter.
+
+Now the cost of an expert, per byte, is the sum of two terms:
+
+- how often it is picked for each generated token (from the profile, which already counts the three loop visits);
+- how often it is read for each prompt token, that is the visits of its layer divided by the block size, times a
+  weight (`INKWELL_EXPERT_PREFILL_WEIGHT`).
+
+We measured the weights 0, 1 and 4. 4 is the best of the three and is the default: with weight 4, 35 experts of the
+looped layers stay in RAM instead of 101 (measurement H2).
+
+### The second step: a block copy while reading the prompt
+
+With the choice by frequency alone, the kernels still read the experts straight from RAM over PCIe, every time they
+needed them, while reading a prompt. The expert kernel works on tiles of 64 tokens, so an expert picked by more than
+64 tokens of the same block was read from RAM more than once.
+
+llama.cpp does it differently. When it has to process a batch of at least 32 tokens, it copies the weights kept in RAM
+to the card once, and then computes on the card (you can read it in its code, `ggml-cuda.cu`, function
+[`offload_op`](https://github.com/ggml-org/llama.cpp/blob/master/ggml/src/ggml-cuda/ggml-cuda.cu)). While generating,
+instead, it computes those experts on the processor.
+
+v0.7 adopts the first half of this idea. For every prompt block of at least 64 tokens, the experts in RAM of a layer
+are copied to the card with one bulk transfer (DMA), on a second work queue of the card, while the previous layer
+computes. Two buffers of 128 MB take turns: one is read while the other fills. Generation still reads from RAM,
+because one token needs only a few experts per layer.
+
+A comparison: instead of walking to the store room every time a reader asks for a book, the librarian brings to the
+counter, before the lesson, every book from the store room that the lesson will need.
+
+Two measurements show where the gain comes from (measurement I, `inkwell profile`):
+
+- a kernel reading straight from RAM reaches 13.0 GB/s;
+- a bulk copy reaches 14.1 GB/s.
+
+The link is almost the same: the gain comes from reading each byte once per block, not from a faster link.
+
+There is a price. The buffers take memory on the card, so a few more experts go to RAM and generation can be a little
+slower. With buffers of unlimited size (2 × 269 MB) generation of chat requests dropped by 6-12%; with the 128 MB cap
+per buffer, chosen after measurement I2, it drops by 2-4% and prompt reading stays almost the same.
+
+### What we measured
+
+Precise mode, 8-bit KV; prompt reading / generation in tokens per second
+([suite, measurement 4](measurements/2026-12-09_v0.7-release/suite/results.md#4-precise-mode-official-nvfp4-3-runs),
+[public text](measurements/2026-12-09_v0.7-release/public/results.md)):
+
+| test | 0.6 | 0.7 |
+|---|---|---|
+| 32K tokens of source code | 811 / 44.8 | 1,269 / 45.1 |
+| 128K tokens of source code | 485 / 28.0 | 725 / 28.3 |
+| *I promessi sposi*, 99,206 tokens, one request | 420 / 33.6 (0.7 without the copy) | 771 / 33.4 |
+
+- **Quality:** with `INKWELL_NO_SPLITK=1` the ppl output is the same as v0.6 digit for digit (97.32% of tokens equal
+  to the reference, ΔNLL +0.00125, with 16-bit memory).
+- **The control test:** with the profile reversed, that is with the *most* used experts in RAM, generation drops to
+  23.7 tokens/s. So which experts are in RAM really matters, not only how many GiB.
+- **Generation gains little on long source code and more on chat requests.** On `rust-1` (find a bug in a Rust file of
+  this repository, 3,640 tokens) it went from 48.1 tokens/s with v0.6's placement to 64.7 with v0.7's placement and the
+  copy's buffers. The reason: those requests rarely pick the experts left in RAM (1-2% of the picks, against 3.5-6.5%
+  for raw source code).
+- **The limit:** with more weights in RAM the choice by frequency helps less. With 3.2 GiB forced into RAM
+  (`INKWELL_HOST_GB`) and no copy, prompt reading is 8% slower than v0.6 (482 against 522).
+
+### What changes for a harness, or for another model that delegates to Inkwell
+
+A *harness* is the program that makes the model work as an agent: pi, Claude Code, an editor. The harness sends the
+conversation, the model answers with tool requests (read a file, run a command), the harness runs them and sends the
+results back. Every round adds text to the prompt: command output, files, web pages. Inkwell reuses the part already
+read (from the card or from disk), so each round reads only the new tokens; but those new tokens are often thousands,
+and when the harness compacts the conversation the summary is read again from the start.
+
+For this kind of use prompt reading matters as much as generation. In precise mode v0.7 reads 1.5-1.8 times as fast:
+a 10,000-token tool result, for example, is read in about 8 s instead of 12 (10,000 ÷ 1,269 against 10,000 ÷ 811,
+speeds measured at 32K; with more context both versions get slower).
+
+The same holds when Inkwell works as a *sub-model*: a larger model (for example Claude) splits the work, hands pieces
+to a local agent (pi with Inkwell) and checks the result. Every piece starts with a long prompt (instructions, files,
+pasted lines of documentation), and the reading speed decides how long the coordinator waits.
+
+On 9 December we tried this setup on a real task: a change to a keyboard configurator that generates C code for QMK
+firmware, checked by automated tests and a build on GitHub. It is a single case, not a benchmark: the repository is
+private and others cannot repeat it. The full account, with the numbers, is in
+[measurements/2026-12-09_pi-master](measurements/2026-12-09_pi-master/results.md). The lessons:
+
+- **The task given whole did not finish** in 2 hours and 21 minutes (precise mode, 64K tokens): 14 compactions of the
+  conversation and a search of the whole disk with no time limit.
+- **The same task split into 5 pieces of 1-3 files**, with the needed lines of documentation pasted in by the
+  coordinating model, was delivered with every test green at the first try: 26 minutes in precise mode, about 15 in
+  fast and ultra-fast mode, no compaction, no intervention.
+- Those runs used Inkwell 403d031, just before v0.7. The fast-mode run was repeated with the v0.7 engine on 10 December:
+  4 of 4 pieces delivered without intervention, all local tests green (32 unit, 7 in the browser), no compaction, and
+  the build in CI was not run. Generation went at 68 tokens/s against 66. The work itself took longer (10 min 46 s
+  against 8 min 28 s), almost all in one piece where the model repeated a command that does nothing 26 times. With one
+  run per version, these times cannot tell whether the engine made the task faster or slower.
+  ([details](measurements/2026-12-09_pi-master/results.md#fast-mode-repeated-with-inkwell-07-10-december))
+
+### What we did not do, and why
+
+- **One profile per task.** Measurement F showed that a single profile, built on at least 16 requests of code and
+  text, works almost as well as the profile of the same task (1.01% against 0.55% of the picks on experts in RAM). It
+  is not needed.
+- **The hybrid file** (some layers at 3 bits, so that everything fits on the card): faster (1,447 tokens/s reading,
+  66.8 generating), but it changes the weights and loses more quality than the limit set before measuring (ΔNLL +0.0039
+  against +0.0035, measurement G).
+- **Computing the experts in RAM on the processor while generating**, as llama.cpp does: not tried.
+- **Reusing an expert copied from RAM across the three loop passes:** the second pass of a layer comes after the first
+  has gone through all the other 11 looped layers, so the expert would have to be kept aside on the card, which is
+  exactly the memory that is missing. Not measured.
+
+### Questions
+
+<details><summary><b>Question 8.1</b> Why does moving the least used experts to RAM not change the quality of the
+answers?</summary>
+
+Because the weights are the same bytes, only in another memory: the arithmetic is identical. Indeed the ppl, measured
+with the sums in a fixed order, matches v0.6 digit for digit.
+</details>
+
+<details><summary><b>Question 8.2</b> An expert is rarely picked in generation, but it sits in a looped layer. Why can
+it be worth keeping it on the card?</summary>
+
+Because while reading a prompt almost every block uses it, and uses it three times (once per pass). In RAM it would
+cost three transfers per block.
+</details>
+
+<details><summary><b>Question 8.3</b> The block copy uses the same link as the direct read, and the link runs at almost
+the same speed (14.1 against 13.0 GB/s). Where does the gain come from, then?</summary>
+
+From the number of reads. Read directly, the same expert crosses the bus once for every 64-token tile that uses it;
+copied, it crosses once per block and is then read from the card's memory, which is thirty times faster.
+</details>
+
+<details><summary><b>Question 8.4</b> One test shows +1% in generation and another +35%. Which number describes your
+use, and how do you check?</summary>
+
+The one from the test closest to your work. You check it in the console, by looking at what share of the picks falls
+on the experts in RAM with your requests: in the measurements it was 1-2% for chat requests and 3.5-6.5% for raw
+source code.
+</details>
+
+## 9. How we check that faster did not become worse
 
 **The problem in one sentence:** every speed-up can introduce an error, and a small error is invisible in one answer.
 
@@ -627,14 +822,14 @@ on how many reads are in flight, and fewer blocks means fewer reads waiting at t
 old and new builds gave +0.0051 to +0.0056 for the old one and +0.0049 to +0.0059 for the new one. The ranges
 overlap: it was noise.
 
-<details><summary><b>Question 8.1</b> One run says the new build is 0.0006 worse. What do you do before believing
+<details><summary><b>Question 9.1</b> One run says the new build is 0.0006 worse. What do you do before believing
 it?</summary>
 
 Run both builds several times, alternating them, on a GPU with nothing else running. Compare the ranges, not single
 values.
 </details>
 
-<details><summary><b>Question 8.2</b> Why is the needle test not enough on its own?</summary>
+<details><summary><b>Question 9.2</b> Why is the needle test not enough on its own?</summary>
 
 It checks that a fact can be found, not how sure the model is of every word. A small loss in perplexity can leave the
 needle test perfect.

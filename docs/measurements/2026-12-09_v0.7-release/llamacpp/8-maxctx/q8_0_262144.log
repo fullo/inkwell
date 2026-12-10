@@ -1,0 +1,19 @@
+0.00.158.311 I srv  llama_server: initializing ...
+0.00.158.329 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.159.242 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.169.800 I srv    load_model: loading model 'F:/GitHub/Inference/models/Inkling-2-Mini-UD-IQ3_XXS.gguf'
+0.00.865.414 W common_fit_params: failed to fit params to free device memory: n_gpu_layers already set by user to 999, abort
+0.01.243.072 W load: special_eos_id is not in special_eog_ids - the tokenizer config may be incorrect
+0.07.903.328 I cmn          init: llama threadpool init, n_threads = 6
+0.10.238.965 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 262144, kv_unified = 'false'
+0.10.243.797 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.10.243.843 I srv  server_run_i: model loaded
+0.10.243.952 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.10.463.797 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.10.463.841 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.11.907.222 I slot print_timing: id  0 | task 0 | prompt eval time =     461.11 ms /    20 tokens (   23.06 ms per token,    43.37 tokens per second)
+0.11.907.231 I slot print_timing: id  0 | task 0 |        eval time =     982.20 ms /    64 tokens (   15.59 ms per token,    64.14 tokens per second)
+0.11.907.232 I slot print_timing: id  0 | task 0 |       total time =    1443.31 ms /    84 tokens
+0.11.907.233 I slot print_timing: id  0 | task 0 |    graphs reused =         62
+0.11.907.234 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     3        (same size) / (changed size)
+0.11.907.265 I slot      release: id  0 | task 0 | stop processing: n_tokens = 83, truncated = 0

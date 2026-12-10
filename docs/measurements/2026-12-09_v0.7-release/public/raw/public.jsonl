@@ -1,0 +1,6 @@
+{"id": "public-c", "label": "llama-ncmoe2", "run": 1, "prompt_tokens": 4348, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1211.6398798949429, "gen_tok_s": 51.43755898081158, "total_s": 13.55, "finish": "length"}
+{"id": "public-c", "label": "llama-ncmoe2", "run": 2, "prompt_tokens": 4348, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1213.5194100308488, "gen_tok_s": 51.59424188067171, "total_s": 13.54, "finish": "length"}
+{"id": "public-c", "label": "inkwell-0.7", "run": 1, "prompt_tokens": 4348, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1322.2774556559596, "gen_tok_s": 51.138675012311985, "total_s": 13.31, "finish": "length"}
+{"id": "public-c", "label": "inkwell-0.7", "run": 2, "prompt_tokens": 4348, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1323.8064733771193, "gen_tok_s": 54.72193843232569, "total_s": 12.67, "finish": "length"}
+{"id": "public-long", "label": "copy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 764.4964194671561, "gen_tok_s": 31.826282601675278, "total_s": 146.09, "finish": "length"}
+{"id": "public-long", "label": "nocopy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 416.64732142178235, "gen_tok_s": 34.255035537057005, "total_s": 253.36, "finish": "length"}

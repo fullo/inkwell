@@ -129,7 +129,67 @@ impl PBufs {
     }
 }
 
+/// Chunks smaller than this read the experts in RAM directly over PCIe (few tokens touch few experts); larger ones
+/// copy the cold experts of each layer to VRAM once (see StageRt).
+const STAGE_MIN_TOKENS: usize = 64;
+
 impl Engine {
+    /// physical layer of the v-th layer visit of a token (prelude, then the loop n_passes times, then the rest)
+    fn visit_layer(&self, v: usize) -> Option<usize> {
+        let c = &self.cfg;
+        let n_core = c.core_end - c.core_start;
+        let looped = c.n_passes * n_core;
+        if v < c.core_start {
+            Some(v)
+        } else if v < c.core_start + looped {
+            Some(c.core_start + (v - c.core_start) % n_core)
+        } else if v < c.core_start + looped + (c.n_phys - c.core_end) {
+            Some(c.core_end + (v - c.core_start - looped))
+        } else {
+            None
+        }
+    }
+
+    /// Queues on the copy stream the copy of the cold experts of visit v into staging buffer v % 2, once the kernels
+    /// of the visit that last used that buffer are done.
+    fn stage_issue(&self, st: &StageRt, v: usize) -> Result<()> {
+        let Some(il) = self.visit_layer(v) else { return Ok(()) };
+        let l = &self.layers[il];
+        if l.gate_up.stage_tab[0] == 0 && l.down.stage_tab[0] == 0 {
+            return Ok(());
+        }
+        let k = v % 2;
+        let cs = st.copy.cu_stream();
+        unsafe { sys::cuStreamWaitEvent(cs, st.free[k], 0) }.result()?;
+        for w in [&l.gate_up, &l.down] {
+            if w.stage_tab[0] != 0 && w.cold_bytes > 0 {
+                unsafe {
+                    sys::cuMemcpyHtoDAsync_v2(w.stage_dst[k], w.cold_host as *const std::ffi::c_void, w.cold_bytes, cs)
+                }
+                .result()?;
+            }
+        }
+        unsafe { sys::cuEventRecord(st.copied[k], cs) }.result()?;
+        Ok(())
+    }
+
+    /// At the start of a layer visit of a staged chunk: the copy for this visit (first visit only) and for the next.
+    /// Returns the staging buffer of this visit when its layer has cold experts.
+    fn stage_enter(&self, il: usize) -> Result<Option<usize>> {
+        let Some(st) = &self.stage else { return Ok(None) };
+        if !st.on.get() {
+            return Ok(None);
+        }
+        let v = st.v.get();
+        st.v.set(v + 1);
+        if v == 0 {
+            self.stage_issue(st, 0)?;
+        }
+        self.stage_issue(st, v + 1)?;
+        debug_assert_eq!(self.visit_layer(v), Some(il));
+        let l = &self.layers[il];
+        Ok((l.gate_up.stage_tab[0] != 0 || l.down.stage_tab[0] != 0).then_some(v % 2))
+    }
     fn pool_b(&self, i: usize, t: usize) -> u64 {
         self.pb.pool
             + (i * t * self.cfg.n_embd * 4) as u64
@@ -559,6 +619,7 @@ impl Engine {
         let c = &self.cfg;
         let p = &self.pb;
         let l = &self.layers[il];
+        let stage_k = self.stage_enter(il)?;
         let s = &self.slots[slot];
         let d = c.n_embd;
         let td = (t * d * 4) as u64;
@@ -845,7 +906,18 @@ impl Engine {
                 A::P(p.alist),
             ],
         )?;
-        self.gemm(&l.gate_up, p.xn, k, p.gu, t * k, true)?;
+        // staged chunk: wait for the copy of this layer's cold experts and read them from VRAM
+        let (mut gate_up, mut down) = (l.gate_up, l.down);
+        if let (Some(kb), Some(st)) = (stage_k, &self.stage) {
+            unsafe { sys::cuStreamWaitEvent(self.stream.cu_stream(), st.copied[kb], 0) }.result()?;
+            if gate_up.stage_tab[kb] != 0 {
+                gate_up.ptr = gate_up.stage_tab[kb];
+            }
+            if down.stage_tab[kb] != 0 {
+                down.ptr = down.stage_tab[kb];
+            }
+        }
+        self.gemm(&gate_up, p.xn, k, p.gu, t * k, true)?;
         self.launch(
             "situ_b",
             (c.n_ff_exp.div_ceil(256) as u32, (t * k) as u32),
@@ -861,7 +933,10 @@ impl Engine {
                 A::F(c.situ_lb),
             ],
         )?;
-        self.gemm(&l.down, p.h, 1, p.dy, t * k, true)?;
+        self.gemm(&down, p.h, 1, p.dy, t * k, true)?;
+        if let (Some(kb), Some(st)) = (stage_k, &self.stage) {
+            unsafe { sys::cuEventRecord(st.free[kb], self.stream.cu_stream()) }.result()?;
+        }
         self.launch(
             "moe_combine_b",
             (d.div_ceil(256) as u32, t as u32),
@@ -940,6 +1015,10 @@ impl Engine {
     }
 
     fn chunk_body(&self, t: usize, last: bool, eval: Option<(u64, u64, u64, u64)>) -> Result<()> {
+        if let Some(st) = &self.stage {
+            st.on.set(t >= STAGE_MIN_TOKENS);
+            st.v.set(0);
+        }
         let c = &self.cfg;
         let p = &self.pb;
         let d = c.n_embd;

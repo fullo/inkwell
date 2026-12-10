@@ -289,3 +289,9 @@ Cold set built from k requests drawn at random (never including the evaluated re
 | 32 | 1.21 (1.19 - 1.24) |
 | 47 (= reference 4) | 1.18 |
 
+## Public requests
+`prompts.jsonl` has the 36 requests (of 48) whose text is public, one per line, exactly as sent: Inkwell v0.6.0 and Inkpen at
+7cb45ecb. Every line of quoted code or text was checked against those files. `prompts.sha256.txt` has the SHA-256 of each
+line without its line ending. The 12 left out (corso-1 to corso-6, dati-finanza-1 to dati-finanza-6) quote private material:
+the expert profile was built from all 48, so it cannot be rebuilt exactly from this file. The profile itself is public
+(`profiles/inkling-2-mini-experts.json`).
