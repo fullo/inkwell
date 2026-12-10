@@ -96,7 +96,7 @@
     <p>Ogni token attraversa i 24 layer del modello, ma i layer 6-17 vengono ripetuti tre volte (il "loop"): in tutto sono <b>48 passaggi</b>.
     A ogni passaggio un piccolo strato, il <i>router</i>, sceglie 8 esperti su 128 e solo quelli lavorano su quel token: per questo il modello ha 26 miliardi di parametri ma ne usa circa 3,4 per token.</p>
     <p>I riquadri con il bordo viola usano l'attenzione <b>globale</b> (leggono tutto il contesto e tengono la KV completa); gli altri guardano solo una finestra recente.
-    I riquadri color ruggine hanno gli esperti in <b>RAM</b> invece che in VRAM: quando vengono scelti, i loro pesi passano sul bus PCIe.</p>
+    I riquadri color ruggine hanno alcuni esperti in <b>RAM</b> invece che in VRAM: quelli scelti più di rado, secondo un profilo misurato. In generazione, quando il router li sceglie, i loro pesi passano sul bus PCIe; mentre legge un prompt, Inkwell li copia prima nella VRAM in blocco, una volta per passaggio.</p>
     <p>In modalità token per token, sotto ogni passaggio compaiono gli esperti scelti per il token selezionato.</p>
   </details>
   <div id="path"></div>
@@ -162,7 +162,7 @@
   <h2>Dove sta la memoria</h2>
   <details class="why"><summary>Cosa stai guardando</summary>
     <p>La VRAM contiene i pesi, la <b>cache KV</b> (le chiavi e i valori dell'attenzione per ogni token già letto: è ciò che permette di non rileggere il contesto) e i buffer di lavoro.
-    Se i pesi non ci stanno, Inkwell sposta in RAM gli esperti dei layer visitati una sola volta per token: la GPU li legge sul bus PCIe solo quando il router li sceglie.</p>
+    Se i pesi non ci stanno, Inkwell lascia in RAM gli esperti scelti più di rado (un profilo misurato dice quali). In generazione la GPU li legge sul bus PCIe solo quando il router li sceglie; mentre legge un prompt li copia prima nella VRAM in blocco, così ogni peso passa sul bus una volta sola per passaggio.</p>
     <p>La KV cresce a ogni token: comprimerla (q8, q4, mista) lascia spazio a contesti più lunghi con poca perdita di qualità.</p>
   </details>
   <div class="muted">VRAM della scheda</div>
