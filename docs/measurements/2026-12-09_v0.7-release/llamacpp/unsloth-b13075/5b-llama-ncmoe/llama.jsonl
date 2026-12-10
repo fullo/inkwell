@@ -1,0 +1,6 @@
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe2", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1208.6713909901457, "gen_n": 128, "gen_tok_s": 47.83865340594261}
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe2", "ctx": 32768, "run": 2, "prompt_n": 32768, "prompt_tok_s": 1244.451702395725, "gen_n": 128, "gen_tok_s": 47.0703698322664}
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe2", "ctx": 32768, "run": 3, "prompt_n": 32768, "prompt_tok_s": 1225.2139366440108, "gen_n": 128, "gen_tok_s": 48.88782131231849}
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe3", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1061.148178002296, "gen_n": 128, "gen_tok_s": 45.04082755959575}
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe3", "ctx": 32768, "run": 2, "prompt_n": 32768, "prompt_tok_s": 1118.6886761926814, "gen_n": 128, "gen_tok_s": 43.420822301481365}
+{"engine": "llama.cpp", "label": "nvfp4_q8_0_ncmoe3", "ctx": 32768, "run": 3, "prompt_n": 32768, "prompt_tok_s": 1096.1929007793883, "gen_n": 128, "gen_tok_s": 45.933144489035364}
