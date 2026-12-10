@@ -655,6 +655,15 @@ con i pesi veloci e 8 bit, un prompt di 98.304 token viene letto a 1.231 token/s
 da 1.024 (la generazione è 57,1 token/s con entrambi). `INKWELL_PT=1024` insieme a `--ctx auto` dà invece il contesto
 più grande per il blocco da 1.024 (131.072 token a 8 bit).
 
+**Cosa cambia con la v0.7 per un harness.** Un agente legge token nuovi a ogni giro (risultati degli strumenti, file,
+il riassunto dopo una compattazione), quindi la lettura del prompt conta quanto la generazione. In modalità precisa la
+v0.7 legge i prompt 1,5-1,8 volte più in fretta della v0.6 con gli stessi pesi; la generazione è circa la stessa sul
+codice lungo e più veloce sulle richieste in chat. Come è stato misurato, e un caso reale in cui Claude affida pezzi di
+un compito di programmazione a pi con Inkwell, sono nel
+[capitolo 8 della storia](docs/storia.md#8-la-07-gli-esperti-che-servono-di-più-restano-sulla-scheda). La lezione di
+quel caso: pezzi da 1-3 file, ciascuno con i suoi test e le righe di documentazione necessarie, sono stati completati
+con tutti i test verdi; lo stesso compito dato intero non è arrivato in fondo.
+
 1. Mettere prima il contenuto stabile (system prompt, file di memoria, il libro) e aggiungere i turni nuovi in fondo:
    il prefisso viene riusato dalla VRAM o dal disco.
 2. Non modificare né riordinare i messaggi precedenti: invalida la cache dal primo cambiamento in poi.

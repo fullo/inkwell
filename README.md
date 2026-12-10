@@ -638,6 +638,14 @@ context for prompt chunks of 512 tokens, and smaller chunks read the prompt more
 57.1 tokens/s with both). `INKWELL_PT=1024` with `--ctx auto` gives the largest context for the 1,024 chunk instead
 (131,072 tokens at 8 bits).
 
+**What v0.7 changes for a harness.** An agent loop reads new tokens at every round (tool results, files, the summary
+after a compaction), so prompt reading matters as much as generation. In precise mode v0.7 reads prompts 1.5-1.8
+times as fast as v0.6 with the same weights; generation is about the same on long code and faster on chat requests.
+How this was measured, and a real case of Claude handing pieces of a coding task to pi with Inkwell, are in
+[the history, chapter 8](docs/history.md#8-v07-the-experts-that-work-most-stay-on-the-card). The lesson of that case:
+pieces of 1-3 files, each with its tests and the needed lines of documentation, finished with every test green; the
+same task given whole did not finish.
+
 1. Put stable content first (system prompt, memory files, the book) and append new turns at the end: the prefix is
    reused from VRAM or from disk.
 2. Do not edit or reorder earlier messages: that invalidates the cache from the first change on.
