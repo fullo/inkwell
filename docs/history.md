@@ -750,7 +750,12 @@ private and others cannot repeat it. The full account, with the numbers, is in
 - **The same task split into 5 pieces of 1-3 files**, with the needed lines of documentation pasted in by the
   coordinating model, was delivered with every test green at the first try: 26 minutes in precise mode, about 15 in
   fast and ultra-fast mode, no compaction, no intervention.
-- Those runs used Inkwell 403d031, just before v0.7. PI_07_RUN
+- Those runs used Inkwell 403d031, just before v0.7. The fast-mode run was repeated with the v0.7 engine on 10 December:
+  4 of 4 pieces delivered without intervention, all local tests green (32 unit, 7 in the browser), no compaction, and
+  the build in CI was not run. Generation went at 68 tokens/s against 66. The work itself took longer (10 min 46 s
+  against 8 min 28 s), almost all in one piece where the model repeated a command that does nothing 26 times. With one
+  run per version, these times cannot tell whether the engine made the task faster or slower.
+  ([details](measurements/2026-12-09_pi-master/results.md#fast-mode-repeated-with-inkwell-07-10-december))
 
 ### What we did not do, and why
 

@@ -783,7 +783,13 @@ benchmark: il repository è privato e altri non possono ripeterlo. Il racconto c
 - **Lo stesso compito diviso in 5 pezzi da 1-3 file**, con le righe di documentazione necessarie incollate dal modello
   che coordinava, è stato consegnato con tutti i test verdi al primo colpo: 26 minuti in modalità precisa, circa 15 in
   modalità veloce e ultra-veloce, nessuna compattazione, nessun intervento.
-- Quelle prove sono state fatte con Inkwell 403d031, poco prima della 0.7. PROVA_PI_07
+- Quelle prove sono state fatte con Inkwell 403d031, poco prima della 0.7. La prova in modalità veloce è stata ripetuta con
+  il motore 0.7 il 10 dicembre: 4 pezzi su 4 consegnati senza interventi, tutti i test locali verdi (32 unitari, 7 nel
+  browser), nessuna compattazione, e la compilazione nella CI non è stata eseguita. La generazione andava a 68 token/s
+  contro 66. Il lavoro vero è durato di più (10 min 46 s contro 8 min 28 s), quasi tutto in un pezzo in cui il modello
+  ha ripetuto 26 volte un comando che non fa nulla. Con una prova per versione questo non dice nulla sul motore: qui
+  questi tempi non dicono se il motore ha reso il compito più veloce o più lento.
+  ([dettagli](measurements/2026-12-09_pi-master/results.md#fast-mode-repeated-with-inkwell-07-10-december))
 
 ### Cosa non abbiamo fatto, e perché
 
