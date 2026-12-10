@@ -2,14 +2,12 @@
 
 The measurements of `../../2026-12-05_v0.6` repeated with the 0.7 engine (`perf/stage-experts` at f4d8d76), same protocol and same
 folder numbers. RTX 5060 Ti 16 GB, driver 621.47, Ryzen 5 3600, 48 GB RAM, Windows 11. Tokens/s, median (range).
-Other programs held 1.4-1.8 GiB of VRAM and no other engine was running.
+Other programs held 0.9-1.8 GiB of VRAM and no other engine was running.
 
 Two things changed since 0.6: the engine and the UD-IQ3_XXS file (revision 8078d14, same weights in a new layout, `../models.md`).
 
-**In progress**: the full 393,216 context (11) is still to come.
-
 The measurements ran in two parts. The first stopped on 2026-12-09 at 21:27, when the app that had started it restarted, during the
-ultra-fast speed runs: those were discarded and repeated from the start. The second part (4 ultra-fast, 7, 3) started at 00:10.
+ultra-fast speed runs: those were discarded and repeated from the start. The second part (4 ultra-fast, 7, 3, 11) started at 00:10.
 
 ## 0. Fast mode (UD-IQ3_XXS), 3 runs
 
@@ -56,6 +54,11 @@ Everything fits in VRAM: the same as 0.6 within 2%.
 | q4 | 937 (924-937) | 50.5 (50.3-50.5) | none | 923 | 50.5 |
 
 With q8 some experts are in RAM, and there the prompt is read 1.9 times as fast as with 0.6.
+
+## 11. Fast mode with 393,216 tokens, q4, 3 runs
+
+Prompt 758 (756-760), generation 36.9 (36.7-37.2), 335 experts in RAM (1.04 GiB). In line with the earlier measurement of this release on the
+previous UD-IQ3_XXS file (759 and 37.0, `../results.md`). Not measured with 0.6 with the context full.
 
 ## 7. Needle in a haystack, UD-IQ3_XXS: 19 of 21 (0.6: 21 of 21)
 
@@ -145,6 +148,7 @@ Model files: `../models.md`. From a clone of this repository, with nothing else 
 .\bench\bench.ps1 noise   -Model <UD-IQ3_XXS.gguf> -Inkwell <inkwell.exe> -Noise 3 -NoiseKv q4 -Out <dir>                               # 1
 ```
 Ultra-fast: the command of 4 with the UD-IQ2_XXS file. Commands and client scripts of 2, 3, 6, 7, 8 and 10 are the ones in the same folders of `../../2026-12-05_v0.6`, unchanged.
+11 is the command of 3 with `q4 393216`.
 
 `scripts/run.sh` (first part), `run_part2.sh` and `queue.sh` (second part) are the record of what ran, with the paths of the measurement PC. `env.json` is in every folder. The `speed.log` files were
 converted from UTF-16 to UTF-8. The cache files of 6 and the reference file of 2 are not committed.
