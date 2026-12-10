@@ -1,0 +1,12 @@
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1164.2, "gen_tok_s": 52.5, "seconds": 13.87}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1168.1, "gen_tok_s": 51.6, "seconds": 13.72}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1106.3, "gen_tok_s": 52.2, "seconds": 11.62}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1110.4, "gen_tok_s": 51.7, "seconds": 11.85}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1008.3, "gen_tok_s": 51.1, "seconds": 13.96}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1220.9, "gen_tok_s": 51.8, "seconds": 13.51}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1168.2, "gen_tok_s": 53.2, "seconds": 13.82}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1193.0, "gen_tok_s": 52.8, "seconds": 13.44}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1059.5, "gen_tok_s": 52.8, "seconds": 11.62}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1196.5, "gen_tok_s": 54.1, "seconds": 11.31}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1035.9, "gen_tok_s": 51.1, "seconds": 13.84}
+{"label": "llama-unsloth-b13075-ncmoe2", "run": 2, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1198.6, "gen_tok_s": 52.5, "seconds": 13.49}
