@@ -18,7 +18,7 @@ build's raw data are in this folder, Unsloth's in `unsloth-b13075/`.
 | q4 | 256K | 379 (379-379) / 31.2 (31.1-31.3) | 800 (800-800) / 31.3 (31.3-31.4) | 937 / 50.5 |
 
 The two builds generate at nearly the same speed but read prompts very differently: at 256K Unsloth's is 2.1 times as fast as the official one.
-The cause was not looked into. Against Unsloth's build, Inkwell reads 1.17 to 1.41 times as fast and generates 1.14 to 1.61 times as fast.
+The cause was not looked into. Against Unsloth's build, Inkwell reads 1.17 to 1.40 times as fast and generates 1.14 to 1.61 times as fast.
 
 ## Precise weights (official NVFP4), KV q8, 32K
 
