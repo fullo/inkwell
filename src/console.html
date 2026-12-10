@@ -359,7 +359,7 @@ function decodePcie(m, h) {
   if (!h || !h.length) return null;
   let picks = 0, cold = 0, bytes = 0;
   h.forEach((row, v) => { const l = m.visits[v].layer; row.forEach((c, e) => { picks += c; if (isCold(m, l, e)) { cold += c; bytes += c * m.expert_bytes[l]; } }); });
-  const toks = picks / m.k;
+  const toks = picks / (m.k * h.length); // every token makes k picks in each visit
   return toks > 0 && cold > 0 ? { bytes: bytes / toks, share: cold / picks } : null;
 }
 

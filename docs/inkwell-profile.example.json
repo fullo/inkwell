@@ -1,7 +1,7 @@
 {
  "machine": "RTX 5060 Ti 16 GB, Ryzen 5 3600, 48 GB RAM",
  "units": "tokens/s, GiB",
- "measured_with": "Inkwell 0.7.0, 2026-12-09/10 (docs/measurements/2026-12-09_v0.7-release/suite: bench.ps1 median of 3 at 32K/128K, inkwell matrix median of 3 at 256K; weights_in_ram_gib includes the token-embedding table, about 0.24 GiB)",
+ "measured_with": "Inkwell 0.7.0, 2026-12-09/10 (docs/measurements/2026-12-09_v0.7-release/suite: bench.ps1 median of 3 at 32K/128K, inkwell matrix median of 3 at 256K; weights_in_ram_gib includes the token-embedding table: about 0.46 GiB for precise, 0.24 for fast and 0.23 for ultra_fast)",
  "fast": {
   "weights": "UD-IQ3_XXS",
   "runs": [
