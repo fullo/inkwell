@@ -96,7 +96,7 @@
     <p>Ogni token attraversa i 24 layer del modello, ma i layer 6-17 vengono ripetuti tre volte (il "loop"): in tutto sono <b>48 passaggi</b>.
     A ogni passaggio un piccolo strato, il <i>router</i>, sceglie 8 esperti su 128 e solo quelli lavorano su quel token: per questo il modello ha 26 miliardi di parametri ma ne usa circa 3,4 per token.</p>
     <p>I riquadri con il bordo viola usano l'attenzione <b>globale</b> (leggono tutto il contesto e tengono la KV completa); gli altri guardano solo una finestra recente.
-    I riquadri color ruggine hanno gli esperti in <b>RAM</b> invece che in VRAM: quando vengono scelti, i loro pesi passano sul bus PCIe.</p>
+    I riquadri color ruggine hanno alcuni esperti in <b>RAM</b> invece che in VRAM: quelli scelti più di rado, secondo un profilo misurato. In generazione, quando il router li sceglie, i loro pesi passano sul bus PCIe; mentre legge un prompt, Inkwell li copia prima nella VRAM in blocco, una volta per passaggio.</p>
     <p>In modalità token per token, sotto ogni passaggio compaiono gli esperti scelti per il token selezionato.</p>
   </details>
   <div id="path"></div>
@@ -126,7 +126,7 @@
     <span id="mapstats" class="note"></span>
   </div>
   <div id="mapwrap"><canvas id="map" width="128" height="48"></canvas><div id="tip"></div></div>
-  <div class="legend" style="margin-top:4px"><span>riga = passaggio, colonna = esperto 0-127; le righe con il segno a sinistra hanno gli esperti in RAM; in modalità token per token il contorno indica gli 8 esperti del token selezionato</span></div>
+  <div class="legend" style="margin-top:4px"><span>riga = passaggio, colonna = esperto 0-127; le righe con il segno a sinistra hanno alcuni esperti in RAM, e il trattino color ruggine sotto una casella indica un esperto in RAM; in modalità token per token il contorno indica gli 8 esperti del token selezionato</span></div>
 </section>
 
 <section id="tok-sec" class="wide" hidden>
@@ -162,7 +162,7 @@
   <h2>Dove sta la memoria</h2>
   <details class="why"><summary>Cosa stai guardando</summary>
     <p>La VRAM contiene i pesi, la <b>cache KV</b> (le chiavi e i valori dell'attenzione per ogni token già letto: è ciò che permette di non rileggere il contesto) e i buffer di lavoro.
-    Se i pesi non ci stanno, Inkwell sposta in RAM gli esperti dei layer visitati una sola volta per token: la GPU li legge sul bus PCIe solo quando il router li sceglie.</p>
+    Se i pesi non ci stanno, Inkwell lascia in RAM gli esperti scelti più di rado (un profilo misurato dice quali). In generazione la GPU li legge sul bus PCIe solo quando il router li sceglie; mentre legge un prompt li copia prima nella VRAM in blocco, così ogni peso passa sul bus una volta sola per passaggio.</p>
     <p>La KV cresce a ogni token: comprimerla (q8, q4, mista) lascia spazio a contesti più lunghi con poca perdita di qualità.</p>
   </details>
   <div class="muted">VRAM della scheda</div>
@@ -348,8 +348,25 @@ function renderTiming() {
      mode === "token" ? "In modalità token per token le pause nascondono la velocità reale." : "");
 }
 
+// experts kept in RAM, from the per-layer lists (the token-embedding table is counted apart)
+function coldTotals(m) {
+  let n = 0, bytes = 0;
+  for (let l = 0; l < (m.expert_bytes || []).length; l++) { const c = coldCount(m, l); n += c; bytes += c * m.expert_bytes[l]; }
+  return { n, bytes };
+}
+// average PCIe traffic per generated token, from the routing of the last request: picks on experts in RAM × their size
+function decodePcie(m, h) {
+  if (!h || !h.length) return null;
+  let picks = 0, cold = 0, bytes = 0;
+  h.forEach((row, v) => { const l = m.visits[v].layer; row.forEach((c, e) => { picks += c; if (isCold(m, l, e)) { cold += c; bytes += c * m.expert_bytes[l]; } }); });
+  const toks = picks / (m.k * h.length); // every token makes k picks in each visit
+  return toks > 0 && cold > 0 ? { bytes: bytes / toks, share: cold / picks } : null;
+}
+
 function renderMem() {
   const mem = T.memory, gpu = T.gpu || {};
+  const coldExperts = coldTotals(T.model), otherHost = Math.max(0, (mem.host_weight_bytes || 0) - coldExperts.bytes);
+  const decPcie = decodePcie(T.model, T.routing && T.routing.request_decode);
   const total = gpu.vram_total || 16 * GB;
   const kvr = mem.kv_reserved, ours = mem.vram_used;
   const weights = Math.max(0, ours - kvr);
@@ -361,8 +378,9 @@ function renderMem() {
     (gpu.vram_used ? `<span><span class="sw" style="background:var(--muted)"></span>altri programmi ${fmtB(other)}</span><span>libera ${fmtB(total - gpu.vram_used)}</span>` : "");
   kv($("mem"), [
     ["Cache KV", `${mem.kv_type} · ${fmtB(mem.kv_per_token)} per token · in uso ${fmtB(mem.kv_used)}`],
-    ["Esperti in RAM", mem.host_weight_bytes ? `${fmtB(mem.host_weight_bytes)} (letti via PCIe)` : "nessuno: tutto in VRAM"],
-    ["PCIe atteso", mem.pcie_per_token_expected ? `${fmtB(mem.pcie_per_token_expected)} per token` : "–"],
+    ["Esperti in RAM", coldExperts.n ? `${fmtN(coldExperts.n)} esperti, ${fmtB(coldExperts.bytes)}` : "nessuno: tutti in VRAM"],
+    ["Altri pesi in RAM", otherHost > 0 ? `${fmtB(otherHost)} (la tabella degli embedding dei token, letta una riga per token)` : "–"],
+    ["PCIe in generazione", decPcie ? `${fmtB(decPcie.bytes)} per token in media nell'ultima richiesta: ${fmtN(decPcie.share * 100, 2)} % delle scelte cade su esperti in RAM` : "–"],
   ]);
 }
 

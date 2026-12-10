@@ -1,89 +1,81 @@
 {
  "machine": "RTX 5060 Ti 16 GB, Ryzen 5 3600, 48 GB RAM",
  "units": "tokens/s, GiB",
- "measured_with": "Inkwell 0.6.0 (main 20d3f0e), 2026-12-05 (bench.ps1 median of 3 for fast 32K/128K, inkwell matrix for the rest; speeds only, the quality figures are from 0.4 on the previous corpus)",
+ "measured_with": "Inkwell 0.7.0, 2026-12-09/10 (docs/measurements/2026-12-09_v0.7-release/suite: bench.ps1 median of 3 at 32K/128K, inkwell matrix median of 3 at 256K; weights_in_ram_gib includes the token-embedding table: about 0.46 GiB for precise, 0.24 for fast and 0.23 for ultra_fast)",
  "fast": {
   "weights": "UD-IQ3_XXS",
   "runs": [
    {
     "ctx": 32768,
-    "kv": "q8",
-    "prefill": 1861,
-    "decode": 68.5,
-    "vram_gib": 14.42,
-    "weights_in_ram_gib": 0.24
-   },
-   {
-    "ctx": 32768,
     "kv": "mix",
-    "prefill": 1864,
-    "decode": 70.8,
-    "vram_gib": 14.29,
+    "prefill": 1890,
+    "decode": 70.3,
+    "vram_gib": 14.6,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 32768,
     "kv": "q4",
-    "prefill": 1869,
-    "decode": 71.5,
-    "vram_gib": 14.17,
+    "prefill": 1894,
+    "decode": 71.1,
+    "vram_gib": 14.45,
     "weights_in_ram_gib": 0.24
    },
    {
-    "ctx": 65536,
-    "kv": "mix",
-    "prefill": 1707,
-    "decode": 66.6,
-    "vram_gib": 14.66,
-    "weights_in_ram_gib": 0.24
-   },
-   {
-    "ctx": 131072,
+    "ctx": 32768,
     "kv": "q8",
-    "prefill": 1321,
-    "decode": 52.7,
-    "vram_gib": 15.17,
+    "prefill": 1888,
+    "decode": 68.1,
+    "vram_gib": 14.72,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 1458,
-    "decode": 59.0,
-    "vram_gib": 15.14,
+    "prefill": 1474,
+    "decode": 58.7,
+    "vram_gib": 15.42,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 131072,
     "kv": "q4",
-    "prefill": 1461,
-    "decode": 60.3,
-    "vram_gib": 15.01,
+    "prefill": 1477,
+    "decode": 59.9,
+    "vram_gib": 15.32,
+    "weights_in_ram_gib": 0.24
+   },
+   {
+    "ctx": 131072,
+    "kv": "q8",
+    "prefill": 1335,
+    "decode": 52.5,
+    "vram_gib": 15.47,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 262144,
-    "kv": "q8",
-    "prefill": 412,
-    "decode": 30.1,
-    "vram_gib": 15.16,
-    "weights_in_ram_gib": 2.06
-   },
-   {
-    "ctx": 262144,
     "kv": "mix",
-    "prefill": 928,
-    "decode": 49.0,
-    "vram_gib": 15.1,
+    "prefill": 935,
+    "decode": 48.7,
+    "vram_gib": 15.36,
     "weights_in_ram_gib": 0.24
    },
    {
     "ctx": 262144,
     "kv": "q4",
-    "prefill": 929,
-    "decode": 50.7,
-    "vram_gib": 14.94,
+    "prefill": 937,
+    "decode": 50.5,
+    "vram_gib": 15.2,
     "weights_in_ram_gib": 0.24
+   },
+   {
+    "ctx": 262144,
+    "kv": "q8",
+    "prefill": 777,
+    "decode": 31.0,
+    "vram_gib": 15.55,
+    "weights_in_ram_gib": 2.17
    }
   ]
  },
@@ -93,49 +85,33 @@
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 1567,
-    "decode": 72.9,
+    "prefill": 1580,
+    "decode": 72.5,
     "vram_gib": 11.12,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 32768,
-    "kv": "q4",
-    "prefill": 1568,
-    "decode": 73.5,
-    "vram_gib": 11.0,
+    "kv": "q8",
+    "prefill": 1575,
+    "decode": 69.9,
+    "vram_gib": 11.25,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 1269,
-    "decode": 60.3,
-    "vram_gib": 11.97,
+    "prefill": 1277,
+    "decode": 60.1,
+    "vram_gib": 12.54,
     "weights_in_ram_gib": 0.23
    },
    {
     "ctx": 131072,
-    "kv": "q4",
-    "prefill": 1270,
-    "decode": 61.7,
-    "vram_gib": 11.84,
-    "weights_in_ram_gib": 0.23
-   },
-   {
-    "ctx": 262144,
-    "kv": "mix",
-    "prefill": 992,
-    "decode": 49.9,
-    "vram_gib": 13.44,
-    "weights_in_ram_gib": 0.23
-   },
-   {
-    "ctx": 262144,
-    "kv": "q4",
-    "prefill": 995,
-    "decode": 51.7,
-    "vram_gib": 13.31,
+    "kv": "q8",
+    "prefill": 1251,
+    "decode": 53.6,
+    "vram_gib": 13.42,
     "weights_in_ram_gib": 0.23
    }
   ]
@@ -146,26 +122,34 @@
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 820,
-    "decode": 46.0,
-    "vram_gib": 15.16,
-    "weights_in_ram_gib": 1.88
+    "prefill": 1310,
+    "decode": 46.6,
+    "vram_gib": 15.5,
+    "weights_in_ram_gib": 1.97
    },
    {
-    "ctx": 65536,
-    "kv": "mix",
-    "prefill": 711,
-    "decode": 41.0,
-    "vram_gib": 15.1,
-    "weights_in_ram_gib": 2.24
+    "ctx": 32768,
+    "kv": "q8",
+    "prefill": 1269,
+    "decode": 45.1,
+    "vram_gib": 15.5,
+    "weights_in_ram_gib": 2.09
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 613,
-    "decode": 35.5,
-    "vram_gib": 15.31,
-    "weights_in_ram_gib": 2.59
+    "prefill": 915,
+    "decode": 35.9,
+    "vram_gib": 15.5,
+    "weights_in_ram_gib": 2.81
+   },
+   {
+    "ctx": 131072,
+    "kv": "q8",
+    "prefill": 725,
+    "decode": 28.3,
+    "vram_gib": 15.48,
+    "weights_in_ram_gib": 3.69
    }
   ]
  },
@@ -173,102 +157,74 @@
   {
    "weights": "NVFP4",
    "kv": "f16",
-   "top1_agreement": 0.9762,
-   "mean_dnll": 0.0008
+   "top1_agreement": 0.9734,
+   "mean_dnll": 0.0015
   },
   {
    "weights": "NVFP4",
    "kv": "q8",
-   "top1_agreement": 0.9759,
-   "mean_dnll": 0.00182
+   "top1_agreement": 0.9738,
+   "mean_dnll": 0.0018
   },
   {
    "weights": "NVFP4",
    "kv": "mix",
-   "top1_agreement": 0.975,
-   "mean_dnll": 0.00115
+   "top1_agreement": 0.9721,
+   "mean_dnll": 0.0018
   },
   {
    "weights": "NVFP4",
    "kv": "q4",
-   "top1_agreement": 0.972,
-   "mean_dnll": 0.00155
-  },
-  {
-   "weights": "Q4",
-   "kv": "f16",
-   "top1_agreement": 0.9843,
-   "mean_dnll": 0.00094
-  },
-  {
-   "weights": "Q4",
-   "kv": "q8",
-   "top1_agreement": 0.984,
-   "mean_dnll": 0.0005
-  },
-  {
-   "weights": "Q4",
-   "kv": "mix",
-   "top1_agreement": 0.9842,
-   "mean_dnll": 0.00086
-  },
-  {
-   "weights": "Q4",
-   "kv": "q4",
-   "top1_agreement": 0.9812,
-   "mean_dnll": 0.00131
+   "top1_agreement": 0.9697,
+   "mean_dnll": 0.0027
   },
   {
    "weights": "IQ3",
    "kv": "f16",
-   "top1_agreement": 0.9655,
-   "mean_dnll": 0.00461
+   "top1_agreement": 0.9594,
+   "mean_dnll": 0.0058
   },
   {
    "weights": "IQ3",
    "kv": "q8",
-   "top1_agreement": 0.9657,
-   "mean_dnll": 0.00438
+   "top1_agreement": 0.9584,
+   "mean_dnll": 0.0063
   },
   {
    "weights": "IQ3",
    "kv": "mix",
-   "top1_agreement": 0.9658,
-   "mean_dnll": 0.00469
+   "top1_agreement": 0.9597,
+   "mean_dnll": 0.006
   },
   {
    "weights": "IQ3",
    "kv": "q4",
-   "top1_agreement": 0.965,
-   "mean_dnll": 0.00501
+   "top1_agreement": 0.9581,
+   "mean_dnll": 0.0062
   },
   {
    "weights": "IQ2",
    "kv": "f16",
-   "top1_agreement": 0.933,
-   "mean_dnll": 0.02109
+   "top1_agreement": 0.9216,
+   "mean_dnll": 0.0259
   },
   {
    "weights": "IQ2",
    "kv": "q8",
-   "top1_agreement": 0.934,
-   "mean_dnll": 0.02084
+   "top1_agreement": 0.922,
+   "mean_dnll": 0.0257
   },
   {
    "weights": "IQ2",
    "kv": "mix",
-   "top1_agreement": 0.9335,
-   "mean_dnll": 0.02069
+   "top1_agreement": 0.9224,
+   "mean_dnll": 0.0261
   },
   {
    "weights": "IQ2",
    "kv": "q4",
-   "top1_agreement": 0.933,
-   "mean_dnll": 0.02242
+   "top1_agreement": 0.9214,
+   "mean_dnll": 0.0271
   }
- ],
- "short_context": {
-  "decode": 77.0,
-  "prefill_1k": 1947
- }
+ ]
 }

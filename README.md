@@ -525,11 +525,15 @@ while it answers. It is meant for learning how a mixture-of-experts model runs, 
 
 ![The teaching console: the path of a token, the expert routing map, memory and GPU](docs/console.png)
 
+In the picture: Inkwell 0.7 in precise mode with a 64K context, token by token with no pause, while it answers a
+4,327-token request. The orange marks on the map are the 427 least used experts, kept in RAM.
+
 - **The path of a token.** Each token goes through 48 visits: layers 0-5, layers 6-17 three times (the loop), then
-  18-23. Visits with global attention and visits whose experts live in RAM are marked; in token-by-token mode each
+  18-23. Visits with global attention and visits with some experts in RAM are marked; in token-by-token mode each
   visit lists the 8 experts it chose.
 - **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
-  last request or since the last reset, separately for prefill and generation.
+  last request or since the last reset, separately for prefill and generation. Each expert kept in RAM is marked, so
+  you can see how often the router picks them.
 - **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
   it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
   their probabilities.
