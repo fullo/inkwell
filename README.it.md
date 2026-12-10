@@ -550,7 +550,7 @@ d'occhio.
   sotto ogni passaggio compaiono gli 8 esperti scelti.
 - **Mappa del routing.** Una riga per passaggio, una colonna per esperto (128): quante volte il router ha scelto
   ciascun esperto, nell'ultima richiesta o dall'ultimo azzeramento, separando prefill e generazione. Ogni esperto
-  tenuto in RAM è segnato, così si vede che il router lo sceglie di rado.
+  tenuto in RAM è segnato, così si vede quanto spesso il router lo sceglie.
 - **Token per token.** La generazione viene rallentata di proposito (una pausa da 0 a 2 s, a scelta) per poterla
   seguire con gli occhi. Cliccando un token si vedono gli esperti di ogni passaggio e i cinque token successivi tra
   cui il modello stava scegliendo, con le probabilità.

@@ -530,7 +530,7 @@ while it answers. It is meant for learning how a mixture-of-experts model runs, 
   visit lists the 8 experts it chose.
 - **Routing map.** One row per visit, one column per expert (128): how often the router chose each expert, for the
   last request or since the last reset, separately for prefill and generation. Each expert kept in RAM is marked, so
-  you can see that the router rarely picks them.
+  you can see how often the router picks them.
 - **Token by token.** Generation is slowed down on purpose (a pause of 0-2 s you choose) so that a person can follow
   it. Click a token to see the experts of every visit and the five next tokens the model was choosing between, with
   their probabilities.
