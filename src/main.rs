@@ -233,6 +233,14 @@ fn main() -> Result<()> {
         };
         return gpu::selftest::run(g);
     }
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-prefill") {
+        let (f, _) = parse_flags(&args[2..]);
+        let p = f.get("model").ok_or_else(|| anyhow::anyhow!("metal-prefill --model FILE [--tokens N]"))?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(600), |v| v.parse())?;
+        return gpu::selftest::prefill_check(g, n);
+    }
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());

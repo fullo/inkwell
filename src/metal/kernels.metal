@@ -807,3 +807,426 @@ kernel void logits_sample(constant SampleArgs& a [[buffer(0)]], TG_ARGS) {
         a.d_pos[0] = pos + 1;
     }
 }
+
+// =========================================================================================================
+// Batched prompt reading (kernels5.cu): a chunk of T tokens through every layer visit at once. Activations
+// are [T][n] row after row; the pool of the depth attention is [POOL][T][n].
+// =========================================================================================================
+
+// tokens -> normalized embeddings, one threadgroup per token
+struct EmbedBArgs {
+    device const u8* W; int row_bytes; device const int* toks; device const float* norm_w; device float* out;
+    int n; float eps; int type;
+};
+kernel void embed_b(constant EmbedBArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    int t = bid;
+    device const u8* row = a.W + (long)a.toks[t] * a.row_bytes;
+    float v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int g = tid;
+    float ss = 0.0f;
+    if (g < a.n / 8) {
+        deq8_any(a.type, row, g, v);
+        for (int j = 0; j < 8; ++j) ss += v[j] * v[j];
+    }
+    ss = block_sum(ss, red, lane, sg, nsg);
+    float s = rsqrt(ss / a.n + a.eps);
+    if (g < a.n / 8)
+        for (int j = 0; j < 8; ++j) a.out[(long)t * a.n + g * 8 + j] = v[j] * s * a.norm_w[g * 8 + j];
+}
+
+// depth mix of the one-token kernel `mix`, one threadgroup per token: states pool[i][t], cur[t]; out [nq][T][n]
+struct MixBArgs {
+    device const float* pool;
+    int i0, i1, i2, i3, i4, i5;
+    int nb;
+    device const float* cur;
+    device const float* queries;
+    int nq;
+    device float* out;
+    int n;
+    int T;
+};
+kernel void mix_b(constant MixBArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    threadgroup float inv[MIX_MAXS];
+    threadgroup float sc[MIX_MAXS * 4];
+    int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
+    int n = a.n, S = a.nb + 1, t = bid;
+    long tn = (long)a.T * n;
+    device const float* st[MIX_MAXS];
+    for (int s = 0; s < a.nb; ++s) st[s] = a.pool + (long)idx[s] * tn + (long)t * n;
+    st[a.nb] = a.cur + (long)t * n;
+    for (int s = 0; s < S; ++s) {
+        float ss = 0.0f;
+        for (int i = tid; i < n; i += nt) ss += st[s][i] * st[s][i];
+        ss = block_sum(ss, red, lane, sg, nsg);
+        if (tid == 0) inv[s] = rsqrt(ss / n + 1e-6f);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float scale = rsqrt((float)n);
+    for (int q = 0; q < a.nq; ++q) {
+        for (int s = 0; s < S; ++s) {
+            float dot = 0.0f;
+            for (int i = tid; i < n; i += nt) dot += st[s][i] * a.queries[q * n + i];
+            dot = block_sum(dot, red, lane, sg, nsg);
+            if (tid == 0) sc[q * MIX_MAXS + s] = dot * inv[s] * scale;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    if (tid == 0) {
+        for (int q = 0; q < a.nq; ++q) {
+            float m = -1e30f;
+            for (int s = 0; s < S; ++s) m = fmax(m, sc[q * MIX_MAXS + s]);
+            float z = 0.0f;
+            for (int s = 0; s < S; ++s) { float e = exp(sc[q * MIX_MAXS + s] - m); sc[q * MIX_MAXS + s] = e; z += e; }
+            for (int s = 0; s < S; ++s) sc[q * MIX_MAXS + s] *= inv[s] / z;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int q = 0; q < a.nq; ++q)
+        for (int i = tid; i < n; i += nt) {
+            float acc = 0.0f;
+            for (int s = 0; s < S; ++s) acc += sc[q * MIX_MAXS + s] * st[s][i];
+            a.out[q * tn + (long)t * n + i] = acc;
+        }
+}
+
+// cat[t] = [rms(cur[t]), rms(msg[t])] ([T][2n]), one threadgroup per token
+kernel void ctl_cat_b(constant CtlCatArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    int t = bid;
+    for (int k = 0; k < 2; ++k) {
+        device const float* x = (k ? a.msg : a.cur) + (long)t * a.n;
+        float ss = 0.0f;
+        for (int i = tid; i < a.n; i += nt) ss += x[i] * x[i];
+        ss = block_sum(ss, red, lane, sg, nsg);
+        float s = rsqrt(ss / a.n + 1e-6f);
+        for (int i = tid; i < a.n; i += nt) a.cat[(long)t * 2 * a.n + k * a.n + i] = x[i] * s;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+// causal short convolution over a chunk, one thread per channel walking the tokens (conv_b of kernels5.cu)
+struct ConvBArgs {
+    device const float* x; device const float* w; device const float* dyn; int n_heads; device float* hist;
+    device const float* resid; device float* out; int C; float div; int T;
+};
+kernel void conv_b(constant ConvBArgs& a [[buffer(0)]], uint gc [[thread_position_in_grid]]) {
+    int c = gc, C = a.C;
+    if (c >= C) return;
+    float h0 = a.hist[c], h1 = a.hist[C + c], h2 = a.hist[2 * C + c];
+    device const float* wc = a.w + c * 4;
+    float w0 = wc[0], w1 = wc[1], w2 = wc[2], w3 = wc[3];
+    int head = a.dyn ? c / (C / a.n_heads) : 0;
+    for (int t = 0; t < a.T; ++t) {
+        float x3 = a.x[(long)t * C + c];
+        float s = h0 * w0 + h1 * w1 + h2 * w2 + x3 * w3;
+        if (a.dyn) {
+            device const float* tp = a.dyn + (long)t * a.n_heads * 4 + head * 4;
+            s += x3 * tp[0] + h2 * tp[1] + h1 * tp[2] + h0 * tp[3];
+        }
+        a.out[(long)t * C + c] = (a.resid ? a.resid[(long)t * C + c] : 0.0f) + (x3 + s) / a.div;
+        h0 = h1;
+        h1 = h2;
+        h2 = x3;
+    }
+    a.hist[c] = h0;
+    a.hist[C + c] = h1;
+    a.hist[2 * C + c] = h2;
+}
+
+// qkvr_post for T tokens at positions pos0 + t: one simdgroup per (token, head row)
+struct QkvrBArgs {
+    device float* q; device float* k; device float* v; device float* r;
+    device const float* qscale; device const float* rscale;
+    int nh, nkv, hd, nrel;
+    float qk_clip, rel_clip, eps;
+    int full;
+    float log_floor, log_alpha;
+    device const int* d_pos;
+    device u16* kcache; device u16* vcache;
+    int cache_len;
+    int T;
+};
+kernel void qkvr_post_b(constant QkvrBArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]]) {
+    int gw = gid >> 5;
+    int nh = a.nh, nkv = a.nkv, hd = a.hd;
+    int per = 2 * nh + 2 * nkv;
+    int t = gw / per, warp = gw % per;
+    if (t >= a.T) return;
+    int pos = a.d_pos[0] + t;
+    float tau = 1.0f;
+    if (a.full) tau = 1.0f + a.log_alpha * log(fmax(1.0f, (float)(pos + 1) / a.log_floor));
+    int cidx = pos % a.cache_len;
+    int C = nkv * hd;
+    if (warp < nh) {
+        device float* x = a.q + (long)t * nh * hd + warp * hd;
+        device const float* sc = a.qscale + warp * hd;
+        float vals[4], ss = 0.0f;
+        for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j] * sc[lane * 4 + j]; ss += vals[j] * vals[j]; }
+        ss = simd_sum(ss);
+        float f = a.qk_clip / fmax(sqrt(ss), a.qk_clip) * tau;
+        for (int j = 0; j < 4; ++j) x[lane * 4 + j] = vals[j] * f;
+    } else if (warp < nh + 2 * nkv) {
+        int isv = warp >= nh + nkv;
+        int h = warp - nh - (isv ? nkv : 0);
+        device const float* x = (isv ? a.v : a.k) + (long)t * C + h * hd;
+        float vals[4], ss = 0.0f;
+        for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
+        ss = simd_sum(ss);
+        float f = isv ? rsqrt(ss / hd + a.eps) : a.qk_clip / fmax(sqrt(ss), a.qk_clip);
+        device u16* dst = (isv ? a.vcache : a.kcache) + (long)cidx * C + h * hd;
+        for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j] * f);
+    } else {
+        int h = warp - nh - 2 * nkv;
+        device float* x = a.r + (long)t * nh * a.nrel + h * a.nrel;
+        float val = (int)lane < a.nrel ? x[lane] * a.rscale[h * a.nrel + lane] : 0.0f;
+        float ss = simd_sum(val * val);
+        float f = a.rel_clip / fmax(sqrt(ss), a.rel_clip) * tau;
+        if ((int)lane < a.nrel) x[lane] = val * f;
+    }
+}
+
+// attention for T queries at positions pos0 + t: grid (nh, T), the math of attn_decode
+kernel void attn_b(constant AttnArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
+                   uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
+                   uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float tab[1024];
+    threadgroup float wm[ATT_WARPS], wl[ATT_WARPS];
+    threadgroup float wacc[ATT_WARPS][128];
+    int h = bid.x, t = bid.y, kh = h / (a.nh / a.nkv);
+    int tid = tid2.x, nt = nt2.x, warp = sg;
+    int pos = a.d_pos[0] + t;
+    int first = a.window > 0 ? max(0, pos - a.window + 1) : 0;
+    int nd = min(pos + 1, a.extent);
+    device const float* rh = a.r + (long)t * a.nh * a.nrel + h * a.nrel;
+    for (int d = tid; d < nd; d += nt) {
+        float s = 0.0f;
+        for (int i = 0; i < a.nrel; ++i) s += a.rel_bias[d * a.nrel + i] * rh[i];
+        tab[d] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    long qo = (long)t * a.nh * a.hd + h * a.hd;
+    float qv[4];
+    for (int j = 0; j < 4; ++j) qv[j] = a.q[qo + lane * 4 + j] * a.scale;
+    float m = -1e30f, l = 0.0f, acc[4] = {0, 0, 0, 0};
+    long kv_stride = (long)a.nkv * a.hd;
+    for (int j = first + warp; j <= pos; j += ATT_WARPS) {
+        long base = (long)(j % a.cache_len) * kv_stride + kh * a.hd + lane * 4;
+        device const u16* kp = a.kcache + base;
+        float s = qv[0] * h2f(kp[0]) + qv[1] * h2f(kp[1]) + qv[2] * h2f(kp[2]) + qv[3] * h2f(kp[3]);
+        s = simd_sum(s);
+        int d = pos - j;
+        if (d < a.extent) s += tab[d];
+        float mn = fmax(m, s);
+        float c = exp(m - mn), p = exp(s - mn);
+        device const u16* vp = a.vcache + base;
+        l = l * c + p;
+        for (int u = 0; u < 4; ++u) acc[u] = acc[u] * c + p * h2f(vp[u]);
+        m = mn;
+    }
+    if (lane == 0) { wm[warp] = m; wl[warp] = l; }
+    for (int u = 0; u < 4; ++u) wacc[warp][lane * 4 + u] = acc[u];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (warp == 0) {
+        float sink = a.sinks[(long)t * a.nh + h];
+        float M = sink;
+        for (int w = 0; w < ATT_WARPS; ++w) M = fmax(M, wm[w]);
+        float L = exp(sink - M);
+        float o[4] = {0, 0, 0, 0};
+        for (int w = 0; w < ATT_WARPS; ++w) {
+            float c = exp(wm[w] - M);
+            L += wl[w] * c;
+            for (int u = 0; u < 4; ++u) o[u] += wacc[w][lane * 4 + u] * c;
+        }
+        for (int u = 0; u < 4; ++u) {
+            long i = qo + lane * 4 + u;
+            a.out[i] = o[u] / L * sigm(a.gate[i]);
+        }
+    }
+}
+
+// router top-k for T tokens, one simdgroup per token
+kernel void moe_route_b(constant RouteArgs& a [[buffer(0)]], uint bid [[threadgroup_position_in_grid]],
+                        uint lane [[thread_index_in_simdgroup]]) {
+    int t = bid;
+    device const float* logits = a.logits + (long)t * a.n_exp;
+    float p[4], sel[4];
+    for (int j = 0; j < 4; ++j) {
+        int e = lane + 32 * j;
+        p[j] = e < a.n_exp ? sigm(logits[e]) : 0.0f;
+        sel[j] = e < a.n_exp ? p[j] + a.bias[e] : -1e30f;
+    }
+    float sum = 0.0f;
+    float chosen_p[16];
+    int chosen[16];
+    for (int s = 0; s < a.k; ++s) {
+        float bv = -1e30f;
+        int be = 0x7fffffff;
+        for (int j = 0; j < 4; ++j) {
+            int e = lane + 32 * j;
+            if (sel[j] > bv || (sel[j] == bv && e < be)) { bv = sel[j]; be = e; }
+        }
+        for (ushort o = 16; o > 0; o >>= 1) {
+            float ov = simd_shuffle_xor(bv, o);
+            int oe = simd_shuffle_xor(be, o);
+            if (ov > bv || (ov == bv && oe < be)) { bv = ov; be = oe; }
+        }
+        float pe = 0.0f;
+        for (int j = 0; j < 4; ++j)
+            if ((int)lane + 32 * j == be) { pe = p[j]; sel[j] = -1e30f; }
+        pe = simd_sum(pe);
+        chosen[s] = be;
+        chosen_p[s] = pe;
+        sum += pe;
+    }
+    if (lane == 0)
+        for (int s = 0; s < a.k; ++s) {
+            a.ids[t * a.k + s] = chosen[s];
+            a.weights[t * a.k + s] = chosen_p[s] / (sum + 1e-20f) * a.wscale;
+        }
+}
+
+// group the T*k assignments by expert: off [n_exp + 1] then the count and list of the active experts;
+// alist = assignment ids a = t*k + slot, sorted by expert (any order inside an expert). One threadgroup.
+struct SortArgs { device const int* ids; int na; int n_exp; device int* off; device int* alist; };
+kernel void moe_sort(constant SortArgs& a [[buffer(0)]], uint tid [[thread_position_in_threadgroup]],
+                     uint nt [[threads_per_threadgroup]]) {
+    threadgroup atomic_int cnt[256];
+    threadgroup atomic_int pos[256];
+    for (int e = tid; e < a.n_exp; e += nt) atomic_store_explicit(&cnt[e], 0, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < a.na; i += nt) atomic_fetch_add_explicit(&cnt[a.ids[i]], 1, memory_order_relaxed);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        int s = 0, na2 = 0;
+        for (int e = 0; e < a.n_exp; ++e) {
+            int c = atomic_load_explicit(&cnt[e], memory_order_relaxed);
+            a.off[e] = s;
+            atomic_store_explicit(&pos[e], s, memory_order_relaxed);
+            s += c;
+            if (c > 0) a.off[a.n_exp + 2 + na2++] = e;
+        }
+        a.off[a.n_exp] = s;
+        a.off[a.n_exp + 1] = na2;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < a.na; i += nt) {
+        int p = atomic_fetch_add_explicit(&pos[a.ids[i]], 1, memory_order_relaxed);
+        a.alist[p] = i;
+    }
+}
+
+// moe[t][c] = sum_s w[t*k+s] * dscale[ids] * y[t*k+s][c]; grid (n/256, T)
+struct CombineBArgs {
+    device const float* y; device const float* w; device const float* scale; device const int* ids; int k;
+    device float* out; int n; int T;
+};
+kernel void moe_combine_b(constant CombineBArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
+                          uint2 tid [[thread_position_in_threadgroup]], uint2 nt [[threads_per_threadgroup]]) {
+    int t = bid.y, i = bid.x * nt.x + tid.x;
+    if (i >= a.n) return;
+    float acc = 0.0f;
+    for (int s = 0; s < a.k; ++s) {
+        int e = t * a.k + s;
+        acc += a.w[e] * (a.scale ? a.scale[a.ids[e]] : 1.0f) * a.y[(long)e * a.n + i];
+    }
+    a.out[(long)t * a.n + i] = acc;
+}
+
+struct PosAddArgs { device int* d_pos; int n; };
+kernel void pos_add(constant PosAddArgs& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if (i == 0) a.d_pos[0] += a.n;
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// GEMM with dequantization on the fly: Y[a][r] = sum_k W[mat][r][k] * X[a / x_div][k], on the simdgroup
+// 8x8 matrix units in f32. Tile: GM activation rows x GN weight rows, K step GK; 128 threads = 4
+// simdgroups, each one owns GN/4 = 16 weight rows of the tile for all GM activation rows.
+// dense: one matrix, a = 0..N-1. grouped (alist != 0): z = expert, a = alist[off[e] + i].
+#define GM 32
+#define GN 64
+#define GK 32
+struct GemmArgs {
+    device const u8* W; long ms; int rb; int rows; int cols;
+    device const float* X; int x_div; device float* Y; int N;
+    device const int* alist; device const int* off;
+};
+template <int T>
+inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup float* Ws, threadgroup float* Cs,
+                      threadgroup int* arow, uint3 bid, uint tid, uint sg) {
+    int e = bid.z;
+    int n0 = bid.y * GM, r0 = bid.x * GN;
+    int cnt = a.N, base = 0;
+    if (a.alist) { base = a.off[e]; cnt = a.off[e + 1] - base; }
+    if (n0 >= cnt) return;
+    int nn = min(GM, cnt - n0);
+    if (tid < GM) arow[tid] = (int)tid < nn ? (a.alist ? a.alist[base + n0 + tid] : n0 + (int)tid) : -1;
+    device const u8* Wm = expert_w(a.W, a.ms, a.alist ? e : 0);
+    simdgroup_float8x8 acc[4][2];
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 2; ++j) acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int k0 = 0; k0 < a.cols; k0 += GK) {
+        // weights: GN rows x GK columns as GK x GN (k-major), groups of 8 values
+        for (int gi = tid; gi < GN * (GK / 8); gi += 128) {
+            int rr = gi >> 2, gg = gi & 3;
+            float v[8];
+            int r = r0 + rr;
+            if (r < a.rows) deq8c<T>(Wm + (long)r * a.rb, (k0 >> 3) + gg, v);
+            else for (int j = 0; j < 8; ++j) v[j] = 0.0f;
+            for (int j = 0; j < 8; ++j) Ws[(gg * 8 + j) * GN + rr] = v[j];
+        }
+        // activations: GM rows x GK columns
+        for (int i = tid; i < GM * GK; i += 128) {
+            int c = i / GK, k = i % GK;
+            int ar = arow[c];
+            Xs[c * GK + k] = ar >= 0 ? a.X[(long)(ar / a.x_div) * a.cols + k0 + k] : 0.0f;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (int kk = 0; kk < GK; kk += 8) {
+            simdgroup_float8x8 A[4], B[2];
+            for (int i = 0; i < 4; ++i) simdgroup_load(A[i], Xs + i * 8 * GK + kk, GK);
+            for (int j = 0; j < 2; ++j) simdgroup_load(B[j], Ws + kk * GN + sg * 16 + j * 8, GN);
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], A[i], B[j], acc[i][j]);
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 2; ++j) simdgroup_store(acc[i][j], Cs + i * 8 * GN + sg * 16 + j * 8, GN);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < GM * GN; i += 128) {
+        int c = i / GN, rr = i % GN;
+        int ar = arow[c], r = r0 + rr;
+        if (ar >= 0 && r < a.rows) a.Y[(long)ar * a.rows + r] = Cs[c * GN + rr];
+    }
+}
+
+#define GEMM_KERNEL(NAME, T)                                                                                   \
+    kernel void NAME(constant GemmArgs& a [[buffer(0)]], uint3 bid [[threadgroup_position_in_grid]],           \
+                     uint3 tid [[thread_position_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]]) { \
+        threadgroup float Xs[GM * GK];                                                                         \
+        threadgroup float Ws[GK * GN];                                                                         \
+        threadgroup float Cs[GM * GN];                                                                         \
+        threadgroup int arow[GM];                                                                              \
+        gemm_impl<T>(a, Xs, Ws, Cs, arow, bid, tid.x, sg);                                                     \
+    }
+GEMM_KERNEL(gemm_f32, T_F32)
+GEMM_KERNEL(gemm_f16, T_F16)
+GEMM_KERNEL(gemm_bf16, T_BF16)
+GEMM_KERNEL(gemm_q8_0, T_Q8_0)
+GEMM_KERNEL(gemm_q4_k, T_Q4_K)
+GEMM_KERNEL(gemm_q5_k, T_Q5_K)
+GEMM_KERNEL(gemm_q6_k, T_Q6_K)
+GEMM_KERNEL(gemm_iq2_xxs, T_IQ2_XXS)
+GEMM_KERNEL(gemm_iq2_xs, T_IQ2_XS)
+GEMM_KERNEL(gemm_iq2_s, T_IQ2_S)
+GEMM_KERNEL(gemm_iq3_xxs, T_IQ3_XXS)
+GEMM_KERNEL(gemm_iq4_nl, T_IQ4_NL)
+GEMM_KERNEL(gemm_nvfp4, T_NVFP4)
+GEMM_KERNEL(gemm_q2_0, T_Q2_0)
+GEMM_KERNEL(gemm_iq1_s, T_IQ1_S)
+GEMM_KERNEL(gemm_iq4_xs, T_IQ4_XS)

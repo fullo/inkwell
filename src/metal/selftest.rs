@@ -140,6 +140,7 @@ pub fn run(g: Option<&'static Gguf>) -> Result<()> {
         }
         println!("   {checked} tensors: first and last 256 bytes read by the GPU equal the file");
         gemv_checks(&dev, g, &w)?;
+        gemm_checks(&dev, g, &w)?;
     } else {
         println!("5. no model given (--model FILE): file mapping not checked");
     }
@@ -193,5 +194,110 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             bail!("GEMV {ty} differs from the CPU");
         }
     }
+    Ok(())
+}
+
+/// 7. GEMM of every weight type (the prompt kernels): 40 activation rows (one whole tile of 32 and a partial
+/// one) times the first rows of one tensor per type, against the CPU dequantization.
+pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
+    use std::collections::BTreeMap;
+    let mut by_type: BTreeMap<String, &crate::gguf::TensorInfo> = BTreeMap::new();
+    for t in g.tensors.values() {
+        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 256 == 0 {
+            by_type.entry(format!("{:?}", t.ty)).or_insert(t);
+        }
+    }
+    println!("7. GEMM (prompt reading) against the CPU dequantization, one tensor per type, 40 activation rows");
+    let n = 40usize;
+    for (ty, t) in by_type {
+        let cols = t.dims[0] as usize;
+        let rows = (t.dims[1] as usize).min(200);
+        let rb = crate::quant::row_bytes(t.ty, cols);
+        let mut r = Rng(0x9e3779b97f4a7c15);
+        let x: Vec<f32> = (0..n * cols).map(|_| r.f()).collect();
+        let (xb, xa) = dev.alloc(4 * n * cols)?;
+        let (yb, ya) = dev.alloc(4 * n * rows)?;
+        write_f32(&xb, &x);
+        let name = gemv_name(t.ty).unwrap().replacen("gemv_", "gemm_", 1);
+        dev.run(
+            &name,
+            (rows.div_ceil(64) as u32, n.div_ceil(32) as u32, 1),
+            128,
+            0,
+            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0)],
+        )?;
+        let y = read_f32(&yb, n * rows);
+        let data = g.data(t);
+        let mut row = vec![0f32; cols];
+        let (mut worst, mut scale) = (0f32, 0f32);
+        for k in 0..rows {
+            crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
+            for a in 0..n {
+                let c: f64 = row.iter().zip(&x[a * cols..(a + 1) * cols]).map(|(p, q)| (*p as f64) * (*q as f64)).sum();
+                worst = worst.max((y[a * rows + k] - c as f32).abs());
+                scale = scale.max((c as f32).abs());
+            }
+        }
+        let rel = worst / scale.max(1e-6);
+        println!("   {ty:>8} {:<34} {n} x {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output)", t.name);
+        if !(rel < 1e-4) {
+            bail!("GEMM {ty} differs from the CPU");
+        }
+    }
+    Ok(())
+}
+
+/// `inkwell metal-prefill --model FILE [--tokens N]`: the prompt read in chunks against the same prompt read one
+/// token at a time (the path checked against the CPU by gpu-check). Compares the logits after the prompt and 16
+/// greedy tokens after it, and times both.
+pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
+    let tok = crate::tokenizer::Tokenizer::load(g)?;
+    let text = "Inkwell reads a whole book or code base with a local model on a 16 GB graphics card. \
+                The weights stay in memory in four bits, the experts used least go to system memory, and the \
+                cache of the attention is compressed. ";
+    let mut ids = Vec::new();
+    while ids.len() < n {
+        ids.extend(tok.encode(text));
+    }
+    ids.truncate(n);
+    let cfg = crate::model::Model::load(g)?.cfg;
+    let mut e = super::Engine::new(g, cfg, n + 64)?;
+    e.set_sampling(0.0, 42)?;
+    let n_gen = 16usize;
+    let run = |e: &super::Engine, by_token: bool| -> Result<(Vec<f32>, Vec<u32>, f64)> {
+        e.reset()?;
+        let t0 = std::time::Instant::now();
+        if by_token {
+            e.prefill_one_by_one(&ids)?;
+        } else {
+            e.prefill(&ids)?;
+        }
+        let _ = e.pos()?;
+        let dt = t0.elapsed().as_secs_f64();
+        let logits = e.logits()?;
+        let mut out = vec![e.next_token()?];
+        for _ in 1..n_gen {
+            e.step_next()?;
+            out.push(e.next_token()?);
+        }
+        Ok((logits, out, dt))
+    };
+    println!("prompt of {n} tokens, chunk {} tokens", e.pt);
+    let (la, sa, ta) = run(&e, true)?;
+    println!("  one token at a time: {:.2} s ({:.1} tok/s)", ta, n as f64 / ta);
+    let (lb, sb, tb) = run(&e, false)?;
+    println!("  in chunks:           {:.2} s ({:.1} tok/s), {:.1}x", tb, n as f64 / tb, ta / tb);
+    let am = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+    let dmax = la.iter().zip(&lb).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+    println!("  logits after the prompt: max|dlogit| {dmax:.4}, argmax {} / {}", am(&la), am(&lb));
+    let same = sa.iter().zip(&sb).take_while(|(a, b)| a == b).count();
+    println!("  {n_gen} greedy tokens: {same} identical from the start");
+    println!("    one by one: {:?}", sa);
+    println!("    chunks:     {:?}", sb);
+    println!("    text: {:?}", tok.decode(&sb));
+    if am(&la) != am(&lb) || dmax > 0.05 {
+        bail!("chunked prompt reading differs from the one-token path");
+    }
+    // a longer prompt, chunks only, for the speed
     Ok(())
 }

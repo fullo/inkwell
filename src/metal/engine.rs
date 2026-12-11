@@ -15,6 +15,9 @@ use anyhow::{Context, Result, bail};
 use objc2_metal::MTLBuffer;
 use std::cell::RefCell;
 
+mod prefill;
+use prefill::PBufs;
+
 /// rows of the depth-attention pool (gpu.rs POOL)
 const POOL: usize = 16;
 
@@ -172,6 +175,9 @@ pub struct Engine {
     loops: Vec<GLoop>,
     slots: Vec<GSlot>,
     b: Bufs,
+    /// activations of a prompt chunk (own buffer, see prefill.rs)
+    pb: PBufs,
+    _parena: Arena,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -201,13 +207,15 @@ impl Engine {
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
         let d = cfg.n_embd;
         let kvd = cfg.n_head_kv * cfg.head_dim;
-        let pt = crate::shared::PT;
+        // the SWA rings hold n_swa + PT rows, so any chunk up to PT fits
+        let pt = prefill::metal_chunk();
+        let ring_pt = crate::shared::PT;
         let mut layers_swa = Vec::new();
         for i in 0..cfg.n_phys {
             layers_swa.push(g.tensors.contains_key(&format!("blk.{i}.attn_norm.weight")));
         }
         let slot_phys = |s: usize| if s < cfg.n_phys { s } else { cfg.core_start + (s - cfg.n_phys) % n_core };
-        let cache_len = |s: usize| if layers_swa[slot_phys(s)] { cfg.n_swa + pt } else { max_ctx };
+        let cache_len = |s: usize| if layers_swa[slot_phys(s)] { cfg.n_swa + ring_pt } else { max_ctx };
         let kv_bytes: usize = (0..n_slots).map(|s| 2 * 2 * cache_len(s) * kvd + 512).sum();
         let hist_per_slot = 3 * (2 * kvd + 2 * d);
         let hist_bytes = 4 * hist_per_slot * n_slots;
@@ -370,12 +378,17 @@ impl Engine {
         if std::env::var("INKWELL_KV").map(|v| v != "f16").unwrap_or(false) {
             eprintln!("Metal: the KV cache is f16 in this stage of the port (INKWELL_KV ignored)");
         }
+        let pbytes = PBufs::bytes(&cfg, pt);
+        let (pbuf, pbase) = dev.alloc(pbytes)?;
+        let parena = Arena { buf: pbuf, base: pbase, size: pbytes, next: std::cell::Cell::new(0) };
+        let pb = PBufs::layout(&cfg, pt, &mut |n| parena.alloc(n))?;
         let kv_per_tok = 2 * 2 * kvd * (0..n_slots).filter(|&s| !layers_swa[slot_phys(s)]).count();
         let file = g.mmap.len();
         eprintln!(
-            "Metal: weights {:.2} GiB (mapped file), engine memory {:.2} GiB, context {max_ctx}",
+            "Metal: weights {:.2} GiB (mapped file), engine memory {:.2} GiB (prompt chunk {pt}: {:.2} GiB), context {max_ctx}",
             file as f64 / (1u64 << 30) as f64,
-            size as f64 / (1u64 << 30) as f64
+            (size + pbytes) as f64 / (1u64 << 30) as f64,
+            pbytes as f64 / (1u64 << 30) as f64
         );
         let mut one_expert = vec![0usize; cfg.n_phys];
         for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
@@ -394,7 +407,7 @@ impl Engine {
         let head_bytes = g.tensor("output.weight")?.size + g.tensor("output_norm.weight")?.size;
         let n_phys = cfg.n_phys;
         let e = Engine {
-            vram_used: file + size,
+            vram_used: file + size + pbytes,
             host_weight_bytes: 0,
             cfg,
             pt,
@@ -421,6 +434,8 @@ impl Engine {
             loops,
             slots,
             b,
+            pb,
+            _parena: parena,
             hist_all,
             hist_bytes,
             snaps,
@@ -843,19 +858,35 @@ impl Engine {
         self.step()?;
         self.logits()
     }
-    /// Prompt reading, one token at a time in this stage; the next token ends up in d_tok.
+    /// Prompt reading: chunks of up to `pt` tokens (prefill.rs); the next token ends up in d_tok.
+    /// INKWELL_METAL_TOKEN_PREFILL=1 reads it one token at a time (the reference for the checks).
     pub fn prefill(&self, toks: &[u32]) -> Result<()> {
+        self.prefill_part(toks, true)
+    }
+    /// The prompt one token at a time, every token through the one-token path (the reference of the checks).
+    pub fn prefill_one_by_one(&self, toks: &[u32]) -> Result<()> {
         for &t in toks {
             self.set_tok(t)?;
             self.step()?;
         }
         Ok(())
     }
-    pub fn prefill_chunk(&self, toks: &[u32], _last: bool) -> Result<()> {
-        self.prefill(toks)
+    pub fn prefill_chunk(&self, toks: &[u32], last: bool) -> Result<()> {
+        self.prefill_part(toks, last)
     }
-    pub fn prefill_part(&self, toks: &[u32], _last: bool) -> Result<()> {
-        self.prefill(toks)
+    pub fn prefill_part(&self, toks: &[u32], last: bool) -> Result<()> {
+        if std::env::var_os("INKWELL_METAL_TOKEN_PREFILL").is_some() {
+            // every token is sampled, as before; without `last` the position still ends after the tokens
+            return self.prefill_one_by_one(toks);
+        }
+        let n = toks.len();
+        let mut i = 0;
+        while i < n {
+            let e = (i + self.pt).min(n);
+            self.chunk(&toks[i..e], last && e == n)?;
+            i = e;
+        }
+        Ok(())
     }
     pub fn generate(&self, prompt: &[u32], n: usize) -> Result<(Vec<u32>, f64, f64)> {
         let start = self.pos()?;
