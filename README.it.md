@@ -16,6 +16,11 @@ build b13075 di Unsloth ([dati](docs/measurements/2026-12-09_v0.7-release/llamac
 e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#riprodurre-le-misure). I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
+**Su Mac.** Inkwell 0.7.1 aggiunge un motore per i Mac con chip Apple (Metal); il motore CUDA è lo stesso codice
+della 0.7.0, quindi i numeri qui sopra valgono ancora. I numeri del Mac sono stati misurati con **Inkwell v0.7.1** su
+un M1 Pro con 16 GB: [docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md).
+Su Mac non è ancora stato misurato nessun altro motore, quindi questo README lì non fa confronti.
+
 ## Perché esiste Inkwell
 
 I modelli locali sono ormai abbastanza bravi per lavorare su materiale vero: un libro di 300 pagine per un corso, i
@@ -180,12 +185,15 @@ sullo stesso PC con gli stessi file. Le richieste sono in [K/requests](docs/meas
 - ha una modalità ultra-veloce che usa 11,1 GiB di VRAM con 32K token, pensata per le schede da 12 GB (non provata su
   una di queste);
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti che scrivono codice e
-  Claude Code.
+  Claude Code;
+- funziona sui **Mac con chip Apple** (M1 e successivi): su un M1 Pro con 16 GB, in modalità ultra-veloce, legge il
+  prompt a 99,2 token/s, scrive 18,7 token/s e tiene 74.752 token di contesto ([macOS](#macos-apple-silicon)).
 
 ## Indice
 
 - [Configurazione consigliata](#configurazione-consigliata) (cominciate da qui se non siete sviluppatori)
 - [Installazione](#installazione)
+- [macOS (Apple Silicon)](#macos-apple-silicon)
 - [Problemi comuni](#problemi-comuni)
 - [Collegare le app](#collegare-le-app): chat nel browser, client OpenAI e Ollama, Claude Code, pi, Unsloth Studio
 - [Modelli](#modelli)
@@ -232,6 +240,8 @@ su disco (`--kv-cache-gb`), circa 65 GB mentre costruite il modello preciso, e u
 4. Aprite `http://127.0.0.1:8085` nel browser e cominciate a scrivere.
 
 Per fermarlo premete `Ctrl+C` nella finestra di PowerShell.
+
+Su Mac seguite invece [macOS (Apple Silicon)](#macos-apple-silicon).
 
 ## Installazione
 
@@ -321,6 +331,72 @@ $body = @{ model = "inkling-2-mini"; max_tokens = 300; reasoning_effort = "low";
 ```
 
 La risposta arriva in `content`, il ragionamento in `reasoning_content`. Poi [collegate le vostre app](#collegare-le-app).
+
+## macOS (Apple Silicon)
+
+Su Mac, Inkwell lavora sulla parte grafica del chip Apple attraverso Metal. Il programma, le opzioni e le API sono
+gli stessi di Windows; sotto c'è un secondo motore scritto per Metal (`src/metal/`), controllato con la stessa
+reference CPU del motore CUDA.
+
+**Requisiti**
+
+- Un Mac con chip Apple, M1 o successivo (il motore richiede Metal 3). I Mac con processore Intel non sono supportati.
+- Niente da installare: né Xcode né strumenti per sviluppatori. I kernel li compila macOS all'avvio di Inkwell.
+- Memoria: sul Mac la parte grafica divide la memoria con il resto del sistema, e macOS gliene lascia usare solo una
+  parte (sull'M1 Pro con 16 GB: 12,71 GB, il valore che macOS indica come `recommendedMaxWorkingSetSize`). Con 16 GB
+  entra solo il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB). Il modello veloce (11,7 GB) richiede
+  un Mac con più memoria e **non è ancora stato provato su Mac**; non è stato provato nemmeno il modello preciso.
+
+**1. Scaricate il programma.** Scaricate `inkwell-v<versione>-aarch64-apple-darwin.tar.gz` dalle
+[Release](https://github.com/fullo/inkwell/releases) ed estraetelo. L'eseguibile non è firmato da Apple, quindi macOS
+blocca una copia scaricata; togliete una volta il segno di download, nella cartella estratta:
+
+```bash
+xattr -d com.apple.quarantine inkwell
+```
+
+Oppure compilatelo (Rust 1.85 o successivo; bastano i Command Line Tools): `cargo build --release`.
+
+**2. Scaricate il modello** in una cartella `models` accanto a dove avviate Inkwell:
+
+```bash
+hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-dir models
+```
+
+**3. Avviate il server** con il contesto più grande che entra:
+
+```bash
+./inkwell serve --ctx-ultra-fast auto
+```
+
+Sull'M1 Pro con 16 GB sono 74.752 token. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
+
+```bash
+curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
+  -d '{"model":"inkling-2-mini","max_tokens":300,"reasoning_effort":"low","messages":[{"role":"user","content":"Saluta in tre parole."}]}'
+```
+
+**Cosa cambia rispetto al motore CUDA**
+
+- La memoria del contesto (cache KV) resta a 16 bit: `--kv q8`, `q4` e `mix` sono accettate e sostituite da `f16`,
+  con un messaggio. Quindi un Mac tiene meno token di quanti ne terrebbe la stessa memoria con la compressione.
+- Il prompt si legge a blocchi di 512 token (`INKWELL_METAL_PT` lo cambia, da 16 a 512).
+
+**Misure su un M1 Pro con 16 GB** (GPU a 14 core, macOS 27.2.1, Inkwell v0.7.1, modello ultra-veloce `UD-IQ2_XXS`;
+[dati grezzi e comandi](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
+
+| cosa | risultato |
+|---|---|
+| lettura del prompt, 2.000 token | 99,2 token/s |
+| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 18,7 token/s |
+| contesto con `--ctx-ultra-fast auto` | 74.752 token |
+| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0032 |
+| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | 3,8823 / 3,8796 |
+
+I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model F` (ogni kernel contro la CPU),
+`metal-gen --model F --tokens N` (velocità di scrittura; con `INKWELL_METAL_PROFILE=1` il tempo di ogni kernel),
+`metal-prefill --model F --tokens N` (il prompt letto a blocchi contro un token alla volta) e
+`metal-ppl --model F --file TESTO --tokens N` (la perplessità dei due modi).
 
 ## Problemi comuni
 
@@ -606,14 +682,15 @@ Opzioni di `serve`:
 | `--profile` | `inkwell-profile.json` | profilo misurato servito agli harness (vedi [Per chi scrive harness](#per-chi-scrive-harness)) |
 
 Opzioni di `chat` e `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1,0;
-0 = greedy), `--top-p` (1,0), `--seed`, `--effort` (un numero, 0,9 se non indicato), `--think` (mostra il ragionamento), `--system TESTO`
+0 = greedy), `--top-p` (1,0), `--seed`, `--effort` (0,9 se non indicato: un numero da 0 a 0,99, oppure un nome come in `serve`), `--think` (mostra il ragionamento), `--system TESTO`
 (chat), `--prompt TESTO` e `--n` (massimo di token generati, gen).
 
 Comandi di sviluppo (vedi `src/main.rs`): `ppl` (perplexity teacher-forced su un corpus, con accordo top-1
 rispetto a un riferimento salvato; opzioni `--model`, `--corpus`, `--n`, `--kv`, `--save`, `--ref`), `niah` (ago nel
 pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità e memoria di una configurazione),
 `bench`, `dbench`, `profile`, `pprof` (tempi per kernel di un blocco di prompt), `vbench`, `specbench`, `gpu-check` e
-`pcheck` (GPU contro la reference CPU), `ref` (reference CPU), `inspect`, `dequant`, `dequant-raw`.
+`pcheck` (GPU contro la reference CPU), `ref` (reference CPU), `inspect`, `dequant`, `dequant-raw`. Su macOS anche
+`metal-test`, `metal-gen`, `metal-prefill` e `metal-ppl` ([macOS](#macos-apple-silicon)).
 
 ### Endpoint HTTP
 
@@ -644,6 +721,10 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_NO_STAGE_EXPERTS` | niente copia: anche la lettura del prompt legge gli esperti in RAM via PCIe, come la generazione |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
+| `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 512 token (predefinito 512) |
+| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (lento: si aspetta ogni kernel) |
+| `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
+| altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
 | `INKWELL_CTX` | contesto del comando `bench` |
 | `INKWELL_SKIP=k1,k2` | salta questi kernel (misure per ablazione: i risultati diventano spazzatura) |
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disattivano il graph della generazione, i graph dei blocchi piccoli, il programmatic dependent launch |
@@ -942,8 +1023,10 @@ sono state provate, adottate o lasciate da parte è in
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
-- Tutte le misure di questo README sono state fatte su Windows 11. Gli eseguibili per Linux sono pubblicati, ma su
-  Linux non è stata fatta nessuna misura.
+- Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
+  M1 Pro. Gli eseguibili per Linux sono pubblicati, ma su Linux non è stata fatta nessuna misura.
+- Su Mac: la memoria del contesto resta a 16 bit; è stata provata solo la modalità ultra-veloce, su un Mac da 16 GB;
+  su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 
 ## Ringraziamenti

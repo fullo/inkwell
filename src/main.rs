@@ -2,11 +2,17 @@ mod chat;
 mod eval;
 mod experts;
 mod gguf;
+#[cfg(not(target_os = "macos"))]
 mod gpu;
+#[cfg(target_os = "macos")]
+#[path = "metal/mod.rs"]
+mod gpu;
+mod kvfile;
 mod loopguard;
 mod model;
 mod quant;
 mod server;
+mod shared;
 mod spec;
 mod tables;
 mod telemetry;
@@ -85,6 +91,16 @@ fn default_model_ultra() -> String {
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ2_XXS.gguf".into())
 }
 
+/// The KV storage asked with --kv. The Metal engine has only f16 for now (q8/q4/mix come with stage 4 of the Mac
+/// port), so on macOS every other choice becomes f16, and the context is sized for f16.
+fn kv_flag(asked: String) -> String {
+    if cfg!(target_os = "macos") && asked != "f16" {
+        eprintln!("Metal: KV cache in f16 (--kv {asked} is not available on Mac yet)");
+        return "f16".into();
+    }
+    asked
+}
+
 /// KV bytes per token of the global-attention visits for a --kv value (see the README table)
 fn kv_bytes_per_token(kv: &str) -> usize {
     match kv.split(':').next().unwrap_or("mix") {
@@ -104,8 +120,8 @@ const AUTO_CTX_MAX: usize = 262144;
 const AUTO_CTX_MARGIN: usize = 64 << 20;
 
 const USAGE: &str = "usage:
-  inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
-  inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
+  inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
+  inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
   inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
@@ -137,7 +153,7 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let (f, rest) = parse_flags(args);
     let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
     // SAFETY: before any other thread starts
-    unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
+    unsafe { std::env::set_var("INKWELL_KV", kv_flag(get("kv", "mix"))) };
     let path = PathBuf::from(get("model", &default_model()));
     let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
     let tok = tokenizer::Tokenizer::load(g)?;
@@ -162,7 +178,8 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     );
     eng.set_sampling(sampler.temp, get("seed", "42").parse()?)?;
     eng.capture()?;
-    let effort: f32 = get("effort", "0.9").parse()?;
+    // a number from 0 to 0.99, or a name as in serve (none, minimal, low, medium, high, max)
+    let effort: f32 = server_effort(&get("effort", "0.9"));
     let think = f.contains_key("think");
     match cmd {
         "chat" => chat::chat(
@@ -178,7 +195,10 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
             let piece = tokenizer::chat_prompt(&[("user".into(), prompt)], effort);
             let ids = tok.encode(&piece);
             let n: usize = get("n", "1024").parse()?;
-            let (_, _, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
+            let (out, answer, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
+            if answer.is_empty() && out.len() >= n && !think {
+                eprintln!("no answer: the reasoning used all {n} tokens (raise --n, lower --effort, or add --think to see it)");
+            }
             eprintln!(
                 "prompt {} tokens in {:.2}s ({:.0} tok/s), generated {} tokens in {:.2}s ({:.1} tok/s)",
                 st.prompt_tokens,
@@ -208,18 +228,54 @@ fn server_effort(s: &str) -> f32 {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-test") {
+        let (f, _) = parse_flags(&args[2..]);
+        let g = match f.get("model") {
+            Some(p) => Some(&*Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?))),
+            None => None,
+        };
+        return gpu::selftest::run(g);
+    }
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-prefill") {
+        let (f, _) = parse_flags(&args[2..]);
+        let p = f.get("model").ok_or_else(|| anyhow::anyhow!("metal-prefill --model FILE [--tokens N]"))?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(600), |v| v.parse())?;
+        return gpu::selftest::prefill_check(g, n);
+    }
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-gen") {
+        let (f, _) = parse_flags(&args[2..]);
+        let p = f.get("model").ok_or_else(|| anyhow::anyhow!("metal-gen --model FILE [--tokens N]"))?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(128), |v| v.parse())?;
+        return gpu::selftest::gen_check(g, n);
+    }
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-ppl") {
+        let (f, _) = parse_flags(&args[2..]);
+        let usage = || anyhow::anyhow!("metal-ppl --model FILE --file TEXT [--tokens N]");
+        let p = f.get("model").ok_or_else(usage)?;
+        let file = f.get("file").ok_or_else(usage)?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(2048), |v| v.parse())?;
+        return gpu::selftest::ppl_check(g, file, n);
+    }
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         // SAFETY: before any other thread starts
-        unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
+        let kv = kv_flag(get("kv", "mix"));
+        unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
         let open = |p: &PathBuf| -> Result<&'static gguf::Gguf> { Ok(Box::leak(Box::new(gguf::Gguf::open(p)?))) };
         let mode = get("mode", "auto");
         let fast_path = PathBuf::from(get("model", &default_model()));
         let ultra_path = PathBuf::from(get("model-ultra-fast", &default_model_ultra()));
         let ultra: Option<&'static gguf::Gguf> = if ultra_path.exists() { Some(open(&ultra_path)?) } else { None };
-        let kv_bytes = kv_bytes_per_token(&get("kv", "mix"));
+        let kv_bytes = kv_bytes_per_token(&kv);
         let free = gpu::free_vram().unwrap_or(0);
         // the fast weights fit when the file plus buffers and 32K of KV stay inside the free VRAM
         let fits = |g: &gguf::Gguf| g.mmap.len() + (1.65 * 1073741824.0) as usize + 32768 * kv_bytes <= free;

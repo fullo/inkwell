@@ -1,0 +1,12 @@
+Metal: Apple M1 Pro kernels compiled in 96.44ms
+Metal: model file mapped in 1 view(s) in 392.54µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.60 GiB (prompt chunk 512: 0.29 GiB), context 2064
+prompt of 2000 tokens, chunk 512 tokens
+  one token at a time: 116.77 s (17.1 tok/s)
+  in chunks:           20.17 s (99.2 tok/s), 5.8x
+  KL(one by one || chunks) 4.19e-5, p_top 0.9984 / 0.9981, margin top1-top2 0.9980
+  logits after the prompt: max|dlogit| 1.4739, argmax 149876 / 149876, non-finite in chunks: 0
+  16 greedy tokens: 16 identical from the start
+    one by one: [149876, 155682, 149879, 149876, 153176, 149884, 192575, 13, 220, 42054, 1508, 167479, 149878, 152084, 151052, 149918]
+    chunks:     [149876, 155682, 149879, 149876, 153176, 149884, 192575, 13, 220, 42054, 1508, 167479, 149878, 152084, 151052, 149918]
+    text: " the cache of the attention is compressed. Inkwell reads a whole book or"

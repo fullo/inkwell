@@ -1,0 +1,16 @@
+Metal: Apple M1 Pro kernels compiled in 66.91ms
+Metal: model file mapped in 1 view(s) in 447.08µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.66 GiB (prompt chunk 512: 0.29 GiB), context 4096
+pos   0 tok    371: max|dlogit| 0.0010  KL 0.00000  p_top cpu 0.1396 gpu 0.1396  argmax gpu 220 cpu 220
+pos   1 tok 151451: max|dlogit| 0.0017  KL -0.00000  p_top cpu 0.1901 gpu 0.1901  argmax gpu 149879 cpu 149879
+pos   2 tok 149879: max|dlogit| 0.0014  KL -0.00000  p_top cpu 0.2350 gpu 0.2350  argmax gpu 220 cpu 220
+pos   3 tok 151194: max|dlogit| 0.0018  KL 0.00000  p_top cpu 0.3960 gpu 0.3960  argmax gpu 149884 cpu 149884
+pos   4 tok 149884: max|dlogit| 0.0024  KL -0.00000  p_top cpu 0.1795 gpu 0.1795  argmax gpu 152717 cpu 152717
+pos   5 tok 152717: max|dlogit| 0.0025  KL -0.00000  p_top cpu 0.6653 gpu 0.6653  argmax gpu 13 cpu 13
+pos   6 tok     13: max|dlogit| 0.0023  KL 0.00000  p_top cpu 0.1691 gpu 0.1691  argmax gpu 68014 cpu 68014
+pos   7 tok  68014: max|dlogit| 0.0018  KL 0.00000  p_top cpu 0.1563 gpu 0.1563  argmax gpu 32 cpu 32
+pos   8 tok     32: max|dlogit| 0.0028  KL 0.00000  p_top cpu 0.6276 gpu 0.6276  argmax gpu 13 cpu 13
+pos   9 tok     13: max|dlogit| 0.0026  KL -0.00000  p_top cpu 0.0804 gpu 0.0804  argmax gpu 220 cpu 220
+pos  10 tok    220: max|dlogit| 0.0027  KL -0.00000  p_top cpu 0.0580 gpu 0.0580  argmax gpu 4647 cpu 4647
+pos  11 tok   4647: max|dlogit| 0.0032  KL -0.00000  p_top cpu 0.3144 gpu 0.3143  argmax gpu 166805 cpu 166805
+pos  12 tok 166805: max|dlogit| 0.0030  KL 0.00000  p_top cpu 0.3638 gpu 0.3638  argmax gpu 198 cpu 198

@@ -1,5 +1,51 @@
 # Changelog
 
+## v0.7.1 (2026-12-11)
+
+Inkwell runs on Macs with Apple chips (M1 and newer): a second engine written for Metal, chosen when the program is
+built for macOS. The CUDA engine is the same code as in v0.7.0 (some shared parts moved to `src/shared.rs` and
+`src/kvfile.rs`, unchanged), so the v0.7.0 measurements still hold for Windows and Linux. Measured on an M1 Pro with
+16 GB, ultra-fast model `UD-IQ2_XXS` ([docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
+prompt reading 99.2 tokens/s at 2,000 tokens, writing 18.7 tokens/s, context 74,752 tokens with
+`--ctx-ultra-fast auto`. No other engine was measured on a Mac.
+
+### The Metal engine (`src/metal/`)
+- **Same interface as the CUDA engine**, so the server, the console, the disk cache and every API work unchanged.
+  The kernels are written in Metal Shading Language and compiled by macOS at startup (no Xcode needed); buffers are
+  reached through their GPU addresses (Metal 3), as the CUDA kernels reach device pointers.
+- **Weights without a copy.** The GGUF file is memory-mapped and handed to the GPU as it is; a file larger than the
+  largest buffer Metal allows (9.53 GB on the M1 Pro) is cut into overlapping views.
+- **Checked against the CPU reference**: every kernel and every weight type (`metal-test --model`), and 13 positions
+  of a prompt end to end (`gpu-check`: same most likely token at all 13).
+- **Prompt reading in chunks** of 512 tokens on the matrix units of the GPU (`simdgroup_matrix`), with sums in short
+  blocks to keep the rounding of long sums low; attention of the prompt on the matrix units too. The perplexity of a
+  prompt read in chunks is within 0.1% of one token at a time (3.8823 against 3.8796 on 4,000 tokens).
+- **Writing**: matrix-vector products sized to keep the GPU busy, a variant for short or narrow matrices (off by default: about 2% faster, but it moves the one-token perplexity
+  from 3.8796 to 3.8872; `INKWELL_METAL_GEMVS=1` turns it on), and the
+  independent kernels of a token (the eight projections of the attention, the normalizations of q, k and v, the two
+  convolutions) allowed to run side by side.
+- **Checkpoints and disk cache** work as with CUDA; the memory of the context (KV cache) is kept at 16 bits only:
+  `--kv q8`, `q4` and `mix` become `f16` on a Mac, with a message.
+- **Tried and left out** (measured slower on the M1 Pro): weights rounded to 16 bits inside the prompt matrix
+  products (−4%), tiles of 64 rows instead of 32 (−33%), sending each layer to the GPU as soon as it is encoded
+  (−2.3%), the depth mix in one pass (slower and less precise).
+- **Mac-only commands**: `metal-test`, `metal-gen`, `metal-prefill`, `metal-ppl`.
+
+### Fixes (all systems)
+- **Streamed answers arrive as they are written.** The HTTP library kept 8 KB of a stream before sending anything,
+  so a short stream reached the client only at its end: an Anthropic stream with hidden reasoning sent nothing for
+  the whole reasoning (30 s in a test on the Mac). Every event of an SSE or NDJSON stream is now sent the moment it
+  is produced (a test in `src/server.rs` checks it).
+- `gen` and `chat` accept `--effort` as a name (`low`, `medium`...) as `serve` does; `gen` says so when the reasoning
+  used all the `--n` tokens and no answer was written.
+- `/v1/models` announced a context of 204,800 tokens even when the fast mode cannot load; it now announces the
+  context of the modes that can.
+- `.cargo/config.toml` sets `target-cpu=znver2` only for x86-64 builds (on a Mac the build failed).
+
+### Release
+- A macOS binary (`aarch64-apple-darwin`) is published with the Windows and Linux ones. It is not signed by Apple:
+  `xattr -d com.apple.quarantine inkwell` after unpacking.
+
 ## v0.7.0 (2026-12-10)
 
 Precise mode reads prompts about 1.5 times as fast: the experts that do not fit in VRAM are now chosen one by one,

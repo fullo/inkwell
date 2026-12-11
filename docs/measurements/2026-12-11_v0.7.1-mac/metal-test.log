@@ -1,0 +1,5 @@
+       Q5_K blk.16.attn_q.weight               40 x 200 rows x 2304: largest difference 7.15e-7 (2.84e-7 of the largest output)
+       Q6_K blk.0.attn_gate.weight             40 x 200 rows x 2304: largest difference 7.15e-7 (3.30e-7 of the largest output)
+       Q8_0 blk.0.attn_k.weight                40 x 200 rows x 2304: largest difference 5.96e-7 (2.78e-7 of the largest output)
+memory allocated on the GPU by this test: 8.49 GB
+all checks passed in 4.2 s

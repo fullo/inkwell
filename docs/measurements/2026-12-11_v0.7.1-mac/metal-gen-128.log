@@ -1,0 +1,12 @@
+Metal: Apple M1 Pro kernels compiled in 81.95ms
+Metal: model file mapped in 1 view(s) in 798.88µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.54 GiB (prompt chunk 512: 0.29 GiB), context 278
+generation: 128 tokens after a prompt of 22 in 6.87 s = 18.65 tok/s (per token: median 53.7 ms, fastest 50.4, slowest 63.9)
+Metal: Apple M1 Pro kernels compiled in 65.34ms
+Metal: model file mapped in 1 view(s) in 310.79µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.54 GiB (prompt chunk 512: 0.29 GiB), context 278
+generation: 128 tokens after a prompt of 22 in 6.84 s = 18.71 tok/s (per token: median 53.2 ms, fastest 50.9, slowest 61.5)
+Metal: Apple M1 Pro kernels compiled in 59.03ms
+Metal: model file mapped in 1 view(s) in 548.67µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.54 GiB (prompt chunk 512: 0.29 GiB), context 278
+generation: 128 tokens after a prompt of 22 in 6.83 s = 18.73 tok/s (per token: median 52.9 ms, fastest 50.8, slowest 70.3)

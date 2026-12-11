@@ -4,14 +4,6 @@
 
 use super::*;
 
-/// Smallest prefill chunk: the engine picks its chunk (`Engine::pt`) at startup between PT and PT_MAX, the largest
-/// that fits next to the weights and the KV cache. The SWA ring buffers hold n_swa + pt positions.
-pub const PT: usize = 512;
-/// Largest prefill chunk: more tokens per chunk means each expert's weights are expanded for more tokens
-/// (about 1.17x faster prompts at 2048 than at 512, for about 1.3 GB more VRAM). InklingEngine reads prompts in
-/// 2048-token chunks too (crates/inkling-engine/src/prefill.rs, MIT).
-pub const PT_MAX: usize = 2048;
-
 pub struct PBufs {
     tok: u64,
     cur: u64,
