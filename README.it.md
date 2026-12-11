@@ -187,7 +187,7 @@ sullo stesso PC con gli stessi file. Le richieste sono in [K/requests](docs/meas
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti che scrivono codice e
   Claude Code;
 - funziona sui **Mac con chip Apple** (M1 e successivi): su un M1 Pro con 16 GB, in modalità ultra-veloce, legge il
-  prompt a 98,3 token/s, scrive 18,6 token/s e tiene 74.752 token di contesto ([macOS](#macos-apple-silicon)).
+  prompt a 99,2 token/s, scrive 18,7 token/s e tiene 74.752 token di contesto ([macOS](#macos-apple-silicon)).
 
 ## Indice
 
@@ -387,11 +387,11 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 | cosa | risultato |
 |---|---|
-| lettura del prompt, 2.000 token | 98,3 token/s |
-| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 18,6 token/s |
+| lettura del prompt, 2.000 token | 99,2 token/s |
+| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 18,7 token/s |
 | contesto con `--ctx-ultra-fast auto` | 74.752 token |
-| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0034 |
-| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | 3,8823 / 3,8872 |
+| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0032 |
+| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | 3,8823 / 3,8796 |
 
 I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model F` (ogni kernel contro la CPU),
 `metal-gen --model F --tokens N` (velocità di scrittura; con `INKWELL_METAL_PROFILE=1` il tempo di ogni kernel),
@@ -723,6 +723,7 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
 | `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 512 token (predefinito 512) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (lento: si aspetta ogni kernel) |
+| `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
 | altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
 | `INKWELL_CTX` | contesto del comando `bench` |
 | `INKWELL_SKIP=k1,k2` | salta questi kernel (misure per ablazione: i risultati diventano spazzatura) |

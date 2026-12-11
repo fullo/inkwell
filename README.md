@@ -178,7 +178,7 @@ PC with the same files. The requests are in [K/requests](docs/measurements/2026-
 - has an ultra-fast mode that uses 11.1 GiB of VRAM with 32K tokens, meant for 12 GB cards (not tested on one);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code;
 - runs on **Macs with Apple chips** (M1 and newer): on an M1 Pro with 16 GB, in ultra-fast mode, it reads prompts at
-  98.3 tokens/s, writes 18.6 tokens/s and keeps 74,752 tokens of context ([macOS](#macos-apple-silicon)).
+  99.2 tokens/s, writes 18.7 tokens/s and keeps 74,752 tokens of context ([macOS](#macos-apple-silicon)).
 
 ## Contents
 
@@ -373,11 +373,11 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 | what | result |
 |---|---|
-| prompt reading, 2,000 tokens | 98.3 tokens/s |
-| writing, 128 tokens after a short prompt, median of three runs | 18.6 tokens/s |
+| prompt reading, 2,000 tokens | 99.2 tokens/s |
+| writing, 128 tokens after a short prompt, median of three runs | 18.7 tokens/s |
 | context with `--ctx-ultra-fast auto` | 74,752 tokens |
-| same most likely token as the CPU reference | 13 of 13 positions, logits within 0.0034 |
-| perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time | 3.8823 / 3.8872 |
+| same most likely token as the CPU reference | 13 of 13 positions, logits within 0.0032 |
+| perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time | 3.8823 / 3.8796 |
 
 The Mac-only commands behind these numbers: `inkwell metal-test --model F` (every kernel against the CPU),
 `metal-gen --model F --tokens N` (writing speed; with `INKWELL_METAL_PROFILE=1` the time of every kernel),
@@ -702,6 +702,7 @@ On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
 | `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 512 tokens (default 512) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slow: every kernel is waited for) |
+| `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
 | other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
 | `INKWELL_CTX` | context of the `bench` command |
 | `INKWELL_SKIP=k1,k2` | skip these kernels (timing ablations: results become garbage) |
