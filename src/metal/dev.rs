@@ -201,6 +201,17 @@ pub struct Batch {
 
 impl Batch {
     /// Send the batch to the GPU and wait for it.
+    /// Send, wait, and return the GPU time of the batch (profiling).
+    pub fn wait_timed(self) -> Result<f64> {
+        self.enc.endEncoding();
+        self.cb.commit();
+        self.cb.waitUntilCompleted();
+        if let Some(e) = self.cb.error() {
+            bail!("Metal command buffer failed: {}", e.localizedDescription());
+        }
+        Ok(self.cb.GPUEndTime() - self.cb.GPUStartTime())
+    }
+
     pub fn wait(self) -> Result<()> {
         self.enc.endEncoding();
         self.cb.commit();

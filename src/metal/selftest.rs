@@ -321,6 +321,19 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
     if nan > 0 || am(&la) != am(&lb) || !(kl <= 1e-3) {
         bail!("chunked prompt reading differs from the one-token path");
     }
-    // a longer prompt, chunks only, for the speed
+    if std::env::var_os("INKWELL_METAL_PROFILE").is_some() {
+        // the same prompt in chunks again, every kernel timed on the GPU
+        e.reset()?;
+        e.prof_start()?;
+        let t0 = std::time::Instant::now();
+        e.prefill(&ids)?;
+        let wall = t0.elapsed().as_secs_f64();
+        let v = e.prof_take();
+        let total: f64 = v.iter().map(|x| x.2).sum();
+        println!("profile of the chunked prompt ({n} tokens): GPU {total:.2} s in {} kernels, wall {wall:.2} s", v.iter().map(|x| x.1).sum::<usize>());
+        for (k, cnt, t) in v.iter().take(30) {
+            println!("  {:>6.1}%  {t:>7.3} s  {cnt:>6}x  {k}", 100.0 * t / total);
+        }
+    }
     Ok(())
 }

@@ -178,6 +178,8 @@ pub struct Engine {
     b: Bufs,
     /// activations of a prompt chunk (own buffer, see prefill.rs)
     pb: PBufs,
+    /// INKWELL profile of the kernels: name -> (launches, GPU seconds), when on (each kernel waited for)
+    prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -435,6 +437,7 @@ impl Engine {
             slots,
             b,
             pb,
+            prof: RefCell::new(None),
             hist_all,
             hist_bytes,
             snaps,
@@ -466,11 +469,44 @@ impl Engine {
     }
 
     fn launch(&self, name: &str, grid: (u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
-        let mut cur = self.batch.borrow_mut();
-        if cur.is_none() {
-            *cur = Some(self.dev.batch()?);
+        {
+            let mut cur = self.batch.borrow_mut();
+            if cur.is_none() {
+                *cur = Some(self.dev.batch()?);
+            }
+            self.dev.launch(cur.as_ref().unwrap(), name, (grid.0, grid.1, 1), block, smem, args)?;
         }
-        self.dev.launch(cur.as_ref().unwrap(), name, (grid.0, grid.1, 1), block, smem, args)
+        self.prof_mark(name)
+    }
+
+    /// With the profile on: wait for the kernel just queued (and anything before it) and add its GPU time.
+    fn prof_mark(&self, key: &str) -> Result<()> {
+        if self.prof.borrow().is_none() {
+            return Ok(());
+        }
+        let Some(b) = self.batch.borrow_mut().take() else { return Ok(()) };
+        let dt = b.wait_timed()?;
+        if let Some(m) = self.prof.borrow_mut().as_mut() {
+            let e = m.entry(key.to_string()).or_insert((0, 0.0));
+            e.0 += 1;
+            e.1 += dt;
+        }
+        Ok(())
+    }
+
+    /// Start collecting the GPU time of every kernel (each kernel then runs alone: slower, for measuring only).
+    pub fn prof_start(&self) -> Result<()> {
+        self.sync()?;
+        *self.prof.borrow_mut() = Some(std::collections::HashMap::new());
+        Ok(())
+    }
+
+    /// Stop and return (name, launches, GPU seconds), the costliest first.
+    pub fn prof_take(&self) -> Vec<(String, usize, f64)> {
+        let m = self.prof.borrow_mut().take().unwrap_or_default();
+        let mut v: Vec<_> = m.into_iter().map(|(k, (n, t))| (k, n, t)).collect();
+        v.sort_by(|a, b| b.2.total_cmp(&a.2));
+        v
     }
 
     // ---------------------------------------------------------------------------------------------------

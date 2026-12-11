@@ -117,12 +117,15 @@ fn gemm_name(t: GgmlType) -> Option<String> {
 }
 
 impl Engine {
-    fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A]) -> Result<()> {
-        let mut cur = self.batch.borrow_mut();
-        if cur.is_none() {
-            *cur = Some(self.dev.batch()?);
+    fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A], key: &str) -> Result<()> {
+        {
+            let mut cur = self.batch.borrow_mut();
+            if cur.is_none() {
+                *cur = Some(self.dev.batch()?);
+            }
+            self.dev.launch(cur.as_ref().unwrap(), name, grid, block, 0, args)?;
         }
-        self.dev.launch(cur.as_ref().unwrap(), name, grid, block, 0, args)
+        self.prof_mark(key)
     }
 
     /// Y[a] = W[mat] . X[a / x_div] for n activation rows; `grouped`: the rows are the expert assignments of
@@ -175,6 +178,7 @@ impl Engine {
                 A::P(alist),
                 A::P(off),
             ],
+            &format!("{name} {} {}x{}", if grouped { "experts" } else { "dense" }, w.rows, w.cols),
         )
     }
 
