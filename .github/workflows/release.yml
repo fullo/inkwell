@@ -1,6 +1,6 @@
 name: release
 
-# Builds Windows and Linux binaries and attaches them to a GitHub release.
+# Builds Windows, Linux (CUDA) and macOS (Apple Silicon, Metal) binaries and attaches them to a GitHub release.
 # Runs on a pushed tag like v0.1.0, or by hand from the Actions tab (builds only, no release).
 on:
   push:
@@ -11,9 +11,6 @@ permissions:
   contents: write
 
 env:
-  # portable binaries: any x86-64 CPU with AVX2 (Haswell / Zen 1 and newer), instead of the
-  # target-cpu=znver2 of .cargo/config.toml
-  RUSTFLAGS: -C target-cpu=x86-64-v3
   CARGO_TERM_COLOR: always
   # no debug info in the published binaries (Cargo.toml keeps it for local profiling)
   CARGO_PROFILE_RELEASE_DEBUG: "0"
@@ -24,13 +21,24 @@ jobs:
     strategy:
       matrix:
         include:
+          # x86-64: portable binaries for any CPU with AVX2 (Haswell / Zen 1 and newer), instead of the
+          # target-cpu=znver2 of .cargo/config.toml
           - os: windows-latest
             target: x86_64-pc-windows-msvc
             exe: inkwell.exe
+            rustflags: -C target-cpu=x86-64-v3
           - os: ubuntu-22.04
             target: x86_64-unknown-linux-gnu
             exe: inkwell
+            rustflags: -C target-cpu=x86-64-v3
+          # Apple Silicon (M1 and newer): the Metal engine, kernels compiled at startup by the system
+          - os: macos-14
+            target: aarch64-apple-darwin
+            exe: inkwell
+            rustflags: ""
     runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
     steps:
       - uses: actions/checkout@v5
       - name: Rust toolchain
@@ -72,4 +80,4 @@ jobs:
         run: |
           cd dist && sha256sum * > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" * --repo "$GITHUB_REPOSITORY" --title "Inkwell $GITHUB_REF_NAME" \
-            --notes "Binaries for Windows and Linux (x86-64 with AVX2, NVIDIA RTX 50 series). See the README for the runtime requirements: an NVIDIA driver with CUDA 13 support and the NVRTC 13 library; no CUDA toolkit is needed."
+            --notes "Binaries for Windows and Linux (x86-64 with AVX2, NVIDIA RTX 50 series) and macOS (Apple Silicon, Metal 3). See the README for the runtime requirements: on Windows and Linux an NVIDIA driver with CUDA 13 support and the NVRTC 13 library, no CUDA toolkit; on macOS nothing to install (no Xcode)."
