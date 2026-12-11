@@ -566,8 +566,12 @@ impl Engine {
     fn gemv(&self, w: &GT, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
         let name = gemv_name(w.ty).with_context(|| format!("no gemv for {:?}", w.ty))?;
         let groups = w.cols / 8;
-        // rows <= 256: q8_0 384x2304 measured 35% slower in gemvs than in the regular GEMV, f32 64x4608 44% faster
-        if (w.rows <= 256 || groups < 32) && std::env::var_os("INKWELL_METAL_NO_GEMVS").is_none() {
+        // rows <= 256: q8_0 384x2304 measured 35% slower in gemvs than in the regular GEMV, f32 64x4608 44% faster.
+        // Off by default: 2.4% faster writing on the M1 Pro, but its other order of the sums moved the perplexity of
+        // the one-token path from 3.8796 to 3.8872 (4,000 tokens of docs/storia.md). INKWELL_METAL_GEMVS=1 turns it on.
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        let on = *ON.get_or_init(|| std::env::var_os("INKWELL_METAL_GEMVS").is_some());
+        if on && (w.rows <= 256 || groups < 32) {
             // short or narrow matrix: several threads per row (gemvs_*)
             let tpr = groups.next_power_of_two().clamp(1, 256);
             let rpt = 256 / tpr;
