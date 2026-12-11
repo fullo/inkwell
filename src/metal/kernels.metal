@@ -276,7 +276,10 @@ struct GemvArgs {
     int rpc;
 };
 
-template <int T>
+// R rows per simdgroup at a time: a lane reads its 8 inputs from threadgroup memory once for R rows (the input
+// was read again for every row, 4 bytes of threadgroup memory per weight against a quarter of a byte of a 2-bit
+// weight). Every row still sums its groups in the same order, lane by lane, then simd_sum: the same results.
+template <int T, int R>
 inline void gemv_impl(constant GemvArgs& a, threadgroup float* xs, threadgroup u64* s64, threadgroup u32* s32,
                       threadgroup u8* ssg, uint2 bid, uint tid, uint nt, uint lane, uint warp, uint nw) {
     int slot = bid.y;
@@ -293,31 +296,43 @@ inline void gemv_impl(constant GemvArgs& a, threadgroup float* xs, threadgroup u
     int G = a.cols >> 3;
     int r_end = min(a.rows, (int)(bid.x + 1) * a.rpc);
     device const u8* base = expert_w(a.W, a.mat_stride, mat);
-    for (int r = bid.x * a.rpc + warp; r < r_end; r += nw) {
-        device const u8* rowp = base + (long)r * a.row_bytes;
-        float acc = 0.0f;
+    for (int r0 = bid.x * a.rpc + warp * R; r0 < r_end; r0 += nw * R) {
+        device const u8* rowp[R];
+        float acc[R];
+        for (int k = 0; k < R; ++k) {
+            rowp[k] = base + (long)min(r0 + k, r_end - 1) * a.row_bytes;
+            acc[k] = 0.0f;
+        }
         for (int g = lane; g < G; g += 32) {
-            float v[8];
-            deq8<T>(rowp, g, v, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
             threadgroup const float4* xp = (threadgroup const float4*)(xs + g * 8);
             float4 p = xp[0], c = xp[1];
-            acc += v[0] * p.x + v[1] * p.y + v[2] * p.z + v[3] * p.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
+            for (int k = 0; k < R; ++k) {
+                float v[8];
+                deq8<T>(rowp[k], g, v, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
+                acc[k] += v[0] * p.x + v[1] * p.y + v[2] * p.z + v[3] * p.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
+            }
         }
-        acc = simd_sum(acc);
-        if (lane == 0) a.y[(long)slot * a.y_stride + r] = acc;
+        for (int k = 0; k < R; ++k) {
+            float t = simd_sum(acc[k]);
+            if (lane == 0 && r0 + k < r_end) a.y[(long)slot * a.y_stride + r0 + k] = t;
+        }
     }
 }
 
-#define GEMV_KERNEL(NAME, T)                                                                                   \
+#define GEMV_KERNEL_R(NAME, T, R)                                                                              \
     kernel void NAME(constant GemvArgs& a [[buffer(0)]], threadgroup float* xs [[threadgroup(0)]],             \
                      uint2 bid [[threadgroup_position_in_grid]], uint2 tid [[thread_position_in_threadgroup]], \
                      uint2 nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],            \
                      uint warp [[simdgroup_index_in_threadgroup]], uint nw [[simdgroups_per_threadgroup]]) {   \
-        threadgroup u64 s64[n64(T)];                                                                     \
-        threadgroup u32 s32[n32(T)];                                                                     \
-        threadgroup u8 ssg[nsg(T)];                                                                      \
-        gemv_impl<T>(a, xs, s64, s32, ssg, bid, tid.x, nt.x, lane, warp, nw);                                      \
+        threadgroup u64 s64[n64(T)];                                                                           \
+        threadgroup u32 s32[n32(T)];                                                                           \
+        threadgroup u8 ssg[nsg(T)];                                                                            \
+        gemv_impl<T, R>(a, xs, s64, s32, ssg, bid, tid.x, nt.x, lane, warp, nw);                               \
     }
+#define GEMV_KERNEL(NAME, T)          \
+    GEMV_KERNEL_R(NAME, T, 1)         \
+    GEMV_KERNEL_R(NAME##_r2, T, 2)    \
+    GEMV_KERNEL_R(NAME##_r4, T, 4)
 GEMV_KERNEL(gemv_f32, T_F32)
 GEMV_KERNEL(gemv_f16, T_F16)
 GEMV_KERNEL(gemv_bf16, T_BF16)
@@ -476,32 +491,66 @@ struct MixArgs {
     int n;
 };
 
+// One pass over the states: every thread keeps the partial sums of all the norms and all the dot products (the
+// same terms in the same order as one block_sum after another), then one reduction for all of them: 2 barriers
+// in place of 2 per sum (up to 40 sums, one after the other, in a single threadgroup).
 kernel void mix(constant MixArgs& a [[buffer(0)]], TG_ARGS) {
-    threadgroup float red[32];
+    threadgroup float red[(MIX_MAXS + 4 * MIX_MAXS) * 32];
     threadgroup float inv[MIX_MAXS];
     threadgroup float sc[MIX_MAXS * 4];
     int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
-    int n = a.n, S = a.nb + 1;
+    int n = a.n, S = a.nb + 1, NQ = a.nq;
     device const float* st[MIX_MAXS];
+    for (int s = 0; s < MIX_MAXS; ++s) st[s] = a.cur;
     for (int s = 0; s < a.nb; ++s) st[s] = a.pool + (long)idx[s] * n;
     st[a.nb] = a.cur;
-    for (int s = 0; s < S; ++s) {
-        float ss = 0.0f;
-        for (int i = tid; i < n; i += nt) ss += st[s][i] * st[s][i];
-        ss = block_sum(ss, red, lane, sg, nsg);
-        if (tid == 0) inv[s] = rsqrt(ss / n + 1e-6f);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+    float ss[MIX_MAXS], dt[4][MIX_MAXS];
+    for (int s = 0; s < MIX_MAXS; ++s) {
+        ss[s] = 0.0f;
+        for (int q = 0; q < 4; ++q) dt[q][s] = 0.0f;
     }
-    float scale = rsqrt((float)n);
-    for (int q = 0; q < a.nq; ++q) {
-        for (int s = 0; s < S; ++s) {
-            float dot = 0.0f;
-            for (int i = tid; i < n; i += nt) dot += st[s][i] * a.queries[q * n + i];
-            dot = block_sum(dot, red, lane, sg, nsg);
-            if (tid == 0) sc[q * MIX_MAXS + s] = dot * inv[s] * scale;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < n; i += nt) {
+        float qv[4];
+        for (int q = 0; q < 4; ++q) qv[q] = q < NQ ? a.queries[q * n + i] : 0.0f;
+        for (int s = 0; s < MIX_MAXS; ++s) {
+            if (s < S) {
+                float x = st[s][i];
+                ss[s] += x * x;
+                for (int q = 0; q < 4; ++q) dt[q][s] += x * qv[q];
+            }
         }
     }
+    // the reduction of block_sum, for every value at once: simd_sum, one partial per simdgroup, simd_sum of those
+    for (int s = 0; s < MIX_MAXS; ++s) {
+        if (s < S) {
+            float v = simd_sum(ss[s]);
+            if (lane == 0) red[s * 32 + sg] = v;
+            for (int q = 0; q < 4; ++q) {
+                if (q < NQ) {
+                    float w = simd_sum(dt[q][s]);
+                    if (lane == 0) red[(MIX_MAXS + q * MIX_MAXS + s) * 32 + sg] = w;
+                }
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (sg == 0) {
+        float scale = rsqrt((float)n);
+        for (int s = 0; s < MIX_MAXS; ++s) {
+            if (s < S) {
+                float t = simd_sum(lane < nsg ? red[s * 32 + lane] : 0.0f);
+                float iv = rsqrt(t / n + 1e-6f);
+                if (lane == 0) inv[s] = iv;
+                for (int q = 0; q < 4; ++q) {
+                    if (q < NQ) {
+                        float d = simd_sum(lane < nsg ? red[(MIX_MAXS + q * MIX_MAXS + s) * 32 + lane] : 0.0f);
+                        if (lane == 0) sc[q * MIX_MAXS + s] = d * iv * scale;
+                    }
+                }
+            }
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0) {
         for (int q = 0; q < a.nq; ++q) {
             float m = -1e30f;

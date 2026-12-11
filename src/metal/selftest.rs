@@ -179,6 +179,21 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::P(0), A::P(xa), A::I(cols as i32), A::P(ya), A::I(rows as i32), A::I(rows as i32), A::I(cols as i32), A::I(rpc as i32)],
         )?;
         let y1 = read_f32(&yb, rows);
+        // the variants with 2 and 4 rows per simdgroup at once (INKWELL_METAL_GEMV_R): every row sums in the same
+        // order, so the same bits as the one-row GEMV
+        for suffix in ["_r2", "_r4"] {
+            dev.run(
+                &format!("{}{suffix}", gemv_name(t.ty).unwrap()),
+                (rows.div_ceil(rpc) as u32, 1, 1),
+                256,
+                (cols * 4) as u32,
+                &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::P(0), A::P(xa), A::I(cols as i32), A::P(ya), A::I(rows as i32), A::I(rows as i32), A::I(cols as i32), A::I(rpc as i32)],
+            )?;
+            let yr = read_f32(&yb, rows);
+            if yr.iter().zip(&y1).any(|(a, b)| a.to_bits() != b.to_bits()) {
+                bail!("gemv{suffix} {ty} differs from the one-row GEMV");
+            }
+        }
         // the variant for short or narrow matrices (gemvs_*), with the engine's threads per row
         let tpr = (cols / 8).next_power_of_two().clamp(1, 256);
         dev.run(
