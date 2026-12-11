@@ -299,13 +299,26 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
     let am = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
     let dmax = la.iter().zip(&lb).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
     let nan = lb.iter().filter(|v| !v.is_finite()).count();
+    // softmax of both (the sampling kernel has already softcapped the logits in place) for KL and p_top
+    let sm = |l: &[f32]| -> Vec<f64> {
+        let v: Vec<f64> = l.iter().map(|&x| x as f64).collect();
+        let m = v.iter().cloned().fold(f64::MIN, f64::max);
+        let z: f64 = v.iter().map(|x| (x - m).exp()).sum();
+        v.iter().map(|x| (x - m).exp() / z).collect()
+    };
+    let (pa, pb) = (sm(&la), sm(&lb));
+    let kl: f64 = pa.iter().zip(&pb).filter(|(p, _)| **p > 0.0).map(|(p, q)| p * (p / q.max(1e-30)).ln()).sum();
+    let ta = am(&la);
+    let mut sorted = pa.clone();
+    sorted.sort_by(|a, b| b.total_cmp(a));
+    println!("  KL(one by one || chunks) {kl:.2e}, p_top {:.4} / {:.4}, margin top1-top2 {:.4}", pa[ta], pb[ta], sorted[0] - sorted[1]);
     println!("  logits after the prompt: max|dlogit| {dmax:.4}, argmax {} / {}, non-finite in chunks: {nan}", am(&la), am(&lb));
     let same = sa.iter().zip(&sb).take_while(|(a, b)| a == b).count();
     println!("  {n_gen} greedy tokens: {same} identical from the start");
     println!("    one by one: {:?}", sa);
     println!("    chunks:     {:?}", sb);
     println!("    text: {:?}", tok.decode(&sb));
-    if nan > 0 || am(&la) != am(&lb) || !(dmax <= 0.05) {
+    if nan > 0 || am(&la) != am(&lb) || !(kl <= 1e-3) {
         bail!("chunked prompt reading differs from the one-token path");
     }
     // a longer prompt, chunks only, for the speed

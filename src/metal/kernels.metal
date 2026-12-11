@@ -1231,3 +1231,12 @@ GEMM_KERNEL(gemm_nvfp4, T_NVFP4)
 GEMM_KERNEL(gemm_q2_0, T_Q2_0)
 GEMM_KERNEL(gemm_iq1_s, T_IQ1_S)
 GEMM_KERNEL(gemm_iq4_xs, T_IQ4_XS)
+
+// out[a][i] = x[a / rep][i] (the input of every expert assignment, for the GEMV fallback of the experts)
+struct RepeatArgs { device const float* x; device float* out; int n; int rep; int rows; };
+kernel void rows_repeat(constant RepeatArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
+                        uint2 tid [[thread_position_in_threadgroup]], uint2 nt [[threads_per_threadgroup]]) {
+    int r = bid.y, i = bid.x * nt.x + tid.x;
+    if (r >= a.rows || i >= a.n) return;
+    a.out[(long)r * a.n + i] = a.x[(long)(r / a.rep) * a.n + i];
+}

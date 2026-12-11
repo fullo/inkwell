@@ -128,11 +128,27 @@ impl Engine {
     fn gemm(&self, w: &GT, x: u64, x_div: usize, y: u64, n: usize, grouped: bool) -> Result<()> {
         let p = &self.pb;
         if w.cols % 32 != 0 || std::env::var_os("INKWELL_METAL_NO_GEMM").is_some() {
-            if grouped {
-                bail!("expert matrix with {} columns: no Metal GEMM", w.cols);
+            // one GEMV per row of activations (each weight row read n times): the arithmetic of the one-token
+            // path, for the checks
+            if !grouped {
+                return self.gemv(w, 0, x, w.cols, y, w.rows, n);
             }
-            // one GEMV per row of activations (each weight row read n times)
-            return self.gemv(w, 0, x, w.cols, y, w.rows, n);
+            let mut xs = x;
+            if x_div > 1 {
+                // the experts' input row of every assignment: dy is free until the down projection writes it
+                if x_div * w.cols > self.cfg.n_embd * self.cfg.n_expert_used {
+                    bail!("expert input too large for the GEMV fallback");
+                }
+                self.launch(
+                    "rows_repeat",
+                    (w.cols.div_ceil(256) as u32, n as u32),
+                    256,
+                    0,
+                    &[A::P(x), A::P(p.dy), A::I(w.cols as i32), A::I(x_div as i32), A::I(n as i32)],
+                )?;
+                xs = p.dy;
+            }
+            return self.gemv(w, p.ids, xs, w.cols, y, w.rows, n);
         }
         let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
         let (gz, alist, off, ny) = if grouped {
