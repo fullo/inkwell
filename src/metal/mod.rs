@@ -16,7 +16,51 @@ use anyhow::{Result, bail};
 pub use crate::shared::{KvMode, PT, PT_MAX, forced_chunk};
 use dev::{Buf, Dev, PAGE};
 
-pub const KERNELS: &str = include_str!("kernels.metal");
+const KERNELS: &str = include_str!("kernels.metal");
+
+/// The MSL source: the kernels with the lookup tables of src/tables.rs inserted after the type names.
+pub fn source() -> String {
+    fn arr<T: std::fmt::Display>(name: &str, ty: &str, v: &[T]) -> String {
+        let body: Vec<String> = v.iter().map(|x| x.to_string()).collect();
+        format!("constant {ty} {name}[{}] = {{{}}};\n", v.len(), body.join(","))
+    }
+    use crate::tables::*;
+    let hex = |v: &[u64]| v.iter().map(|x| format!("0x{x:x}ul")).collect::<Vec<_>>();
+    let mut t = String::new();
+    t += &arr("KSIGNS_IQ2XS", "uchar", &KSIGNS_IQ2XS);
+    t += &arr("IQ2XXS_GRID", "ulong", &hex(&IQ2XXS_GRID));
+    t += &arr("IQ2XS_GRID", "ulong", &hex(&IQ2XS_GRID));
+    t += &arr("IQ2S_GRID", "ulong", &hex(&IQ2S_GRID));
+    t += &arr("IQ3XXS_GRID", "uint", &IQ3XXS_GRID);
+    t += &arr("KVALUES_IQ4NL", "char", &KVALUES_IQ4NL);
+    t += &arr("KVALUES_FP4", "char", &KVALUES_FP4);
+    t += &arr("IQ1S_GRID", "ulong", &hex(&IQ1S_GRID));
+    KERNELS.replacen("// @TABLES@", &t, 1)
+}
+
+/// The MSL kernel name of the GEMV for a weight type.
+pub fn gemv_name(t: crate::gguf::GgmlType) -> Option<&'static str> {
+    use crate::gguf::GgmlType::*;
+    Some(match t {
+        F32 => "gemv_f32",
+        F16 => "gemv_f16",
+        BF16 => "gemv_bf16",
+        Q8_0 => "gemv_q8_0",
+        Q4_K => "gemv_q4_k",
+        Q5_K => "gemv_q5_k",
+        Q6_K => "gemv_q6_k",
+        IQ2_XXS => "gemv_iq2_xxs",
+        IQ2_XS => "gemv_iq2_xs",
+        IQ2_S => "gemv_iq2_s",
+        IQ3_XXS => "gemv_iq3_xxs",
+        IQ4_NL => "gemv_iq4_nl",
+        NVFP4 => "gemv_nvfp4",
+        Q2_0 => "gemv_q2_0",
+        IQ1_S => "gemv_iq1_s",
+        IQ4_XS => "gemv_iq4_xs",
+        Other(_) => return None,
+    })
+}
 
 /// KV cache on disk: the file format is shared (crate::kvfile); the engine side comes with the engine.
 pub mod kvdisk {

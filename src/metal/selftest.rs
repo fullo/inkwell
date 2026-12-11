@@ -8,7 +8,7 @@
 //!     with a norm weight read from it.
 
 use super::dev::{A, Dev};
-use super::{KERNELS, Weights};
+use super::{Weights, gemv_name, source};
 use crate::gguf::{GgmlType, Gguf};
 use anyhow::{Result, bail};
 
@@ -69,7 +69,7 @@ fn check_rms(dev: &Dev, w: Option<(u64, Vec<f32>)>, n: usize, rows: usize, label
 
 pub fn run(g: Option<&'static Gguf>) -> Result<()> {
     let t0 = std::time::Instant::now();
-    let dev = Dev::new(KERNELS, false)?;
+    let dev = Dev::new(&source(), false)?;
     let i = dev.info();
     let gb = |b: f64| b / 1e9;
     println!("1. device: {}", i.name);
@@ -139,11 +139,59 @@ pub fn run(g: Option<&'static Gguf>) -> Result<()> {
             checked += 1;
         }
         println!("   {checked} tensors: first and last 256 bytes read by the GPU equal the file");
+        gemv_checks(&dev, g, &w)?;
     } else {
         println!("5. no model given (--model FILE): file mapping not checked");
     }
     let i = dev.info();
     println!("memory allocated on the GPU by this test: {:.2} GB", gb(i.allocated as f64));
     println!("all checks passed in {:.1} s", t0.elapsed().as_secs_f64());
+    Ok(())
+}
+
+/// 6. GEMV of every weight type in the file: for one tensor per type, the first rows (of the first matrix, for
+/// expert tensors) times a random vector, against the CPU dequantization of quant.rs.
+fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
+    use std::collections::BTreeMap;
+    let mut by_type: BTreeMap<String, &crate::gguf::TensorInfo> = BTreeMap::new();
+    for t in g.tensors.values() {
+        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 256 == 0 {
+            by_type.entry(format!("{:?}", t.ty)).or_insert(t);
+        }
+    }
+    println!("6. GEMV against the CPU dequantization (quant.rs), one tensor per type");
+    for (ty, t) in by_type {
+        let cols = t.dims[0] as usize;
+        let rows = (t.dims[1] as usize).min(256);
+        let rb = crate::quant::row_bytes(t.ty, cols);
+        let mut r = Rng(0x2545f4914f6cdd1d);
+        let x: Vec<f32> = (0..cols).map(|_| r.f()).collect();
+        let (xb, xa) = dev.alloc(4 * cols)?;
+        let (yb, ya) = dev.alloc(4 * rows)?;
+        write_f32(&xb, &x);
+        let rpc = 8;
+        dev.run(
+            gemv_name(t.ty).unwrap(),
+            (rows.div_ceil(rpc) as u32, 1, 1),
+            256,
+            (cols * 4) as u32,
+            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::P(0), A::P(xa), A::I(cols as i32), A::P(ya), A::I(rows as i32), A::I(rows as i32), A::I(cols as i32), A::I(rpc as i32)],
+        )?;
+        let y = read_f32(&yb, rows);
+        let data = g.data(t);
+        let mut row = vec![0f32; cols];
+        let (mut worst, mut scale) = (0f32, 0f32);
+        for k in 0..rows {
+            crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
+            let c: f64 = row.iter().zip(&x).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+            worst = worst.max((y[k] - c as f32).abs());
+            scale = scale.max((c as f32).abs());
+        }
+        let rel = worst / scale.max(1e-6);
+        println!("   {ty:>8} {:<34} {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output)", t.name);
+        if !(rel < 1e-4) {
+            bail!("GEMV {ty} differs from the CPU");
+        }
+    }
     Ok(())
 }
