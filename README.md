@@ -16,6 +16,11 @@ with the raw output, the exact commands and the state of the GPU during the run:
 [how](docs/benchmark.md#reproducing). Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
+**On a Mac.** Inkwell 0.7.1 adds an engine for Macs with Apple chips (Metal); the CUDA engine is the same code as in
+0.7.0, so the numbers above still hold for it. The Mac numbers were measured with **Inkwell v0.7.1** on an M1 Pro with
+16 GB: [docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md). No other engine
+was measured on a Mac yet, so this README compares nothing there.
+
 ## Why Inkwell exists
 
 Local models are good enough to work on real material: a 300-page book for a course, the sources of an
@@ -171,12 +176,15 @@ PC with the same files. The requests are in [K/requests](docs/measurements/2026-
 - has a precise mode at 97.34% same top-1 token and +0.0015 nats per token against the 8-bit reference (16-bit
   memory; 97.21% and +0.0018 with mixed memory);
 - has an ultra-fast mode that uses 11.1 GiB of VRAM with 32K tokens, meant for 12 GB cards (not tested on one);
-- speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code.
+- speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code;
+- runs on **Macs with Apple chips** (M1 and newer): on an M1 Pro with 16 GB, in ultra-fast mode, it reads prompts at
+  MAC_PREFILL tokens/s, writes MAC_GEN tokens/s and keeps MAC_CTX tokens of context ([macOS](#macos-apple-silicon)).
 
 ## Contents
 
 - [Recommended setup](#recommended-setup) (start here if you are not a developer)
 - [Installation](#installation)
+- [macOS (Apple Silicon)](#macos-apple-silicon)
 - [Troubleshooting](#troubleshooting)
 - [Connecting apps](#connecting-apps): web chat, OpenAI and Ollama clients, Claude Code, pi, Unsloth Studio
 - [Models](#models)
@@ -220,6 +228,8 @@ default, so you do not need to type any option.
 4. Open `http://127.0.0.1:8085` in your browser and start chatting.
 
 To stop it, press `Ctrl+C` in the PowerShell window.
+
+On a Mac, follow [macOS (Apple Silicon)](#macos-apple-silicon) instead.
 
 ## Installation
 
@@ -307,6 +317,72 @@ $body = @{ model = "inkling-2-mini"; max_tokens = 300; reasoning_effort = "low";
 ```
 
 The answer comes back in `content`, the reasoning in `reasoning_content`. Then [connect your apps](#connecting-apps).
+
+## macOS (Apple Silicon)
+
+On a Mac, Inkwell runs on the graphics part of the Apple chip through Metal. The program, the options and the APIs
+are the same as on Windows; underneath is a second engine written for Metal (`src/metal/`), checked against the same
+CPU reference as the CUDA one.
+
+**Requirements**
+
+- A Mac with an Apple chip, M1 or newer (the engine needs Metal 3). Intel Macs are not supported.
+- Nothing to install: no Xcode, no developer tools. macOS compiles the kernels when Inkwell starts.
+- Memory: on a Mac the graphics part shares the memory with the rest of the system, and macOS lets it use only part
+  of it (on the M1 Pro with 16 GB: 12.71 GB, the value macOS reports as `recommendedMaxWorkingSetSize`). With 16 GB
+  only the ultra-fast model fits (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8.5 GB). The fast model (11.7 GB) needs a Mac
+  with more memory and **has not been tested on a Mac yet**; the precise model has not been tested either.
+
+**1. Get the program.** Download `inkwell-v<version>-aarch64-apple-darwin.tar.gz` from
+[Releases](https://github.com/fullo/inkwell/releases) and unpack it. The binary is not signed by Apple, so macOS
+blocks a downloaded copy; remove the download mark once, in the unpacked folder:
+
+```bash
+xattr -d com.apple.quarantine inkwell
+```
+
+Or build it (Rust 1.85 or newer; the Command Line Tools are enough): `cargo build --release`.
+
+**2. Download the model** into a `models` folder next to where you start Inkwell:
+
+```bash
+hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-dir models
+```
+
+**3. Start the server** with the largest context that fits:
+
+```bash
+./inkwell serve --ctx-ultra-fast auto
+```
+
+On the M1 Pro with 16 GB that is MAC_CTX tokens. Then open `http://127.0.0.1:8085`, or check it with `curl`:
+
+```bash
+curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
+  -d '{"model":"inkling-2-mini","max_tokens":300,"reasoning_effort":"low","messages":[{"role":"user","content":"Say hello in three words."}]}'
+```
+
+**What differs from the CUDA engine**
+
+- The memory of the context (KV cache) is kept at 16 bits: `--kv q8`, `q4` and `mix` are accepted and replaced by
+  `f16`, with a message. So a Mac keeps fewer tokens than the same memory would hold with compression.
+- The prompt is read in chunks of 512 tokens (`INKWELL_METAL_PT` changes it, from 16 to 512).
+
+**Measured on an M1 Pro with 16 GB** (14-core GPU, macOS 27.2.1, Inkwell v0.7.1, ultra-fast model `UD-IQ2_XXS`;
+[raw data and commands](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
+
+| what | result |
+|---|---|
+| prompt reading, 2,000 tokens | MAC_PREFILL tokens/s |
+| writing, 128 tokens after a short prompt | MAC_GEN tokens/s |
+| context with `--ctx-ultra-fast auto` | MAC_CTX tokens |
+| same most likely token as the CPU reference | 13 of 13 positions, logits within MAC_DLOGIT |
+| perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time | MAC_PPL_CHUNK / MAC_PPL_ONE |
+
+The Mac-only commands behind these numbers: `inkwell metal-test --model F` (every kernel against the CPU),
+`metal-gen --model F --tokens N` (writing speed; with `INKWELL_METAL_PROFILE=1` the time of every kernel),
+`metal-prefill --model F --tokens N` (the prompt read in chunks against one token at a time) and
+`metal-ppl --model F --file TEXT --tokens N` (the perplexity of both).
 
 ## Troubleshooting
 
@@ -593,6 +669,7 @@ against a saved reference; flags `--model`, `--corpus`, `--n`, `--kv`, `--save`,
 (needle-in-a-haystack; flags `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (speed and memory of one
 configuration), `bench`, `dbench`, `profile`, `pprof` (per-kernel times of one prompt chunk), `vbench`, `specbench`,
 `gpu-check` and `pcheck` (GPU against the CPU reference), `ref` (CPU reference), `inspect`, `dequant`, `dequant-raw`.
+On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS](#macos-apple-silicon)).
 
 ### HTTP endpoints
 
@@ -623,6 +700,9 @@ configuration), `bench`, `dbench`, `profile`, `pprof` (per-kernel times of one p
 | `INKWELL_NO_STAGE_EXPERTS` | do not copy: prompt reading too reads the experts in host memory over PCIe, as generation does |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
+| `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 512 tokens (default 512) |
+| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slow: every kernel is waited for) |
+| other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
 | `INKWELL_CTX` | context of the `bench` command |
 | `INKWELL_SKIP=k1,k2` | skip these kernels (timing ablations: results become garbage) |
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disable the decode graph, the small-batch graphs, programmatic dependent launch |
@@ -915,8 +995,10 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 - Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
 - One request at a time (requests queue).
 - Text only: no images.
-- Every measurement in this README was taken on Windows 11. Linux binaries are published, but no measurement was
-  taken on Linux.
+- Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M1 Pro.
+  Linux binaries are published, but no measurement was taken on Linux.
+- On a Mac: the context memory is kept at 16 bits only; only the ultra-fast mode was tested, on a 16 GB Mac; no other
+  engine was measured on a Mac; the binary is not signed by Apple.
 - The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 
 ## Acknowledgements

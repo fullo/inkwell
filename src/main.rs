@@ -91,7 +91,6 @@ fn default_model_ultra() -> String {
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ2_XXS.gguf".into())
 }
 
-/// KV bytes per token of the global-attention visits for a --kv value (see the README table)
 /// The KV storage asked with --kv. The Metal engine has only f16 for now (q8/q4/mix come with stage 4 of the Mac
 /// port), so on macOS every other choice becomes f16, and the context is sized for f16.
 fn kv_flag(asked: String) -> String {
@@ -102,6 +101,7 @@ fn kv_flag(asked: String) -> String {
     asked
 }
 
+/// KV bytes per token of the global-attention visits for a --kv value (see the README table)
 fn kv_bytes_per_token(kv: &str) -> usize {
     match kv.split(':').next().unwrap_or("mix") {
         "f16" => 32 * 1024,
