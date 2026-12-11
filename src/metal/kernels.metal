@@ -1301,22 +1301,27 @@ struct AttnMmaArgs {
     int T;
 };
 kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
-                       uint2 tid2 [[thread_position_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
-                       uint sg [[simdgroup_index_in_threadgroup]]) {
+                       uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
+                       uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
     threadgroup float Ks[AK * 128];
     threadgroup float Vs[AK * 128];
     threadgroup float Ss[8][8 * AK];
     threadgroup float Ds[8][64];
+    // G query heads share a kv head; NB blocks of 8 tokens per threadgroup so that G * NB simdgroups (<= 8)
+    // share each K/V block: simdgroup sg = (token block sg / G, head sg % G)
     const int T = a.T;
-    const int hd = 128, nh = a.nh, G = nh / a.nkv;
-    const int kh = bid.x, t0 = bid.y * 8, h = kh * G + sg, tid = tid2.x;
+    const int hd = 128, nh = a.nh, G = nh / a.nkv, NB = max(1, 8 / G);
+    const int kh = bid.x, tid = tid2.x, nt = nt2.x;
+    const int tg0 = bid.y * 8 * NB;
+    const int t0 = tg0 + (sg / G) * 8, h = kh * G + sg % G;
     const int pos0 = a.d_pos[0];
     const int row = lane / 4, cq = lane % 4;
     const int t = min(t0 + row, T - 1);
     const int pos = pos0 + t;
     const int first = a.window > 0 ? max(0, pos - a.window + 1) : 0;
-    const int posmax = pos0 + min(t0 + 7, T - 1);
-    const int jlo = a.window > 0 ? max(0, pos0 + t0 - a.window + 1) : 0;
+    // the keys of the whole threadgroup (every simdgroup walks the same blocks)
+    const int posmax = pos0 + min(tg0 + 8 * NB - 1, T - 1);
+    const int jlo = a.window > 0 ? max(0, pos0 + tg0 - a.window + 1) : 0;
     const long qs = (long)nh * hd;
     float rh[16];
     for (int i = 0; i < a.nrel && i < 16; ++i) rh[i] = a.r[(long)t * nh * a.nrel + h * a.nrel + i];
@@ -1329,7 +1334,7 @@ kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[thread
     const long kv_stride = (long)a.nkv * hd;
     for (int jb = jlo; jb <= posmax; jb += AK) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (int i = tid; i < AK * 32; i += 256) {
+        for (int i = tid; i < AK * 32; i += nt) {
             int key = i / 32, d4 = i % 32, j = jb + key;
             float4 kv = float4(0.0f), vv = float4(0.0f);
             if (j <= posmax) {

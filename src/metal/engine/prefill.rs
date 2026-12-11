@@ -112,7 +112,7 @@ impl PBufs {
 /// the KV cache share. Measured on an M1 Pro, 2000 tokens: 512 reads 50.4 tok/s, 256 reads 42.0, same results.
 pub(super) fn metal_chunk(working_set: u64) -> usize {
     let default = if working_set >= 20 << 30 { 512 } else { 256 };
-    std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT)
+    std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT) / 16 * 16
 }
 
 fn gemm_name(t: GgmlType) -> Option<String> {
@@ -338,10 +338,17 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        // the matrix-unit kernel needs 8 query heads per kv head (one simdgroup each), head_dim 128, n_rel <= 16
-        let mma = c.n_head == 8 * c.n_head_kv && c.head_dim == 128 && c.n_rel <= 16
+        // the matrix-unit kernel: G = n_head / n_head_kv query heads per kv head (at most 8), head_dim 128,
+        // n_rel <= 16; NB = 8 / G blocks of 8 tokens per threadgroup, one simdgroup per (block, head)
+        let g = c.n_head / c.n_head_kv.max(1);
+        let mma = c.n_head % c.n_head_kv.max(1) == 0 && (1..=8).contains(&g) && c.head_dim == 128 && c.n_rel <= 16
             && std::env::var_os("INKWELL_METAL_ATTN_OLD").is_none();
-        let (kname, grid) = if mma { ("attn_mma_b", (c.n_head_kv as u32, t.div_ceil(8) as u32)) } else { ("attn_b", (c.n_head as u32, t as u32)) };
+        let nb = (8 / g.max(1)).max(1);
+        let (kname, grid, threads) = if mma {
+            ("attn_mma_b", (c.n_head_kv as u32, t.div_ceil(8 * nb) as u32), (32 * g * nb) as u32)
+        } else {
+            ("attn_b", (c.n_head as u32, t as u32), 256)
+        };
         let mut args = vec![
                 A::P(p.q),
                 A::P(p.r),
@@ -364,7 +371,7 @@ impl Engine {
         if mma {
             args.push(A::I(t as i32));
         }
-        self.launch(kname, grid, 256, 0, &args)?;
+        self.launch(kname, grid, threads, 0, &args)?;
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
         if ip % c.block == 0 {
             let slot_p = *pool_next;
