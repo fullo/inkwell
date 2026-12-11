@@ -476,10 +476,12 @@ impl Engine {
     }
     /// Send the kernels queued so far to the GPU and go on encoding: the GPU works on one part of a token while
     /// the CPU encodes the next (a token is ~1700 kernels; encoded as one batch, the GPU waited for all of them).
-    /// INKWELL_METAL_NO_FLUSH=1: one batch per token.
+    /// Off by default: measured on the M1 Pro, 19.3 tok/s against 19.7 with one batch per token (the GPU was
+    /// already 97% busy: the event and the batch boundaries cost more than the encoding overlap gives).
+    /// INKWELL_METAL_FLUSH=1 turns it on.
     fn flush(&self) {
         static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *OFF.get_or_init(|| std::env::var_os("INKWELL_METAL_NO_FLUSH").is_some()) {
+        if *OFF.get_or_init(|| std::env::var_os("INKWELL_METAL_FLUSH").is_none()) {
             return;
         }
         if let Some(b) = self.batch.borrow_mut().take() {
