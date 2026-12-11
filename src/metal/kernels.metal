@@ -1187,13 +1187,23 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
             Xs[c * GK + k] = ar >= 0 ? a.X[(long)(ar / a.x_div) * a.cols + k0 + k] : 0.0f;
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
+        // the GK columns of this step into fresh partial sums, then added to the totals once: a long running
+        // sum of every column one after the other rounds about as many times as there are columns (2e-6 of the
+        // output with 2304 columns, 20x the GEMV, which sums in 32 lanes), blocked sums round far less
+        simdgroup_float8x8 part[4][2];
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 2; ++j) part[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
         for (int kk = 0; kk < GK; kk += 8) {
             simdgroup_float8x8 A[4], B[2];
             for (int i = 0; i < 4; ++i) simdgroup_load(A[i], Xs + i * 8 * GK + kk, GK);
             for (int j = 0; j < 2; ++j) simdgroup_load(B[j], Ws + kk * GN + sg * 16 + j * 8, GN);
             for (int i = 0; i < 4; ++i)
-                for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], A[i], B[j], acc[i][j]);
+                for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(part[i][j], A[i], B[j], part[i][j]);
         }
+        // acc += part, as part x identity + acc (exact: every product is by 1 or 0)
+        simdgroup_float8x8 eye = simdgroup_float8x8(1.0f);
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], part[i][j], eye, acc[i][j]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     for (int i = 0; i < 4; ++i)
