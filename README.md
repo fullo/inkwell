@@ -716,10 +716,11 @@ On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS
 | `INKWELL_KV` | KV storage of the development commands (`f16` by default); `serve`, `chat` and `gen` use `--kv` instead |
 | `INKWELL_PT` | force the prompt chunk (512, 1,024 or 2,048 tokens; by default the largest that fits in the free VRAM) |
 | `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
-| `INKWELL_EXPERT_PROFILE` | file of expert use frequencies that decides which experts go to host memory; `off` puts whole expert tensors there, as v0.6 did (default: the profile built into the program, `profiles/inkling-2-mini-experts.json`) |
+| `INKWELL_EXPERT_PROFILE` | file of expert use frequencies that decides which experts go to host memory at load; `off` puts whole expert tensors there, as v0.6 did (default: the profile built into the program, `profiles/inkling-2-mini-experts.json`) |
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | weight of prompt reading in that choice (default 4) |
 | `INKWELL_STAGE_MB` | size of each of the two VRAM buffers into which prompt reading copies the experts in host memory (default 128; 0 = no limit) |
 | `INKWELL_NO_STAGE_EXPERTS` | do not copy: prompt reading too reads the experts in host memory over PCIe, as generation does |
+| `INKWELL_NO_EXPERT_LRU` | keep every expert where the profile put it at load. By default (CUDA) the GPU manages the VRAM places of the experts as a cache: during generation an expert picked in host memory is swapped with the least recently used one in VRAM |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
 | `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 2,048 tokens (default: the largest of 2,048, 1,024 and 512 that fits next to the context, leaving 1 GiB) |

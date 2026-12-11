@@ -737,10 +737,11 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_KV` | formato della KV dei comandi di sviluppo (`f16` se non indicato); `serve`, `chat` e `gen` usano invece `--kv` |
 | `INKWELL_PT` | impone il blocco del prompt (512, 1.024 o 2.048 token; se non indicato, il più grande che sta nella VRAM libera) |
 | `INKWELL_HOST_GB` | forza questi GB di esperti nella RAM della CPU |
-| `INKWELL_EXPERT_PROFILE` | file con la frequenza d'uso degli esperti, che decide quali vanno nella RAM della CPU; `off` ci mette tensori di esperti interi, come faceva la v0.6 (se non indicato: il profilo incluso nel programma, `profiles/inkling-2-mini-experts.json`) |
+| `INKWELL_EXPERT_PROFILE` | file con la frequenza d'uso degli esperti, che decide quali vanno nella RAM della CPU al caricamento; `off` ci mette tensori di esperti interi, come faceva la v0.6 (se non indicato: il profilo incluso nel programma, `profiles/inkling-2-mini-experts.json`) |
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | peso della lettura del prompt in quella scelta (4 se non indicato) |
 | `INKWELL_STAGE_MB` | dimensione di ciascuno dei due buffer in VRAM in cui la lettura del prompt copia gli esperti in RAM (128 se non indicato; 0 = senza limite) |
 | `INKWELL_NO_STAGE_EXPERTS` | niente copia: anche la lettura del prompt legge gli esperti in RAM via PCIe, come la generazione |
+| `INKWELL_NO_EXPERT_LRU` | lascia ogni esperto dove l'ha messo il profilo al caricamento. Se non indicato (CUDA), la GPU gestisce i posti degli esperti in VRAM come una cache: mentre scrive, un esperto scelto che sta nella RAM prende il posto di quello in VRAM usato meno di recente |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
 | `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 2.048 token (se non indicato: il più grande tra 2.048, 1.024 e 512 che entra accanto al contesto, lasciando 1 GiB) |
