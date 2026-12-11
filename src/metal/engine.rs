@@ -18,6 +18,12 @@ use std::cell::RefCell;
 mod prefill;
 use prefill::PBufs;
 
+/// Threadgroups a GEMV aims at (INKWELL_METAL_GEMV_TG, default 256): see `gemv`.
+fn gemv_tg() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| std::env::var("INKWELL_METAL_GEMV_TG").ok().and_then(|v| v.parse().ok()).unwrap_or(256).max(1))
+}
+
 /// rows of the depth-attention pool (gpu.rs POOL)
 const POOL: usize = 16;
 
@@ -522,7 +528,11 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn gemv(&self, w: &GT, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
         let name = gemv_name(w.ty).with_context(|| format!("no gemv for {:?}", w.ty))?;
-        let rpc = 8;
+        // rows per threadgroup: every threadgroup first copies the input row (and the IQ grid) into threadgroup
+        // memory, 9 KB + up to 8 KB for 2304 columns, while 8 rows of a 2-bit matrix are 5 KB of weights: with 8
+        // rows the copies cost more than the weights. So as many rows as keep ~GEMV_TG threadgroups in flight.
+        let tg = gemv_tg();
+        let rpc = ((w.rows * n_slots / tg) / 8 * 8).clamp(8, 256);
         let grid = (w.rows.div_ceil(rpc) as u32, n_slots as u32);
         let key = if self.prof.borrow().is_some() { format!("{name} {}x{} x{n_slots}", w.rows, w.cols) } else { String::new() };
         self.launch_k(

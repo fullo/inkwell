@@ -170,7 +170,7 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
         let (xb, xa) = dev.alloc(4 * cols)?;
         let (yb, ya) = dev.alloc(4 * rows)?;
         write_f32(&xb, &x);
-        let rpc = 8;
+        let rpc = 24; // several rows per simdgroup and a part-filled last threadgroup, as in the engine
         dev.run(
             gemv_name(t.ty).unwrap(),
             (rows.div_ceil(rpc) as u32, 1, 1),
