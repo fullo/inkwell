@@ -107,13 +107,23 @@ impl PBufs {
     }
 }
 
-/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=512), by default 512. The experts' GEMMs read
-/// and expand the weights of every expert once per chunk, so a longer chunk fills their tiles better. Measured on
-/// an M1 Pro 16 GB, 4000 tokens: 512 reads 96.6 tok/s, 256 reads 78.7 (experts 24.9 s against 33.1 s), same
-/// perplexity (3.8823); the chunk's activations take 0.29 GiB instead of 0.14 (memory_pressure 16% free).
-pub(super) fn metal_chunk(_working_set: u64) -> usize {
-    let default = 512;
-    std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT) / 16 * 16
+/// What `metal_chunk` leaves free in the memory Metal may use, besides the engine and the weights: on a Mac that
+/// memory is the system's too, and `serve --ctx auto` (sized for 512-token chunks) keeps the 512 chunk and its memory
+/// (M5 Pro 24 GB, UD-IQ3_XXS: context 171,008, 16.61 of 17.76 GiB).
+pub(super) const CHUNK_HEADROOM: usize = 1 << 30;
+
+/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=2048) if given, else the largest of 2048, 1024
+/// and 512 whose engine memory `fits` (as the CUDA engine picks its chunk, vram.rs `Plan::chunk`), else 512. The
+/// experts' GEMMs read and expand the weights of every expert once per tile of 32 tokens of that expert: with 128
+/// experts and 8 per token, a chunk of 512 gives an expert 32 tokens on average, one or two tiles often half
+/// empty. Measured on an M5 Pro, UD-IQ3_XXS, 4,096 tokens: 512 reads 319 tok/s, 1024 352, 2048 382, same
+/// logits (KL against one token at a time 7.36e-5 with each). On an M1 Pro 16 GB, 4000 tokens: 512 read 96.6
+/// tok/s, 256 78.7. A context that leaves no room (`serve --ctx auto` takes all of it) keeps 512.
+pub(super) fn metal_chunk(fits: impl Fn(usize) -> bool) -> usize {
+    if let Some(v) = std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()) {
+        return v.clamp(16, crate::shared::PT_MAX) / 16 * 16;
+    }
+    [crate::shared::PT_MAX, 1024, crate::shared::PT].into_iter().find(|&p| fits(p)).unwrap_or(crate::shared::PT)
 }
 
 fn gemm_name(t: GgmlType) -> Option<String> {
