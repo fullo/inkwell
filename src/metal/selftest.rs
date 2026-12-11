@@ -156,7 +156,7 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     use std::collections::BTreeMap;
     let mut by_type: BTreeMap<String, &crate::gguf::TensorInfo> = BTreeMap::new();
     for t in g.tensors.values() {
-        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 256 == 0 {
+        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 32 == 0 {
             by_type.entry(format!("{:?}", t.ty)).or_insert(t);
         }
     }
@@ -203,7 +203,7 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     use std::collections::BTreeMap;
     let mut by_type: BTreeMap<String, &crate::gguf::TensorInfo> = BTreeMap::new();
     for t in g.tensors.values() {
-        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 256 == 0 {
+        if t.dims.len() >= 2 && gemv_name(t.ty).is_some() && t.dims[0] % 32 == 0 {
             by_type.entry(format!("{:?}", t.ty)).or_insert(t);
         }
     }

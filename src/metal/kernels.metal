@@ -1156,8 +1156,8 @@ struct GemmArgs {
     device const int* alist; device const int* off;
 };
 template <int T>
-inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup float* Ws, threadgroup float* Cs,
-                      threadgroup int* arow, uint3 bid, uint tid, uint sg) {
+inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup float* Ws, threadgroup int* arow,
+                      threadgroup u64* s64, threadgroup u32* s32, threadgroup u8* ssg, uint3 bid, uint tid, uint sg) {
     int e = bid.z;
     int n0 = bid.y * GM, r0 = bid.x * GN;
     int cnt = a.N, base = 0;
@@ -1165,26 +1165,40 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
     if (n0 >= cnt) return;
     int nn = min(GM, cnt - n0);
     if (tid < GM) arow[tid] = (int)tid < nn ? (a.alist ? a.alist[base + n0 + tid] : n0 + (int)tid) : -1;
+    // the IQ grids in threadgroup memory, as in the GEMV: lookups with a different index in every thread are
+    // slow from the constant address space
+    if (n64(T) > 1) {
+        constant u64* src = grid64(T);
+        for (int i = tid; i < n64(T); i += 128) s64[i] = src[i];
+    }
+    if (n32(T) > 1) for (int i = tid; i < 256; i += 128) s32[i] = IQ3XXS_GRID[i];
+    if (nsg(T) > 1) for (int i = tid; i < 128; i += 128) ssg[i] = KSIGNS_IQ2XS[i];
     device const u8* Wm = expert_w(a.W, a.ms, a.alist ? e : 0);
     simdgroup_float8x8 acc[4][2];
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    simdgroup_float8x8 eye = simdgroup_float8x8(1.0f);
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (int k0 = 0; k0 < a.cols; k0 += GK) {
-        // weights: GN rows x GK columns as GK x GN (k-major), groups of 8 values
+        // weights: GN rows x GK columns, row after row (8 consecutive values per group, two float4 stores)
         for (int gi = tid; gi < GN * (GK / 8); gi += 128) {
             int rr = gi >> 2, gg = gi & 3;
             float v[8];
             int r = r0 + rr;
-            if (r < a.rows) deq8c<T>(Wm + (long)r * a.rb, (k0 >> 3) + gg, v);
+            if (r < a.rows)
+                deq8<T>(Wm + (long)r * a.rb, (k0 >> 3) + gg, v, (threadgroup const u64*)s64,
+                        (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
             else for (int j = 0; j < 8; ++j) v[j] = 0.0f;
-            for (int j = 0; j < 8; ++j) Ws[(gg * 8 + j) * GN + rr] = v[j];
+            threadgroup float4* dst = (threadgroup float4*)(Ws + rr * GK + gg * 8);
+            dst[0] = float4(v[0], v[1], v[2], v[3]);
+            dst[1] = float4(v[4], v[5], v[6], v[7]);
         }
         // activations: GM rows x GK columns
-        for (int i = tid; i < GM * GK; i += 128) {
-            int c = i / GK, k = i % GK;
+        for (int i = tid; i < GM * GK / 4; i += 128) {
+            int c = i / (GK / 4), k4 = i % (GK / 4);
             int ar = arow[c];
-            Xs[c * GK + k] = ar >= 0 ? a.X[(long)(ar / a.x_div) * a.cols + k0 + k] : 0.0f;
+            ((threadgroup float4*)Xs)[i] = ar >= 0 ? ((device const float4*)(a.X + (long)(ar / a.x_div) * a.cols + k0))[k4]
+                                                   : float4(0.0f);
         }
         threadgroup_barrier(mem_flags::mem_threadgroup);
         // the GK columns of this step into fresh partial sums, then added to the totals once: a long running
@@ -1196,16 +1210,18 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
         for (int kk = 0; kk < GK; kk += 8) {
             simdgroup_float8x8 A[4], B[2];
             for (int i = 0; i < 4; ++i) simdgroup_load(A[i], Xs + i * 8 * GK + kk, GK);
-            for (int j = 0; j < 2; ++j) simdgroup_load(B[j], Ws + kk * GN + sg * 16 + j * 8, GN);
+            // weight rows are stored row after row: load the 8x8 block transposed (k x row)
+            for (int j = 0; j < 2; ++j) simdgroup_load(B[j], Ws + (sg * 16 + j * 8) * GK + kk, GK, ulong2(0, 0), true);
             for (int i = 0; i < 4; ++i)
                 for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(part[i][j], A[i], B[j], part[i][j]);
         }
         // acc += part, as part x identity + acc (exact: every product is by 1 or 0)
-        simdgroup_float8x8 eye = simdgroup_float8x8(1.0f);
         for (int i = 0; i < 4; ++i)
             for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], part[i][j], eye, acc[i][j]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
+    // the results through threadgroup memory (the weight tile is free now), then to their rows of Y
+    threadgroup float* Cs = Ws;
     for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) simdgroup_store(acc[i][j], Cs + i * 8 * GN + sg * 16 + j * 8, GN);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1220,10 +1236,12 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
     kernel void NAME(constant GemmArgs& a [[buffer(0)]], uint3 bid [[threadgroup_position_in_grid]],           \
                      uint3 tid [[thread_position_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]]) { \
         threadgroup float Xs[GM * GK];                                                                         \
-        threadgroup float Ws[GK * GN];                                                                         \
-        threadgroup float Cs[GM * GN];                                                                         \
+        threadgroup float Ws[GN * GK > GM * GN ? GN * GK : GM * GN];                                           \
         threadgroup int arow[GM];                                                                              \
-        gemm_impl<T>(a, Xs, Ws, Cs, arow, bid, tid.x, sg);                                                     \
+        threadgroup u64 s64[n64(T)];                                                                           \
+        threadgroup u32 s32[n32(T)];                                                                           \
+        threadgroup u8 ssg[nsg(T)];                                                                            \
+        gemm_impl<T>(a, Xs, Ws, arow, s64, s32, ssg, bid, tid.x, sg);                                          \
     }
 GEMM_KERNEL(gemm_f32, T_F32)
 GEMM_KERNEL(gemm_f16, T_F16)
