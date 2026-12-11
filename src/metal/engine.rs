@@ -208,7 +208,7 @@ impl Engine {
         let d = cfg.n_embd;
         let kvd = cfg.n_head_kv * cfg.head_dim;
         // the SWA rings hold n_swa + PT rows, so any chunk up to PT fits
-        let pt = prefill::metal_chunk();
+        let pt = prefill::metal_chunk(dev.info().working_set);
         let ring_pt = crate::shared::PT;
         let mut layers_swa = Vec::new();
         for i in 0..cfg.n_phys {
@@ -874,7 +874,9 @@ impl Engine {
         self.prefill_part(toks, last)
     }
     pub fn prefill_part(&self, toks: &[u32], last: bool) -> Result<()> {
-        if std::env::var_os("INKWELL_METAL_TOKEN_PREFILL").is_some() {
+        // a few tokens (a chat turn after a checkpoint) are faster one at a time than in a mostly empty chunk
+        // (measured on an M1 Pro: 5 tokens 7.6-8.0 tok/s one by one, 3.9 in a chunk; 40 tokens 14.4 in a chunk)
+        if toks.len() < 16 || std::env::var_os("INKWELL_METAL_TOKEN_PREFILL").is_some() {
             // every token is sampled, as before; without `last` the position still ends after the tokens
             return self.prefill_one_by_one(toks);
         }

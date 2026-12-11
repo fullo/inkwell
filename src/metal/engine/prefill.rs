@@ -104,10 +104,12 @@ impl PBufs {
     }
 }
 
-/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=512, default 256). Smaller than the CUDA
-/// chunk because the activations of a chunk take unified memory that the weights and the KV cache share.
-pub(super) fn metal_chunk() -> usize {
-    std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(256).clamp(16, crate::shared::PT)
+/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=512). By default 512 when the GPU may use at
+/// least 20 GB, else 256: the activations of a chunk (0.29 / 0.14 GiB) take unified memory that the weights and
+/// the KV cache share. Measured on an M1 Pro, 2000 tokens: 512 reads 50.4 tok/s, 256 reads 42.0, same results.
+pub(super) fn metal_chunk(working_set: u64) -> usize {
+    let default = if working_set >= 20 << 30 { 512 } else { 256 };
+    std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT)
 }
 
 fn gemm_name(t: GgmlType) -> Option<String> {
