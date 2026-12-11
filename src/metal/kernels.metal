@@ -335,6 +335,75 @@ GEMV_KERNEL(gemv_q2_0, T_Q2_0)
 GEMV_KERNEL(gemv_iq1_s, T_IQ1_S)
 GEMV_KERNEL(gemv_iq4_xs, T_IQ4_XS)
 
+// GEMV for the short or narrow matrices (few rows, or fewer than 256 columns): tpr threads per row (a power of
+// two up to 256), 256 / tpr rows per threadgroup, the input read from device memory (no copy: a threadgroup
+// serves one or a few rows), partial sums reduced in threadgroup memory. The regular GEMV gives one simdgroup
+// to a row: 64 rows of 4608 columns were 64 simdgroups for the whole GPU, 64 columns left 24 of 32 lanes idle.
+struct GemvSArgs {
+    device const u8* W; long mat_stride; int row_bytes; device const int* ids; device const float* x; int x_stride;
+    device float* y; int y_stride; int rows; int cols; int tpr;
+};
+template <int T>
+inline void gemvs_impl(constant GemvSArgs& a, threadgroup float* red, threadgroup u64* s64, threadgroup u32* s32,
+                       threadgroup u8* ssg, uint2 bid, uint tid, uint nt) {
+    int slot = bid.y;
+    int mat = a.ids ? a.ids[slot] : 0;
+    device const float* xin = a.x + (long)slot * a.x_stride;
+    if (n64(T) > 1) {
+        constant u64* src = grid64(T);
+        for (int i = tid; i < n64(T); i += nt) s64[i] = src[i];
+    }
+    if (n32(T) > 1) for (int i = tid; i < 256; i += nt) s32[i] = IQ3XXS_GRID[i];
+    if (nsg(T) > 1) for (int i = tid; i < 128; i += nt) ssg[i] = KSIGNS_IQ2XS[i];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    const int tpr = a.tpr, part = tid % tpr;
+    const int r = bid.x * (nt / tpr) + tid / tpr;
+    const int G = a.cols >> 3;
+    float acc = 0.0f;
+    if (r < a.rows) {
+        device const u8* rowp = expert_w(a.W, a.mat_stride, mat) + (long)r * a.row_bytes;
+        for (int g = part; g < G; g += tpr) {
+            float v[8];
+            deq8<T>(rowp, g, v, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
+            device const float4* xp = (device const float4*)(xin + g * 8);
+            float4 p = xp[0], c = xp[1];
+            acc += v[0] * p.x + v[1] * p.y + v[2] * p.z + v[3] * p.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
+        }
+    }
+    red[tid] = acc;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int st = tpr / 2; st > 0; st >>= 1) {
+        if (part < st) red[tid] += red[tid + st];
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (part == 0 && r < a.rows) a.y[(long)slot * a.y_stride + r] = red[tid];
+}
+#define GEMVS_KERNEL(NAME, T)                                                                                  \
+    kernel void NAME(constant GemvSArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],          \
+                     uint2 tid [[thread_position_in_threadgroup]], uint2 nt [[threads_per_threadgroup]]) {     \
+        threadgroup float red[256];                                                                            \
+        threadgroup u64 s64[n64(T)];                                                                           \
+        threadgroup u32 s32[n32(T)];                                                                           \
+        threadgroup u8 ssg[nsg(T)];                                                                            \
+        gemvs_impl<T>(a, red, s64, s32, ssg, bid, tid.x, nt.x);                                                \
+    }
+GEMVS_KERNEL(gemvs_f32, T_F32)
+GEMVS_KERNEL(gemvs_f16, T_F16)
+GEMVS_KERNEL(gemvs_bf16, T_BF16)
+GEMVS_KERNEL(gemvs_q8_0, T_Q8_0)
+GEMVS_KERNEL(gemvs_q4_k, T_Q4_K)
+GEMVS_KERNEL(gemvs_q5_k, T_Q5_K)
+GEMVS_KERNEL(gemvs_q6_k, T_Q6_K)
+GEMVS_KERNEL(gemvs_iq2_xxs, T_IQ2_XXS)
+GEMVS_KERNEL(gemvs_iq2_xs, T_IQ2_XS)
+GEMVS_KERNEL(gemvs_iq2_s, T_IQ2_S)
+GEMVS_KERNEL(gemvs_iq3_xxs, T_IQ3_XXS)
+GEMVS_KERNEL(gemvs_iq4_nl, T_IQ4_NL)
+GEMVS_KERNEL(gemvs_nvfp4, T_NVFP4)
+GEMVS_KERNEL(gemvs_q2_0, T_Q2_0)
+GEMVS_KERNEL(gemvs_iq1_s, T_IQ1_S)
+GEMVS_KERNEL(gemvs_iq4_xs, T_IQ4_XS)
+
 inline u16 f2h(float f) { return as_type<u16>(half(f)); }
 
 // Builtins shared by most kernels (the CUDA blockIdx.x, threadIdx.x, blockDim.x, lane, warp, warps per block).

@@ -528,6 +528,34 @@ impl Engine {
     #[allow(clippy::too_many_arguments)]
     fn gemv(&self, w: &GT, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
         let name = gemv_name(w.ty).with_context(|| format!("no gemv for {:?}", w.ty))?;
+        let groups = w.cols / 8;
+        if (w.rows <= 512 || groups < 32) && std::env::var_os("INKWELL_METAL_NO_GEMVS").is_none() {
+            // short or narrow matrix: several threads per row (gemvs_*)
+            let tpr = groups.next_power_of_two().clamp(1, 256);
+            let rpt = 256 / tpr;
+            let sname = name.replacen("gemv_", "gemvs_", 1);
+            let key = if self.prof.borrow().is_some() { format!("{sname} {}x{} x{n_slots}", w.rows, w.cols) } else { String::new() };
+            return self.launch_k(
+                &sname,
+                (w.rows.div_ceil(rpt) as u32, n_slots as u32),
+                256,
+                0,
+                &[
+                    A::P(w.ptr),
+                    A::L(w.mat_stride as i64),
+                    A::I(w.row_bytes as i32),
+                    A::P(ids),
+                    A::P(x),
+                    A::I(x_stride as i32),
+                    A::P(y),
+                    A::I(y_stride as i32),
+                    A::I(w.rows as i32),
+                    A::I(w.cols as i32),
+                    A::I(tpr as i32),
+                ],
+                &key,
+            );
+        }
         // rows per threadgroup: every threadgroup first copies the input row (and the IQ grid) into threadgroup
         // memory, 9 KB + up to 8 KB for 2304 columns, while 8 rows of a 2-bit matrix are 5 KB of weights: with 8
         // rows the copies cost more than the weights. So as many rows as keep ~GEMV_TG threadgroups in flight.

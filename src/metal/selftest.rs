@@ -178,20 +178,32 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             (cols * 4) as u32,
             &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::P(0), A::P(xa), A::I(cols as i32), A::P(ya), A::I(rows as i32), A::I(rows as i32), A::I(cols as i32), A::I(rpc as i32)],
         )?;
-        let y = read_f32(&yb, rows);
+        let y1 = read_f32(&yb, rows);
+        // the variant for short or narrow matrices (gemvs_*), with the engine's threads per row
+        let tpr = (cols / 8).next_power_of_two().clamp(1, 256);
+        dev.run(
+            &gemv_name(t.ty).unwrap().replacen("gemv_", "gemvs_", 1),
+            (rows.div_ceil(256 / tpr) as u32, 1, 1),
+            256,
+            0,
+            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::P(0), A::P(xa), A::I(cols as i32), A::P(ya), A::I(rows as i32), A::I(rows as i32), A::I(cols as i32), A::I(tpr as i32)],
+        )?;
+        let y2 = read_f32(&yb, rows);
         let data = g.data(t);
         let mut row = vec![0f32; cols];
-        let (mut worst, mut scale) = (0f32, 0f32);
-        for k in 0..rows {
-            crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
-            let c: f64 = row.iter().zip(&x).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
-            worst = worst.max((y[k] - c as f32).abs());
-            scale = scale.max((c as f32).abs());
-        }
-        let rel = worst / scale.max(1e-6);
-        println!("   {ty:>8} {:<34} {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output)", t.name);
-        if !(rel < 1e-4) {
-            bail!("GEMV {ty} differs from the CPU");
+        for (label, y) in [("gemv", &y1), ("gemvs", &y2)] {
+            let (mut worst, mut scale) = (0f32, 0f32);
+            for k in 0..rows {
+                crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
+                let c: f64 = row.iter().zip(&x).map(|(a, b)| (*a as f64) * (*b as f64)).sum();
+                worst = worst.max((y[k] - c as f32).abs());
+                scale = scale.max((c as f32).abs());
+            }
+            let rel = worst / scale.max(1e-6);
+            println!("   {label:>5} {ty:>8} {:<34} {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output)", t.name);
+            if !(rel < 1e-4) {
+                bail!("{label} {ty} differs from the CPU");
+            }
         }
     }
     Ok(())
