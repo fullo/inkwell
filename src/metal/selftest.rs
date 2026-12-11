@@ -365,5 +365,37 @@ pub fn ppl_check(g: &'static Gguf, file: &str, n: usize) -> Result<()> {
     let d: f64 = na.iter().zip(&nb).map(|(a, b)| (a - b).abs() as f64).sum::<f64>() / na.len().max(1) as f64;
     let same = aa.iter().zip(&ab).filter(|(a, b)| a == b).count();
     println!("  mean |dNLL| {d:.2e}, top token the same at {same} of {} positions ({:.2}%)", aa.len(), 100.0 * same as f64 / aa.len().max(1) as f64);
+    // where the two paths differ: by position inside the chunk (groups of 32 rows) and by chunk
+    let pt = e.pt;
+    let stat = |idx: &mut dyn Iterator<Item = usize>| {
+        let (mut s, mut sa, mut c, mut dif) = (0f64, 0f64, 0usize, 0usize);
+        for i in idx {
+            let x = (nb[i] - na[i]) as f64;
+            s += x;
+            sa += x.abs();
+            c += 1;
+            if aa[i] != ab[i] {
+                dif += 1;
+            }
+        }
+        format!("n {c:5}  mean dNLL {:+.3e}  mean |dNLL| {:.3e}  top differs {dif}", s / c.max(1) as f64, sa / c.max(1) as f64)
+    };
+    println!("  by row inside the chunk (dNLL = chunks - one token):");
+    for g in 0..pt.div_ceil(32) {
+        let lo = g * 32;
+        println!("    rows {lo:4}..{:4}: {}", lo + 31, stat(&mut (0..na.len()).filter(|&i| (i % pt) / 32 == g)));
+    }
+    println!("    last row of a chunk: {}", stat(&mut (0..na.len()).filter(|&i| i % pt == pt - 1)));
+    println!("  by chunk:");
+    for ch in 0..na.len().div_ceil(pt) {
+        println!("    chunk {ch:3}: {}", stat(&mut (ch * pt..((ch + 1) * pt).min(na.len()))));
+    }
+    if let Ok(f) = std::env::var("INKWELL_METAL_PPL_DUMP") {
+        let mut o = String::new();
+        for i in 0..na.len() {
+            o += &format!("{i}\t{}\t{}\t{}\t{}\n", na[i], nb[i], aa[i], ab[i]);
+        }
+        std::fs::write(f, o)?;
+    }
     Ok(())
 }
