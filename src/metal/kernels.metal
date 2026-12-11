@@ -295,8 +295,21 @@ inline void gemv_impl(constant GemvArgs& a, threadgroup float* xs, threadgroup u
     device const u8* base = expert_w(a.W, a.mat_stride, mat);
     for (int r = bid.x * a.rpc + warp; r < r_end; r += nw) {
         device const u8* rowp = base + (long)r * a.row_bytes;
+        // two groups of 8 per step (independent loads in flight: the reads of a 2-bit row are short and their
+        // latency, not the bandwidth, set the pace); the sum order of every lane stays g, g+32, g+64, ...
         float acc = 0.0f;
-        for (int g = lane; g < G; g += 32) {
+        int g = lane;
+        for (; g + 32 < G; g += 64) {
+            float v[8], w[8];
+            deq8<T>(rowp, g, v, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
+            deq8<T>(rowp, g + 32, w, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
+            threadgroup const float4* xp = (threadgroup const float4*)(xs + g * 8);
+            threadgroup const float4* xq = (threadgroup const float4*)(xs + (g + 32) * 8);
+            float4 p = xp[0], c = xp[1], q = xq[0], d = xq[1];
+            acc += v[0] * p.x + v[1] * p.y + v[2] * p.z + v[3] * p.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
+            acc += w[0] * q.x + w[1] * q.y + w[2] * q.z + w[3] * q.w + w[4] * d.x + w[5] * d.y + w[6] * d.z + w[7] * d.w;
+        }
+        if (g < G) {
             float v[8];
             deq8<T>(rowp, g, v, (threadgroup const u64*)s64, (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
             threadgroup const float4* xp = (threadgroup const float4*)(xs + g * 8);
