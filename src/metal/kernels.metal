@@ -1092,7 +1092,7 @@ kernel void moe_route_b(constant RouteArgs& a [[buffer(0)]], uint bid [[threadgr
 
 // group the T*k assignments by expert: off [n_exp + 1] then the count and list of the active experts;
 // alist = assignment ids a = t*k + slot, sorted by expert (any order inside an expert). One threadgroup.
-struct SortArgs { device const int* ids; int na; int n_exp; device int* off; device int* alist; };
+struct SortArgs { device const int* ids; int na; int n_exp; device int* off; device int* alist; device int* tiles; };
 kernel void moe_sort(constant SortArgs& a [[buffer(0)]], uint tid [[thread_position_in_threadgroup]],
                      uint nt [[threads_per_threadgroup]]) {
     threadgroup atomic_int cnt[256];
@@ -1112,6 +1112,15 @@ kernel void moe_sort(constant SortArgs& a [[buffer(0)]], uint tid [[thread_posit
         }
         a.off[a.n_exp] = s;
         a.off[a.n_exp + 1] = na2;
+        // the GEMM tiles of the grouped matrices: tiles[0] = count, then expert | (tile << 16), GM rows a tile
+        if (a.tiles) {
+            int nt = 0;
+            for (int e = 0; e < a.n_exp; ++e) {
+                int c = a.off[e + 1] - a.off[e];
+                for (int t = 0; t * 32 < c; ++t) a.tiles[1 + nt++] = e | (t << 16);
+            }
+            a.tiles[0] = nt;
+        }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
     for (int i = tid; i < a.na; i += nt) {
@@ -1153,15 +1162,23 @@ kernel void pos_add(constant PosAddArgs& a [[buffer(0)]], uint i [[thread_positi
 struct GemmArgs {
     device const u8* W; long ms; int rb; int rows; int cols;
     device const float* X; int x_div; device float* Y; int N;
-    device const int* alist; device const int* off;
+    device const int* alist; device const int* off; device const int* tiles;
 };
 template <int T>
 inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup float* Ws, threadgroup int* arow,
                       threadgroup u64* s64, threadgroup u32* s32, threadgroup u8* ssg, uint3 bid, uint tid, uint sg) {
-    int e = bid.z;
-    int n0 = bid.y * GM, r0 = bid.x * GN;
+    // grouped: y walks the list of tiles of the active experts written by moe_sort (no empty threadgroups for
+    // the experts no token chose); dense: y = tile of GM activation rows
+    int e = 0, n0 = bid.y * GM, r0 = bid.x * GN;
     int cnt = a.N, base = 0;
-    if (a.alist) { base = a.off[e]; cnt = a.off[e + 1] - base; }
+    if (a.alist) {
+        if ((int)bid.y >= a.tiles[0]) return;
+        int tl = a.tiles[1 + bid.y];
+        e = tl & 0xffff;
+        n0 = (tl >> 16) * GM;
+        base = a.off[e];
+        cnt = a.off[e + 1] - base;
+    }
     if (n0 >= cnt) return;
     int nn = min(GM, cnt - n0);
     if (tid < GM) arow[tid] = (int)tid < nn ? (a.alist ? a.alist[base + n0 + tid] : n0 + (int)tid) : -1;

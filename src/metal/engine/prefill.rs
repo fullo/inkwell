@@ -40,6 +40,8 @@ pub(super) struct PBufs {
     w: u64,
     off: u64,
     alist: u64,
+    /// GEMM tiles of the grouped matrices (moe_sort): count, then expert | tile << 16
+    tiles: u64,
     gu: u64,
     h: u64,
     dy: u64,
@@ -86,6 +88,7 @@ impl PBufs {
             w: f(k)?,
             off: alloc(4 * (2 * c.n_expert + 3))?,
             alist: alloc(4 * k * pt)?,
+            tiles: alloc(4 * (k * pt / 32 + c.n_expert + 2))?,
             gu: alloc(4 * k * 2 * c.n_ff_exp * pt)?,
             h: alloc(4 * k * c.n_ff_exp * pt)?,
             dy: alloc(4 * k * d * pt)?,
@@ -156,14 +159,15 @@ impl Engine {
             return self.gemv(w, p.ids, xs, w.cols, y, w.rows, n);
         }
         let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
-        let (gz, alist, off, ny) = if grouped {
-            (self.cfg.n_expert as u32, p.alist, p.off, n / self.cfg.n_expert_used)
+        // grouped: at most n/32 full tiles plus one partial tile per expert
+        let (alist, off, tiles, gy) = if grouped {
+            (p.alist, p.off, p.tiles, n / 32 + self.cfg.n_expert.min(n))
         } else {
-            (1, 0, 0, n)
+            (0, 0, 0, n.div_ceil(32))
         };
         self.launch3(
             &name,
-            (w.rows.div_ceil(64) as u32, ny.div_ceil(32) as u32, gz),
+            (w.rows.div_ceil(64) as u32, gy as u32, 1),
             128,
             &[
                 A::P(w.ptr),
@@ -177,6 +181,7 @@ impl Engine {
                 A::I(n as i32),
                 A::P(alist),
                 A::P(off),
+                A::P(tiles),
             ],
             &format!("{name} {} {}x{}", if grouped { "experts" } else { "dense" }, w.rows, w.cols),
         )
@@ -391,7 +396,7 @@ impl Engine {
             (1, 1),
             1024,
             0,
-            &[A::P(p.ids), A::I((t * k) as i32), A::I(c.n_expert as i32), A::P(p.off), A::P(p.alist)],
+            &[A::P(p.ids), A::I((t * k) as i32), A::I(c.n_expert as i32), A::P(p.off), A::P(p.alist), A::P(p.tiles)],
         )?;
         self.gemm(&l.gate_up, p.xn, k, p.gu, t * k, true)?;
         self.launch(

@@ -225,7 +225,7 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             (rows.div_ceil(64) as u32, n.div_ceil(32) as u32, 1),
             128,
             0,
-            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0)],
+            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0), A::P(0)],
         )?;
         let y = read_f32(&yb, n * rows);
         let data = g.data(t);
