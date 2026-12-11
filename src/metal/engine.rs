@@ -188,6 +188,8 @@ pub struct Engine {
     eval_buf: RefCell<Option<(Buf, u64)>>,
     /// INKWELL profile of the kernels: name -> (launches, GPU seconds), when on (each kernel waited for)
     prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
+    /// `together`: 0 outside, 1 before its first kernel, 2 after it (no barrier)
+    group: std::cell::Cell<u8>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -447,6 +449,7 @@ impl Engine {
             pb,
             eval_buf: RefCell::new(None),
             prof: RefCell::new(None),
+            group: std::cell::Cell::new(0),
             hist_all,
             hist_bytes,
             snaps,
@@ -487,9 +490,22 @@ impl Engine {
             if cur.is_none() {
                 *cur = Some(self.dev.batch()?);
             }
-            self.dev.launch(cur.as_ref().unwrap(), name, (grid.0, grid.1, 1), block, smem, args)?;
+            let g = self.group.get();
+            self.dev.launch_after(cur.as_ref().unwrap(), name, (grid.0, grid.1, 1), block, smem, args, g != 2)?;
+            if g == 1 {
+                self.group.set(2);
+            }
         }
         self.prof_mark(key)
+    }
+
+    /// Run `f`, whose kernels are independent of each other (none reads or writes what another one writes):
+    /// one barrier before the first, then they may overlap on the GPU. Only for single-kernel calls in `f`.
+    fn together(&self, f: impl FnOnce() -> Result<()>) -> Result<()> {
+        self.group.set(1);
+        let r = f();
+        self.group.set(0);
+        r
     }
 
     /// With the profile on: wait for the kernel just queued (and anything before it) and add its GPU time.
@@ -634,8 +650,10 @@ impl Engine {
         let d = self.cfg.n_embd;
         self.launch("ctl_cat", (1, 1), 512, 0, &[A::P(cur), A::P(msg), A::P(self.b.cat), A::I(d as i32)])?;
         self.mv(&lp.down[j], self.b.cat, self.b.ctlg)?;
-        self.mv(&lp.gain[j], self.b.ctlg, self.b.ga)?;
-        self.mv(&lp.forget[j], self.b.ctlg, self.b.fo)?;
+        self.together(|| {
+            self.mv(&lp.gain[j], self.b.ctlg, self.b.ga)?;
+            self.mv(&lp.forget[j], self.b.ctlg, self.b.fo)
+        })?;
         self.launch(
             "ctl_combine",
             (d.div_ceil(256) as u32, 1),
@@ -680,27 +698,37 @@ impl Engine {
                 [normed[0]; 3]
             }
         } else {
-            self.rmsnorm(inp[0], l.q_inp_norm, normed[0], d, 1)?;
-            self.rmsnorm(inp[1], l.k_inp_norm, normed[1], d, 1)?;
-            self.rmsnorm(inp[2], l.v_inp_norm, normed[2], d, 1)?;
+            self.together(|| {
+                self.rmsnorm(inp[0], l.q_inp_norm, normed[0], d, 1)?;
+                self.rmsnorm(inp[1], l.k_inp_norm, normed[1], d, 1)?;
+                self.rmsnorm(inp[2], l.v_inp_norm, normed[2], d, 1)
+            })?;
             normed
         };
 
-        self.mv(&l.wq, n_in[0], b.q)?;
-        self.mv(&l.wk, n_in[1], b.kr)?;
-        self.mv(&l.wv, n_in[2], b.vr)?;
-        self.mv(&l.wrel, n_in[0], b.r)?;
-        self.mv(&l.sink_proj, n_in[0], b.sinks)?;
-        self.mv(&l.wgate, n_in[0], b.gate)?;
+        // the projections read the normed inputs and write each its own buffer
         let (mut kdyn, mut vdyn) = (None, None);
-        if let (Some(kp), Some(vp)) = (&l.k_conv_proj, &l.v_conv_proj) {
-            self.mv(kp, n_in[1], b.kd)?;
-            self.mv(vp, n_in[2], b.vd)?;
+        if l.k_conv_proj.is_some() && l.v_conv_proj.is_some() {
             kdyn = Some((b.kd, c.n_head_kv));
             vdyn = Some((b.vd, c.n_head_kv));
         }
-        self.conv(b.kr, l.k_conv, kdyn, s.hist_k, 0, b.kbuf, kvd)?;
-        self.conv(b.vr, l.v_conv, vdyn, s.hist_v, 0, b.vbuf, kvd)?;
+        self.together(|| {
+            self.mv(&l.wq, n_in[0], b.q)?;
+            self.mv(&l.wk, n_in[1], b.kr)?;
+            self.mv(&l.wv, n_in[2], b.vr)?;
+            self.mv(&l.wrel, n_in[0], b.r)?;
+            self.mv(&l.sink_proj, n_in[0], b.sinks)?;
+            self.mv(&l.wgate, n_in[0], b.gate)?;
+            if let (Some(kp), Some(vp)) = (&l.k_conv_proj, &l.v_conv_proj) {
+                self.mv(kp, n_in[1], b.kd)?;
+                self.mv(vp, n_in[2], b.vd)?;
+            }
+            Ok(())
+        })?;
+        self.together(|| {
+            self.conv(b.kr, l.k_conv, kdyn, s.hist_k, 0, b.kbuf, kvd)?;
+            self.conv(b.vr, l.v_conv, vdyn, s.hist_v, 0, b.vbuf, kvd)
+        })?;
         let rows = 2 * c.n_head + 2 * c.n_head_kv;
         self.launch(
             "qkvr_post",

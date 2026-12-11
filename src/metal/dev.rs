@@ -153,18 +153,37 @@ impl Dev {
     /// Start a batch of kernels: they run in order, each one seeing the writes of the previous ones.
     pub fn batch(&self) -> Result<Batch> {
         let cb = self.queue.commandBuffer().context("no command buffer")?;
-        let enc = cb.computeCommandEncoder().context("no compute encoder")?;
+        // concurrent encoder: kernels may overlap unless a barrier separates them; `launch` puts a barrier before
+        // every kernel except those the caller marks as independent of the previous one (INKWELL_METAL_SERIAL=1:
+        // the serial encoder, every kernel after the previous one)
+        let concurrent = std::env::var_os("INKWELL_METAL_SERIAL").is_none();
+        let enc = if concurrent {
+            cb.computeCommandEncoderWithDispatchType(MTLDispatchType::Concurrent)
+        } else {
+            cb.computeCommandEncoder()
+        }
+        .context("no compute encoder")?;
         for b in self.bufs.borrow().iter() {
             let r: &ProtocolObject<dyn MTLResource> = ProtocolObject::from_ref(&**b);
             enc.useResource_usage(r, MTLResourceUsage::Read | MTLResourceUsage::Write);
         }
-        Ok(Batch { cb, enc, n: std::cell::Cell::new(0) })
+        Ok(Batch { cb, enc, n: std::cell::Cell::new(0), concurrent })
     }
 
     /// Queue kernel `name` on a grid of `grid` threadgroups of `block` threads, with `smem` bytes of dynamic
     /// threadgroup memory (bound at index 0) and the arguments packed in one block (buffer index 0).
     pub fn launch(&self, b: &Batch, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        self.launch_after(b, name, grid, block, smem, args, true)
+    }
+
+    /// `launch`; `after_previous` false: the kernel does not read what the kernels since the last barrier write,
+    /// nor write what they read or write, so it may run alongside them.
+    #[allow(clippy::too_many_arguments)]
+    pub fn launch_after(&self, b: &Batch, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A], after_previous: bool) -> Result<()> {
         let p = self.pipe(name)?;
+        if b.concurrent && after_previous && b.n.get() > 0 {
+            b.enc.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+        }
         if block as usize > p.maxTotalThreadsPerThreadgroup() {
             bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
         }
@@ -198,6 +217,7 @@ pub struct Batch {
     enc: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
     /// kernels queued so far
     pub n: std::cell::Cell<usize>,
+    concurrent: bool,
 }
 
 impl Batch {
