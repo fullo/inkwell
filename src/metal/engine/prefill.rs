@@ -88,7 +88,7 @@ impl PBufs {
             w: f(k)?,
             off: alloc(4 * (2 * c.n_expert + 3))?,
             alist: alloc(4 * k * pt)?,
-            tiles: alloc(4 * (k * pt / 32 + c.n_expert + 2))?,
+            tiles: alloc(4 * (k * pt / GM + c.n_expert + 2))?,
             gu: alloc(4 * k * 2 * c.n_ff_exp * pt)?,
             h: alloc(4 * k * c.n_ff_exp * pt)?,
             dy: alloc(4 * k * d * pt)?,
@@ -115,6 +115,9 @@ pub(super) fn metal_chunk(_working_set: u64) -> usize {
     let default = 512;
     std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT) / 16 * 16
 }
+
+/// activation rows of a GEMM tile (GM in kernels.metal)
+const GM: usize = 64;
 
 fn gemm_name(t: GgmlType) -> Option<String> {
     gemv_name(t).map(|n| n.replacen("gemv_", "gemm_", 1))
@@ -162,9 +165,9 @@ impl Engine {
         let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
         // grouped: at most n/32 full tiles plus one partial tile per expert
         let (alist, off, tiles, gy) = if grouped {
-            (p.alist, p.off, p.tiles, n / 32 + self.cfg.n_expert.min(n))
+            (p.alist, p.off, p.tiles, n / GM + self.cfg.n_expert.min(n))
         } else {
-            (0, 0, 0, n.div_ceil(32))
+            (0, 0, 0, n.div_ceil(GM))
         };
         self.launch3(
             &name,
