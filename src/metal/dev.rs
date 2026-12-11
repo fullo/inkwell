@@ -59,6 +59,10 @@ pub struct Dev {
     pipes: RefCell<HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>>,
     /// every buffer the kernels may reach through an address
     bufs: RefCell<Vec<Buf>>,
+    /// orders the batches sent without waiting: each one signals the next value, each new batch waits for the
+    /// last value signalled (the buffers are untracked, so Metal itself does not order the batches' memory)
+    event: Retained<ProtocolObject<dyn MTLEvent>>,
+    event_n: std::cell::Cell<u64>,
 }
 
 /// What the device offers, read once at startup (printed by `inkwell metal-test`).
@@ -86,7 +90,8 @@ impl Dev {
         let lib = device
             .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
             .map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
-        Ok(Dev { device, queue, lib, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()) })
+        let event = device.newEvent().ok_or_else(|| anyhow!("no Metal event"))?;
+        Ok(Dev { device, queue, lib, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()), event, event_n: std::cell::Cell::new(0) })
     }
 
     pub fn info(&self) -> Info {
@@ -153,6 +158,9 @@ impl Dev {
     /// Start a batch of kernels: they run in order, each one seeing the writes of the previous ones.
     pub fn batch(&self) -> Result<Batch> {
         let cb = self.queue.commandBuffer().context("no command buffer")?;
+        if self.event_n.get() > 0 {
+            cb.encodeWaitForEvent_value(&self.event, self.event_n.get());
+        }
         // concurrent encoder: kernels may overlap unless a barrier separates them; `launch` puts a barrier before
         // every kernel except those the caller marks as independent of the previous one (INKWELL_METAL_SERIAL=1:
         // the serial encoder, every kernel after the previous one)
@@ -203,6 +211,17 @@ impl Dev {
         Ok(())
     }
 
+    /// Send a batch to the GPU without waiting for it. The next batch starts after it (event), so waiting for a
+    /// later batch waits for this one too.
+    pub fn commit(&self, b: Batch) -> Pending {
+        b.enc.endEncoding();
+        let n = self.event_n.get() + 1;
+        b.cb.encodeSignalEvent_value(&self.event, n);
+        self.event_n.set(n);
+        b.cb.commit();
+        Pending { cb: b.cb }
+    }
+
     /// One kernel, run to completion (tests and one-off work).
     pub fn run(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
         let b = self.batch()?;
@@ -236,6 +255,21 @@ impl Batch {
     pub fn wait(self) -> Result<()> {
         self.enc.endEncoding();
         self.cb.commit();
+        self.cb.waitUntilCompleted();
+        if let Some(e) = self.cb.error() {
+            bail!("Metal command buffer failed: {}", e.localizedDescription());
+        }
+        Ok(())
+    }
+}
+
+/// A batch sent to the GPU and not waited for.
+pub struct Pending {
+    cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+}
+
+impl Pending {
+    pub fn wait(self) -> Result<()> {
         self.cb.waitUntilCompleted();
         if let Some(e) = self.cb.error() {
             bail!("Metal command buffer failed: {}", e.localizedDescription());

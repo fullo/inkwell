@@ -190,6 +190,8 @@ pub struct Engine {
     prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
     /// `together`: 0 outside, 1 before its first kernel, 2 after it (no barrier)
     group: std::cell::Cell<u8>,
+    /// the last batch sent by `flush` and not waited for
+    pending: RefCell<Option<super::dev::Pending>>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -450,6 +452,7 @@ impl Engine {
             eval_buf: RefCell::new(None),
             prof: RefCell::new(None),
             group: std::cell::Cell::new(0),
+            pending: RefCell::new(None),
             hist_all,
             hist_bytes,
             snaps,
@@ -466,7 +469,23 @@ impl Engine {
         if let Some(b) = self.batch.borrow_mut().take() {
             b.wait()?;
         }
+        if let Some(p) = self.pending.borrow_mut().take() {
+            p.wait()?;
+        }
         Ok(())
+    }
+    /// Send the kernels queued so far to the GPU and go on encoding: the GPU works on one part of a token while
+    /// the CPU encodes the next (a token is ~1700 kernels; encoded as one batch, the GPU waited for all of them).
+    /// INKWELL_METAL_NO_FLUSH=1: one batch per token.
+    fn flush(&self) {
+        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        if *OFF.get_or_init(|| std::env::var_os("INKWELL_METAL_NO_FLUSH").is_some()) {
+            return;
+        }
+        if let Some(b) = self.batch.borrow_mut().take() {
+            // the batches run in order: only the last one needs waiting for
+            *self.pending.borrow_mut() = Some(self.dev.commit(b));
+        }
     }
     fn write<T: Copy>(&self, addr: u64, v: &[T]) -> Result<()> {
         self.sync()?;
@@ -794,8 +813,11 @@ impl Engine {
         } else {
             self.conv(b.ao, l.attn_post_conv, None, s.hist_attn, b.cur, b.cur, d)?;
         }
-        self.copy(b.cur, b.ffn_inp, d)?;
-        self.mix(blocks, b.cur, l.ffn_res_query, 1, b.x)?;
+        // both read cur, each writes its own buffer
+        self.together(|| {
+            self.copy(b.cur, b.ffn_inp, d)?;
+            self.mix(blocks, b.cur, l.ffn_res_query, 1, b.x)
+        })?;
         let mut xp = b.x;
         if let Some(lp) = msgs {
             self.control(b.x, b.msg + 3 * fd, lp, 3, b.ctlout)?;
@@ -859,6 +881,7 @@ impl Engine {
         let mut pool_next = 0usize;
         for il in 0..c.core_start {
             self.layer(il, il, il, &mut blocks, &mut pool_next, None)?;
+            self.flush();
         }
         let prelude = pool_next;
         pool_next += 1;
@@ -885,10 +908,12 @@ impl Engine {
                     None
                 };
                 self.layer(ip, ip, slot, &mut blocks, &mut pool_next, msgs)?;
+                self.flush();
             }
         }
         for il in c.core_end..c.n_phys {
             self.layer(il, il, il, &mut blocks, &mut pool_next, None)?;
+            self.flush();
         }
         if pool_next > POOL {
             bail!("pool overflow");
