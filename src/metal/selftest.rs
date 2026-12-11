@@ -296,7 +296,7 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
     println!("  one token at a time: {:.2} s ({:.1} tok/s)", ta, n as f64 / ta);
     let (lb, sb, tb) = run(&e, false)?;
     println!("  in chunks:           {:.2} s ({:.1} tok/s), {:.1}x", tb, n as f64 / tb, ta / tb);
-    let am = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
+    let am = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0;
     let dmax = la.iter().zip(&lb).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
     let nan = lb.iter().filter(|v| !v.is_finite()).count();
     println!("  logits after the prompt: max|dlogit| {dmax:.4}, argmax {} / {}, non-finite in chunks: {nan}", am(&la), am(&lb));
