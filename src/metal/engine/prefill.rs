@@ -338,12 +338,11 @@ impl Engine {
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
-        self.launch(
-            "attn_b",
-            (c.n_head as u32, t as u32),
-            256,
-            0,
-            &[
+        // the matrix-unit kernel needs 8 query heads per kv head (one simdgroup each), head_dim 128, n_rel <= 16
+        let mma = c.n_head == 8 * c.n_head_kv && c.head_dim == 128 && c.n_rel <= 16
+            && std::env::var_os("INKWELL_METAL_ATTN_OLD").is_none();
+        let (kname, grid) = if mma { ("attn_mma_b", (c.n_head_kv as u32, t.div_ceil(8) as u32)) } else { ("attn_b", (c.n_head as u32, t as u32)) };
+        let mut args = vec![
                 A::P(p.q),
                 A::P(p.r),
                 A::P(p.sinks),
@@ -361,8 +360,11 @@ impl Engine {
                 A::I(if l.swa { c.n_swa as i32 } else { 0 }),
                 A::I(s.cache_len as i32),
                 A::F(1.0 / (c.head_dim as f32).sqrt()),
-            ],
-        )?;
+        ];
+        if mma {
+            args.push(A::I(t as i32));
+        }
+        self.launch(kname, grid, 256, 0, &args)?;
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
         if ip % c.block == 0 {
             let slot_p = *pool_next;

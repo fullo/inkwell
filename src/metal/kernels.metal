@@ -1285,3 +1285,144 @@ kernel void rows_repeat(constant RepeatArgs& a [[buffer(0)]], uint2 bid [[thread
     if (r >= a.rows || i >= a.n) return;
     a.out[(long)r * a.n + i] = a.x[(long)(r / a.rep) * a.n + i];
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// Prompt attention on the simdgroup matrix units: one threadgroup per (kv head, 8 tokens), one simdgroup per
+// query head of the group (8 heads share a kv head), so every K/V row read from memory serves 64 queries
+// instead of 1. Same math as attn_b / attn_decode: scores q.k*scale + rel_bias[d].r_h for d < extent, online
+// softmax with the sink in the denominator, output gated by sigmoid(gate). Blocks of 16 keys staged in f32.
+#define AK 16
+struct AttnMmaArgs {
+    device const float* q; device const float* r; device const float* sinks; device const float* gate;
+    device const u16* kcache; device const u16* vcache; device const float* rel_bias; device const int* d_pos;
+    device float* out;
+    int nh, nkv, hd, nrel, extent, window, cache_len;
+    float scale;
+    int T;
+};
+kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
+                       uint2 tid2 [[thread_position_in_threadgroup]], uint lane [[thread_index_in_simdgroup]],
+                       uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float Ks[AK * 128];
+    threadgroup float Vs[AK * 128];
+    threadgroup float Ss[8][8 * AK];
+    threadgroup float Ds[8][64];
+    const int T = a.T;
+    const int hd = 128, nh = a.nh, G = nh / a.nkv;
+    const int kh = bid.x, t0 = bid.y * 8, h = kh * G + sg, tid = tid2.x;
+    const int pos0 = a.d_pos[0];
+    const int row = lane / 4, cq = lane % 4;
+    const int t = min(t0 + row, T - 1);
+    const int pos = pos0 + t;
+    const int first = a.window > 0 ? max(0, pos - a.window + 1) : 0;
+    const int posmax = pos0 + min(t0 + 7, T - 1);
+    const int jlo = a.window > 0 ? max(0, pos0 + t0 - a.window + 1) : 0;
+    const long qs = (long)nh * hd;
+    float rh[16];
+    for (int i = 0; i < a.nrel && i < 16; ++i) rh[i] = a.r[(long)t * nh * a.nrel + h * a.nrel + i];
+    simdgroup_float8x8 Qf[16], O[16];
+    for (int i = 0; i < 16; ++i) {
+        simdgroup_load(Qf[i], a.q + (long)t0 * qs + h * hd + i * 8, qs);
+        O[i] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    }
+    float m = -1e30f, l = 0.0f;
+    const long kv_stride = (long)a.nkv * hd;
+    for (int jb = jlo; jb <= posmax; jb += AK) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (int i = tid; i < AK * 32; i += 256) {
+            int key = i / 32, d4 = i % 32, j = jb + key;
+            float4 kv = float4(0.0f), vv = float4(0.0f);
+            if (j <= posmax) {
+                long base = (long)(j % a.cache_len) * kv_stride + kh * hd + d4 * 4;
+                kv = float4(h2f(a.kcache[base]), h2f(a.kcache[base + 1]), h2f(a.kcache[base + 2]), h2f(a.kcache[base + 3]));
+                vv = float4(h2f(a.vcache[base]), h2f(a.vcache[base + 1]), h2f(a.vcache[base + 2]), h2f(a.vcache[base + 3]));
+            }
+            ((threadgroup float4*)Ks)[i] = kv;
+            ((threadgroup float4*)Vs)[i] = vv;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // S = Q K^T for the 16 keys (two 8x8 blocks)
+        for (int kb = 0; kb < AK / 8; ++kb) {
+            simdgroup_float8x8 S = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+            for (int i = 0; i < 16; ++i) {
+                simdgroup_float8x8 Kf;
+                simdgroup_load(Kf, Ks + kb * 8 * 128 + i * 8, 128, ulong2(0, 0), true);
+                simdgroup_multiply_accumulate(S, Qf[i], Kf, S);
+            }
+            simdgroup_store(S, &Ss[sg][kb * 8], AK);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        // online softmax of the row: 4 lanes per row, 4 keys each
+        float sv[4], bm = -1e30f;
+        bool ok[4];
+        for (int c = 0; c < 4; ++c) {
+            int col = cq * 4 + c, j = jb + col, d = pos - j;
+            ok[c] = j >= first && j <= pos;
+            float s = Ss[sg][row * AK + col] * a.scale;
+            if (ok[c] && d < a.extent) {
+                device const float* rb = a.rel_bias + (long)d * a.nrel;
+                float bsum = 0.0f;
+                for (int i = 0; i < a.nrel && i < 16; ++i) bsum += rb[i] * rh[i];
+                s += bsum;
+            }
+            sv[c] = s;
+            if (ok[c]) bm = fmax(bm, s);
+        }
+        bm = fmax(bm, simd_shuffle_xor(bm, 1));
+        bm = fmax(bm, simd_shuffle_xor(bm, 2));
+        float mn = fmax(m, bm);
+        float cf = exp(m - mn);
+        float ps = 0.0f;
+        for (int c = 0; c < 4; ++c) {
+            float p = ok[c] ? exp(sv[c] - mn) : 0.0f;
+            Ss[sg][row * AK + cq * 4 + c] = p;
+            ps += p;
+        }
+        ps += simd_shuffle_xor(ps, 1);
+        ps += simd_shuffle_xor(ps, 2);
+        l = l * cf + ps;
+        m = mn;
+        // rescale the rows of O by cf: diag(cf) x O
+        Ds[sg][lane] = 0.0f;
+        Ds[sg][lane + 32] = 0.0f;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (cq == 0) Ds[sg][row * 9] = cf;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_float8x8 D, P[AK / 8];
+        simdgroup_load(D, Ds[sg], 8);
+        for (int kb = 0; kb < AK / 8; ++kb) simdgroup_load(P[kb], &Ss[sg][kb * 8], AK);
+        for (int i = 0; i < 16; ++i) {
+            simdgroup_multiply(O[i], D, O[i]);
+            for (int kb = 0; kb < AK / 8; ++kb) {
+                simdgroup_float8x8 Vf;
+                simdgroup_load(Vf, Vs + kb * 8 * 128 + i * 8, 128);
+                simdgroup_multiply_accumulate(O[i], P[kb], Vf, O[i]);
+            }
+        }
+    }
+    // the sink in the denominator: out = O exp(m - M) / (l exp(m - M) + exp(sink - M)), M = max(m, sink)
+    float sink = a.sinks[(long)t * nh + h];
+    float M = fmax(m, sink);
+    float e = exp(m - M);
+    float f = e / (l * e + exp(sink - M));
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    Ds[sg][lane] = 0.0f;
+    Ds[sg][lane + 32] = 0.0f;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (cq == 0) Ds[sg][row * 9] = f;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 D;
+    simdgroup_load(D, Ds[sg], 8);
+    for (int i = 0; i < 16; ++i) {
+        simdgroup_multiply(O[i], D, O[i]);
+        simdgroup_store(O[i], a.out + (long)t0 * qs + h * hd + i * 8, qs);
+    }
+    simdgroup_barrier(mem_flags::mem_device);
+    // the gate, element by element, on the rows of real tokens
+    for (int i = lane; i < 8 * hd; i += 32) {
+        int rr = i / hd, dd = i % hd;
+        if (t0 + rr >= T) continue;
+        long o = (long)(t0 + rr) * qs + h * hd + dd;
+        a.out[o] = a.out[o] * sigm(a.gate[o]);
+    }
+}
