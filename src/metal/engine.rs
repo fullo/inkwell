@@ -472,6 +472,10 @@ impl Engine {
     }
 
     fn launch(&self, name: &str, grid: (u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        self.launch_k(name, grid, block, smem, args, name)
+    }
+    /// `launch` with the profile entry named `key` (e.g. the kernel with the matrix shape)
+    fn launch_k(&self, name: &str, grid: (u32, u32), block: u32, smem: u32, args: &[A], key: &str) -> Result<()> {
         {
             let mut cur = self.batch.borrow_mut();
             if cur.is_none() {
@@ -479,7 +483,7 @@ impl Engine {
             }
             self.dev.launch(cur.as_ref().unwrap(), name, (grid.0, grid.1, 1), block, smem, args)?;
         }
-        self.prof_mark(name)
+        self.prof_mark(key)
     }
 
     /// With the profile on: wait for the kernel just queued (and anything before it) and add its GPU time.
@@ -520,7 +524,8 @@ impl Engine {
         let name = gemv_name(w.ty).with_context(|| format!("no gemv for {:?}", w.ty))?;
         let rpc = 8;
         let grid = (w.rows.div_ceil(rpc) as u32, n_slots as u32);
-        self.launch(
+        let key = if self.prof.borrow().is_some() { format!("{name} {}x{} x{n_slots}", w.rows, w.cols) } else { String::new() };
+        self.launch_k(
             name,
             grid,
             256,
@@ -538,6 +543,7 @@ impl Engine {
                 A::I(w.cols as i32),
                 A::I(rpc as i32),
             ],
+            &key,
         )
     }
 

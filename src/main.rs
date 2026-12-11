@@ -242,6 +242,14 @@ fn main() -> Result<()> {
         return gpu::selftest::prefill_check(g, n);
     }
     #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-gen") {
+        let (f, _) = parse_flags(&args[2..]);
+        let p = f.get("model").ok_or_else(|| anyhow::anyhow!("metal-gen --model FILE [--tokens N]"))?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(128), |v| v.parse())?;
+        return gpu::selftest::gen_check(g, n);
+    }
+    #[cfg(target_os = "macos")]
     if args.get(1).map(String::as_str) == Some("metal-ppl") {
         let (f, _) = parse_flags(&args[2..]);
         let usage = || anyhow::anyhow!("metal-ppl --model FILE --file TEXT [--tokens N]");

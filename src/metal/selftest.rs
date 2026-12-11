@@ -399,3 +399,52 @@ pub fn ppl_check(g: &'static Gguf, file: &str, n: usize) -> Result<()> {
     }
     Ok(())
 }
+
+/// `inkwell metal-gen --model F [--tokens N]`: generation speed after a short prompt (greedy, N tokens), and with
+/// INKWELL_METAL_PROFILE=1 the GPU time of every kernel over 32 more tokens.
+pub fn gen_check(g: &'static Gguf, n: usize) -> Result<()> {
+    let tok = crate::tokenizer::Tokenizer::load(g)?;
+    let ids = tok.encode("Write a long, detailed explanation of how a mixture-of-experts language model works, step by step.");
+    let cfg = crate::model::Model::load(g)?.cfg;
+    let mut e = super::Engine::new(g, cfg, ids.len() + n + 128)?;
+    e.set_sampling(0.0, 42)?;
+    e.reset()?;
+    e.prefill(&ids)?;
+    let _ = e.next_token()?;
+    let mut times = Vec::with_capacity(n);
+    let t0 = std::time::Instant::now();
+    for _ in 0..n {
+        let t = std::time::Instant::now();
+        e.step_next()?;
+        let _ = e.next_token()?;
+        times.push(t.elapsed().as_secs_f64());
+    }
+    let dt = t0.elapsed().as_secs_f64();
+    times.sort_by(|a, b| a.total_cmp(b));
+    println!(
+        "generation: {n} tokens after a prompt of {} in {dt:.2} s = {:.2} tok/s (per token: median {:.1} ms, fastest {:.1}, slowest {:.1})",
+        ids.len(),
+        n as f64 / dt,
+        1e3 * times[n / 2],
+        1e3 * times[0],
+        1e3 * times[n - 1]
+    );
+    if std::env::var_os("INKWELL_METAL_PROFILE").is_some() {
+        let m = 32;
+        e.prof_start()?;
+        let t0 = std::time::Instant::now();
+        for _ in 0..m {
+            e.step_next()?;
+            let _ = e.next_token()?;
+        }
+        let wall = t0.elapsed().as_secs_f64();
+        let v = e.prof_take();
+        let total: f64 = v.iter().map(|x| x.2).sum();
+        let launches: usize = v.iter().map(|x| x.1).sum();
+        println!("profile of {m} tokens: GPU {:.2} ms a token in {} kernels a token, wall {:.2} ms a token (every kernel waited for)", 1e3 * total / m as f64, launches / m, 1e3 * wall / m as f64);
+        for (k, cnt, t) in v.iter().take(30) {
+            println!("  {:>6.1}%  {:>7.3} ms/token  {:>5}x/token  {k}", 100.0 * t / total, 1e3 * t / m as f64, cnt / m);
+        }
+    }
+    Ok(())
+}
