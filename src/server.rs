@@ -2071,7 +2071,11 @@ pub fn serve(
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
     let g = models.fast;
-    let ctx_len = models.ctx_fast.max(models.ctx_precise).max(if models.ultra.is_some() { models.ctx_ultra } else { 0 });
+    // the largest context among the modes that can really be loaded (a fast model that does not fit, or a missing
+    // precise model, must not announce its context to the clients)
+    let ctx_len = (if models.fast_ok { models.ctx_fast } else { 0 })
+        .max(if models.precise.is_some() { models.ctx_precise } else { 0 })
+        .max(if models.ultra.is_some() { models.ctx_ultra } else { 0 });
     let has_precise = models.precise.is_some();
     let status = Arc::new(Mutex::new(json!({
         "policy": models.policy,
