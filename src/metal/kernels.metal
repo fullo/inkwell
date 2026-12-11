@@ -720,3 +720,90 @@ kernel void logits_argmax(constant ArgmaxArgs& a [[buffer(0)]], TG_ARGS) {
         a.d_pos[0] = pos + 1;
     }
 }
+
+// softcap the logits, then greedy (temp <= 0) or sample from softmax(logits / temp) with a counter-based RNG;
+// writes the next token, records it at gen[pos], pos++. One threadgroup of 1024 threads (kernels6.cu).
+inline u64 splitmix64(u64 x) {
+    x += 0x9E3779B97F4A7C15ul;
+    x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ul;
+    x = (x ^ (x >> 27)) * 0x94D049BB133111EBul;
+    return x ^ (x >> 31);
+}
+
+struct SampleArgs {
+    device float* logits; int n; float cap; device const float* temp_p; device u64* rng;
+    device int* d_tok; device int* d_pos; device int* gen;
+};
+kernel void logits_sample(constant SampleArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float bv[32];
+    threadgroup int bi[32];
+    threadgroup float wsum[32];
+    threadgroup float s_best, s_u;
+    threadgroup int s_idx;
+    const float temp = a.temp_p[0];
+    int n = a.n;
+    float best = -1e30f;
+    int bidx = 0;
+    for (int i = tid; i < n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) { v = a.cap * tanh(v / a.cap); a.logits[i] = v; }
+        if (v > best) { best = v; bidx = i; }
+    }
+    for (ushort o = 16; o > 0; o >>= 1) {
+        float ov = simd_shuffle_xor(best, o);
+        int oi = simd_shuffle_xor(bidx, o);
+        if (ov > best || (ov == best && oi < bidx)) { best = ov; bidx = oi; }
+    }
+    if (lane == 0) { bv[sg] = best; bi[sg] = bidx; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        for (int k = 1; k < (int)nsg; ++k)
+            if (bv[k] > best || (bv[k] == best && bi[k] < bidx)) { best = bv[k]; bidx = bi[k]; }
+        s_best = best;
+        s_idx = bidx;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (temp > 0.0f) {
+        // each thread owns a contiguous chunk; a scan of the chunk sums finds the sampled index
+        float mx = s_best, inv_t = 1.0f / temp;
+        int per = (n + nt - 1) / nt;
+        int b0 = tid * per, b1 = min(n, b0 + per);
+        float local = 0.0f;
+        for (int i = b0; i < b1; ++i) local += exp((a.logits[i] - mx) * inv_t);
+        float x = simd_prefix_inclusive_sum(local);
+        if (lane == 31) wsum[sg] = x;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (sg == 0) {
+            float y = lane < nsg ? wsum[lane] : 0.0f;
+            y = simd_prefix_inclusive_sum(y);
+            if (lane < nsg) wsum[lane] = y;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float incl = x + (sg > 0 ? wsum[sg - 1] : 0.0f);
+        float excl = incl - local;
+        if (tid == 0) {
+            u64 st = a.rng[0];
+            a.rng[0] = st + 1;
+            u64 r = splitmix64(st);
+            s_u = (float)((r >> 40) * (1.0f / 16777216.0f)) * wsum[nsg - 1];
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        float u = s_u;
+        if (u >= excl && u < incl && b0 < b1) {
+            float acc = excl;
+            int pick = b1 - 1;
+            for (int i = b0; i < b1; ++i) {
+                acc += exp((a.logits[i] - mx) * inv_t);
+                if (acc > u) { pick = i; break; }
+            }
+            s_idx = pick;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    if (tid == 0) {
+        int pos = a.d_pos[0];
+        a.d_tok[0] = s_idx;
+        a.gen[pos] = s_idx;
+        a.d_pos[0] = pos + 1;
+    }
+}

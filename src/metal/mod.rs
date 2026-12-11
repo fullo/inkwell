@@ -2,16 +2,17 @@
 //! the server, the chat, the console and the tools work unchanged. Chosen at compile time: a Windows or Linux
 //! build contains only CUDA, a macOS build only Metal.
 //!
-//! Status: stage 1 of the port (docs: the plan in the thread "Portare Inkwell su Mac con Metal"): the device,
-//! the GGUF file mapped into GPU-visible memory without a copy, the MSL kernels compiled at startup, and a
-//! self-test (`inkwell metal-test`). The engine itself (generation, prompt reading) comes in the next stages;
-//! until then `Engine::new` returns an error that says so.
+//! Status: stage 2 of the port. The device, the GGUF file mapped into GPU-visible memory without a copy, the
+//! MSL kernels compiled at startup, a self-test (`inkwell metal-test`), and an engine that decodes one token at
+//! a time with the f16 KV cache (engine.rs); `inkwell gpu-check` compares it with the CPU reference.
 
 pub mod dev;
+mod engine;
 pub mod selftest;
 
+pub use engine::Engine;
+
 use crate::gguf::{Gguf, TensorInfo};
-use crate::model::Config;
 use anyhow::{Result, bail};
 pub use crate::shared::{KvMode, PT, PT_MAX, forced_chunk};
 use dev::{Buf, Dev, PAGE};
@@ -131,100 +132,10 @@ impl Weights {
     }
 }
 
-/// What one decoded token did (the console's telemetry); filled by the engine once it exists.
+/// What one decoded token did (the console's telemetry); not filled on Metal yet.
 pub struct TokenTrace {
     pub ids: Vec<i32>,
     pub w: Vec<f32>,
     pub alt_ids: Vec<u32>,
     pub alt_p: Vec<f32>,
-}
-
-/// The engine, same interface as gpu.rs. Not built yet on Metal (stage 2 of the port).
-pub struct Engine {
-    pub vram_used: usize,
-    pub host_weight_bytes: usize,
-    pub cfg: Config,
-    pub pt: usize,
-    pub max_ctx: usize,
-    pub temp: f32,
-    pub expert_bytes: Vec<usize>,
-    pub host_expert_bytes: Vec<usize>,
-    pub host_experts: Vec<Vec<usize>>,
-    pub kv_desc: String,
-    pub kv_reserve: usize,
-    pub kv_per_tok: usize,
-    pub layer_dense_bytes: Vec<usize>,
-    pub head_bytes: usize,
-}
-
-const NOT_YET: &str = "the Metal engine is not built yet (stage 2 of the Mac port); `inkwell metal-test` checks the device";
-
-macro_rules! not_yet {
-    ($($name:ident ( $($arg:ident : $ty:ty),* ) -> $ret:ty;)*) => {
-        $(
-            #[allow(unused_variables)]
-            pub fn $name(&self, $($arg: $ty),*) -> Result<$ret> { bail!(NOT_YET) }
-        )*
-    };
-}
-
-impl Engine {
-    pub fn new(_g: &'static Gguf, _cfg: Config, _max_ctx: usize) -> Result<Self> {
-        bail!(NOT_YET)
-    }
-
-    #[allow(unused_variables)]
-    pub fn set_sampling(&mut self, temp: f32, seed: u64) -> Result<()> {
-        bail!(NOT_YET)
-    }
-    pub fn capture(&mut self) -> Result<()> {
-        bail!(NOT_YET)
-    }
-    #[allow(unused_variables)]
-    pub fn set_trace(&mut self, on: bool, alts: bool) -> Result<()> {
-        bail!(NOT_YET)
-    }
-    pub fn tracing(&self) -> bool {
-        false
-    }
-    pub fn n_slots(&self) -> usize {
-        0
-    }
-    pub fn visits(&self) -> Vec<(usize, usize, usize, bool)> {
-        Vec::new()
-    }
-    pub fn kv_signature(&self, model_id: &str) -> String {
-        format!("{model_id}|metal")
-    }
-    #[allow(unused_variables)]
-    pub fn spec_verify(&self, cur: u32, drafts: &[u32], u01: &mut dyn FnMut() -> f32) -> Result<Vec<u32>> {
-        bail!(NOT_YET)
-    }
-
-    not_yet! {
-        kbench() -> ();
-        profile_chunk(toks: &[u32]) -> ();
-        profile(tok: u32) -> ();
-        read_trace() -> TokenTrace;
-        take_prefill_hist() -> Vec<i32>;
-        set_sampling_now(temp: f32, seed: u64) -> ();
-        set_pos(pos: usize) -> ();
-        snapshot(i: usize, restore: bool) -> ();
-        reset() -> ();
-        next_token() -> u32;
-        step_next() -> ();
-        pos() -> usize;
-        logits() -> Vec<f32>;
-        forward_logits(tok: u32) -> Vec<f32>;
-        generate(prompt: &[u32], n: usize) -> (Vec<u32>, f64, f64);
-        prefill_chunk(toks: &[u32], last: bool) -> ();
-        eval_nll(toks: &[u32]) -> (Vec<f32>, Vec<u32>);
-        prefill_part(toks: &[u32], last: bool) -> ();
-        prefill(toks: &[u32]) -> ();
-        capture_ckpt() -> Vec<u8>;
-        capture_ckpt_before_last() -> Vec<u8>;
-        restore_state(data: &[u8], pos: usize) -> ();
-        dump_rows(lmax: usize) -> Vec<u8>;
-        load_entry(e: &kvdisk::Entry, ckpt: usize) -> ();
-    }
 }

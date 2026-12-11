@@ -150,54 +150,56 @@ impl Dev {
     }
 
     /// Start a batch of kernels: they run in order, each one seeing the writes of the previous ones.
-    pub fn batch(&self) -> Result<Batch<'_>> {
+    pub fn batch(&self) -> Result<Batch> {
         let cb = self.queue.commandBuffer().context("no command buffer")?;
         let enc = cb.computeCommandEncoder().context("no compute encoder")?;
         for b in self.bufs.borrow().iter() {
             let r: &ProtocolObject<dyn MTLResource> = ProtocolObject::from_ref(&**b);
             enc.useResource_usage(r, MTLResourceUsage::Read | MTLResourceUsage::Write);
         }
-        Ok(Batch { dev: self, cb, enc })
+        Ok(Batch { cb, enc, n: std::cell::Cell::new(0) })
+    }
+
+    /// Queue kernel `name` on a grid of `grid` threadgroups of `block` threads, with `smem` bytes of dynamic
+    /// threadgroup memory (bound at index 0) and the arguments packed in one block (buffer index 0).
+    pub fn launch(&self, b: &Batch, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        let p = self.pipe(name)?;
+        if block as usize > p.maxTotalThreadsPerThreadgroup() {
+            bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
+        }
+        b.enc.setComputePipelineState(&p);
+        let bytes = pack(args);
+        unsafe {
+            b.enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len(), 0);
+            if smem > 0 {
+                b.enc.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
+            }
+        }
+        b.enc.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize { width: grid.0 as usize, height: grid.1 as usize, depth: grid.2 as usize },
+            MTLSize { width: block as usize, height: 1, depth: 1 },
+        );
+        b.n.set(b.n.get() + 1);
+        Ok(())
     }
 
     /// One kernel, run to completion (tests and one-off work).
     pub fn run(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
         let b = self.batch()?;
-        b.launch(name, grid, block, smem, args)?;
+        self.launch(&b, name, grid, block, smem, args)?;
         b.wait()
     }
 }
 
 /// A command buffer being filled with kernels (the Metal counterpart of the work queued on a CUDA stream).
-pub struct Batch<'a> {
-    dev: &'a Dev,
+pub struct Batch {
     cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
     enc: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
+    /// kernels queued so far
+    pub n: std::cell::Cell<usize>,
 }
 
-impl Batch<'_> {
-    /// Queue kernel `name` on a grid of `grid` threadgroups of `block` threads, with `smem` bytes of dynamic
-    /// threadgroup memory (bound at index 0) and the arguments packed in one block (buffer index 0).
-    pub fn launch(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
-        let p = self.dev.pipe(name)?;
-        if block as usize > p.maxTotalThreadsPerThreadgroup() {
-            bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
-        }
-        self.enc.setComputePipelineState(&p);
-        let bytes = pack(args);
-        unsafe {
-            self.enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len(), 0);
-            if smem > 0 {
-                self.enc.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
-            }
-        }
-        self.enc.dispatchThreadgroups_threadsPerThreadgroup(
-            MTLSize { width: grid.0 as usize, height: grid.1 as usize, depth: grid.2 as usize },
-            MTLSize { width: block as usize, height: 1, depth: 1 },
-        );
-        Ok(())
-    }
-
+impl Batch {
     /// Send the batch to the GPU and wait for it.
     pub fn wait(self) -> Result<()> {
         self.enc.endEncoding();
