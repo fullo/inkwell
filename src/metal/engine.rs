@@ -204,6 +204,8 @@ pub struct Engine {
     group: std::cell::Cell<u8>,
     /// the last batch sent by `flush` and not waited for
     pending: RefCell<Option<super::dev::Pending>>,
+    /// calls of `flush` in this token
+    fcount: std::cell::Cell<usize>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -249,7 +251,9 @@ impl Engine {
         let k = cfg.n_expert_used;
         let n_loop_q = 4 * d * n_core;
         let output_rows = g.tensor("output.weight")?.dims[1] as usize;
-        let bufs_f32 = d * (1 + POOL + 3 + 3 + 4 + 2 + 2 + 3 + 6) + 256 + 4 * nh + 2 * kvd * 2 + 128 + cfg.n_head * (cfg.n_rel + 1)
+        // (+ 8 * d + 512: the scratch of the second and third loop controller, see `controls`)
+        // (+ 4 * d * n_core: the messages of every core layer of a pass, see `record`)
+        let bufs_f32 = d * (1 + POOL + 3 + 3 + 4 + 2 + 2 + 3 + 6) + 8 * d + 4 * d * n_core + 512 + 256 + 4 * nh + 2 * kvd * 2 + 128 + cfg.n_head * (cfg.n_rel + 1)
             + cfg.n_expert + k * (2 + 3 * cfg.n_ff_exp + d) + output_rows + n_loop_q + 64;
         let pbytes = PBufs::bytes(&cfg, pt);
         let size = kv_bytes + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + pbytes;
@@ -367,11 +371,11 @@ impl Engine {
             pool: f(POOL * d)?,
             inbuf: f(3 * d)?,
             ctlout: f(3 * d)?,
-            msg: f(4 * d)?,
-            cat: f(2 * d)?,
-            ctlg: f(256)?,
-            ga: f(d)?,
-            fo: f(d)?,
+            msg: f(4 * d * n_core)?,
+            cat: f(3 * 2 * d)?,
+            ctlg: f(3 * 256)?,
+            ga: f(3 * d)?,
+            fo: f(3 * d)?,
             normed: f(3 * d)?,
             q: f(nh)?,
             kr: f(kvd)?,
@@ -465,6 +469,7 @@ impl Engine {
             prof: RefCell::new(None),
             group: std::cell::Cell::new(0),
             pending: RefCell::new(None),
+            fcount: std::cell::Cell::new(0),
             hist_all,
             hist_bytes,
             snaps,
@@ -486,14 +491,21 @@ impl Engine {
         }
         Ok(())
     }
-    /// Send the kernels queued so far to the GPU and go on encoding: the GPU works on one part of a token while
-    /// the CPU encodes the next (a token is ~1700 kernels; encoded as one batch, the GPU waited for all of them).
-    /// Off by default: measured on the M1 Pro, 19.3 tok/s against 19.7 with one batch per token (the GPU was
-    /// already 97% busy: the event and the batch boundaries cost more than the encoding overlap gives).
-    /// INKWELL_METAL_FLUSH=1 turns it on.
+    /// Send the kernels queued so far to the GPU and go on encoding: the GPU works on the first layers of a token
+    /// while the CPU encodes the rest (~1700 kernels, 0.65 ms of encoding on an M5 Pro). Called after every layer;
+    /// by default only the call after the second layer sends: on the M5 Pro 48.3 tok/s against 46.9 with one
+    /// batch per token and 48.1 with a batch per layer (on the M1 Pro a batch per layer was slower than one per
+    /// token, 19.3 against 19.7: every batch boundary costs). INKWELL_METAL_FLUSH=1: after every layer, 0: never.
     fn flush(&self) {
-        static OFF: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
-        if *OFF.get_or_init(|| std::env::var_os("INKWELL_METAL_FLUSH").is_none()) {
+        static MODE: std::sync::OnceLock<u8> = std::sync::OnceLock::new();
+        let mode = *MODE.get_or_init(|| match std::env::var("INKWELL_METAL_FLUSH").as_deref() {
+            Ok("1") => 1,
+            Ok("0") => 0,
+            _ => 2,
+        });
+        let k = self.fcount.get();
+        self.fcount.set(k + 1);
+        if mode == 0 || (mode == 2 && k != 1) {
             return;
         }
         if let Some(b) = self.batch.borrow_mut().take() {
@@ -692,24 +704,55 @@ impl Engine {
     }
 
     fn control(&self, cur: u64, msg: u64, lp: &GLoop, j: usize, out: u64) -> Result<()> {
+        self.controls(&[(cur, msg, j, out)], lp)
+    }
+
+    /// The loop controllers `c` (input, message, controller j, output), at most 3, independent of each other: each
+    /// has its own scratch, and their kernels go step by step side by side (ctl_cat, down, gain and forget, combine:
+    /// 4 steps for the three controllers of q, k and v, not 12). The same kernels on the same inputs as one after
+    /// the other.
+    fn controls(&self, c: &[(u64, u64, usize, u64)], lp: &GLoop) -> Result<()> {
         let d = self.cfg.n_embd;
-        self.launch("ctl_cat", (1, 1), 512, 0, &[A::P(cur), A::P(msg), A::P(self.b.cat), A::I(d as i32)])?;
-        self.mv(&lp.down[j], self.b.cat, self.b.ctlg)?;
+        let b = &self.b;
+        let cat = |k: usize| b.cat + (k * 2 * d * 4) as u64;
+        let ctlg = |k: usize| b.ctlg + (k * 256 * 4) as u64;
+        let ga = |k: usize| b.ga + (k * d * 4) as u64;
+        let fo = |k: usize| b.fo + (k * d * 4) as u64;
         self.together(|| {
-            self.mv(&lp.gain[j], self.b.ctlg, self.b.ga)?;
-            self.mv(&lp.forget[j], self.b.ctlg, self.b.fo)
+            for (k, &(cur, msg, _, _)) in c.iter().enumerate() {
+                self.launch("ctl_cat", (1, 1), 512, 0, &[A::P(cur), A::P(msg), A::P(cat(k)), A::I(d as i32)])?;
+            }
+            Ok(())
         })?;
-        self.launch(
-            "ctl_combine",
-            (d.div_ceil(256) as u32, 1),
-            256,
-            0,
-            &[A::P(cur), A::P(msg), A::P(self.b.ga), A::P(self.b.fo), A::P(out), A::I(d as i32)],
-        )
+        self.together(|| {
+            for (k, &(_, _, j, _)) in c.iter().enumerate() {
+                self.mv(&lp.down[j], cat(k), ctlg(k))?;
+            }
+            Ok(())
+        })?;
+        self.together(|| {
+            for (k, &(_, _, j, _)) in c.iter().enumerate() {
+                self.mv(&lp.gain[j], ctlg(k), ga(k))?;
+                self.mv(&lp.forget[j], ctlg(k), fo(k))?;
+            }
+            Ok(())
+        })?;
+        self.together(|| {
+            for (k, &(cur, msg, _, out)) in c.iter().enumerate() {
+                self.launch(
+                    "ctl_combine",
+                    (d.div_ceil(256) as u32, 1),
+                    256,
+                    0,
+                    &[A::P(cur), A::P(msg), A::P(ga(k)), A::P(fo(k)), A::P(out), A::I(d as i32)],
+                )?;
+            }
+            Ok(())
+        })
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn layer(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<&GLoop>) -> Result<()> {
+    fn layer(&self, il: usize, ip: usize, slot: usize, blocks: &mut Vec<usize>, pool_next: &mut usize, msgs: Option<(&GLoop, u64)>) -> Result<()> {
         let c = &self.cfg;
         let b = &self.b;
         let l = &self.layers[il];
@@ -724,19 +767,25 @@ impl Engine {
             self.mix(blocks, b.cur, q, nq, b.inbuf)?;
             inp = if l.swa { [b.inbuf; 3] } else { [b.inbuf, b.inbuf + fd, b.inbuf + 2 * fd] };
         }
-        if let Some(lp) = msgs {
+        if let Some((lp, msg)) = msgs {
+            let mut c = [(0u64, 0u64, 0usize, 0u64); 3];
             for j in 0..3 {
                 let out = b.ctlout + j as u64 * fd;
-                self.control(inp[j], b.msg + j as u64 * fd, lp, j, out)?;
+                c[j] = (inp[j], msg + j as u64 * fd, j, out);
                 inp[j] = out;
             }
+            self.controls(&c, lp)?;
         }
         let normed = [b.normed, b.normed + fd, b.normed + 2 * fd];
         let n_in = if l.swa {
             if msgs.is_some() {
-                for j in 0..3 {
-                    self.rmsnorm(inp[j], l.attn_norm, normed[j], d, 1)?;
-                }
+                // each reads its input and writes its own buffer
+                self.together(|| {
+                    for j in 0..3 {
+                        self.rmsnorm(inp[j], l.attn_norm, normed[j], d, 1)?;
+                    }
+                    Ok(())
+                })?;
                 normed
             } else {
                 self.rmsnorm(inp[0], l.attn_norm, normed[0], d, 1)?;
@@ -845,8 +894,8 @@ impl Engine {
             self.mix(blocks, b.cur, l.ffn_res_query, 1, b.x)
         })?;
         let mut xp = b.x;
-        if let Some(lp) = msgs {
-            self.control(b.x, b.msg + 3 * fd, lp, 3, b.ctlout)?;
+        if let Some((lp, msg)) = msgs {
+            self.control(b.x, msg + 3 * fd, lp, 3, b.ctlout)?;
             xp = b.ctlout;
         }
         self.rmsnorm(xp, l.ffn_norm, b.xn, d, 1)?;
@@ -884,6 +933,7 @@ impl Engine {
     /// One token: the token in d_tok at the position in d_pos; leaves the logits, the next token in d_tok and
     /// pos + 1 (gpu.rs `record`, with the V1 layers and mix + rmsnorm in place of mix2 for the output).
     fn record(&self) -> Result<()> {
+        self.fcount.set(0);
         let c = &self.cfg;
         let b = &self.b;
         let d = c.n_embd;
@@ -915,24 +965,27 @@ impl Engine {
         let prelude_blocks = blocks.clone();
         let n_core = c.core_end - c.core_start;
         for pass in 0..c.n_passes {
-            let mut bank: Option<(Vec<usize>, usize)> = None;
             if pass > 0 {
                 let bo = pool_next;
                 pool_next += 1;
                 self.copy(b.cur, self.pool(bo), d)?;
-                bank = Some((blocks[prelude_blocks.len() + 1..].to_vec(), bo));
-                self.copy(self.pool(prelude), b.cur, d)?;
+                // the messages of every core layer of this pass read only the bank (pool rows that this pass does
+                // not write): all of them at once, side by side with the copy of the prelude state into cur
+                let bk = blocks[prelude_blocks.len() + 1..].to_vec();
+                self.together(|| {
+                    self.copy(self.pool(prelude), b.cur, d)?;
+                    for (k, lp) in self.loops.iter().enumerate() {
+                        self.mix(&bk, self.pool(bo), lp.query, 4, b.msg + (k * 4 * d * 4) as u64)?;
+                    }
+                    Ok(())
+                })?;
                 blocks = prelude_blocks.clone();
             }
             for ip in c.core_start..c.core_end {
                 let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
-                let lp = &self.loops[ip - c.core_start];
-                let msgs = if let Some((bk, bo)) = &bank {
-                    self.mix(bk, self.pool(*bo), lp.query, 4, b.msg)?;
-                    Some(lp)
-                } else {
-                    None
-                };
+                let k = ip - c.core_start;
+                let lp = &self.loops[k];
+                let msgs = (pass > 0).then(|| (lp, b.msg + (k * 4 * d * 4) as u64));
                 self.layer(ip, ip, slot, &mut blocks, &mut pool_next, msgs)?;
                 self.flush();
             }
