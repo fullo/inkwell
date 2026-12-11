@@ -529,7 +529,8 @@ impl Engine {
     fn gemv(&self, w: &GT, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
         let name = gemv_name(w.ty).with_context(|| format!("no gemv for {:?}", w.ty))?;
         let groups = w.cols / 8;
-        if (w.rows <= 512 || groups < 32) && std::env::var_os("INKWELL_METAL_NO_GEMVS").is_none() {
+        // rows <= 256: q8_0 384x2304 measured 35% slower in gemvs than in the regular GEMV, f32 64x4608 44% faster
+        if (w.rows <= 256 || groups < 32) && std::env::var_os("INKWELL_METAL_NO_GEMVS").is_none() {
             // short or narrow matrix: several threads per row (gemvs_*)
             let tpr = groups.next_power_of_two().clamp(1, 256);
             let rpt = 256 / tpr;
