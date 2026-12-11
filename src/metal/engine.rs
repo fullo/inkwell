@@ -143,6 +143,7 @@ impl Arena {
         Ok(self.base + off as u64)
     }
     fn host(&self, addr: u64) -> *mut u8 {
+        assert!(addr >= self.base && addr < self.base + self.size as u64, "address outside the Metal arena");
         unsafe { (self.buf.contents().as_ptr() as *mut u8).add((addr - self.base) as usize) }
     }
 }
@@ -177,7 +178,6 @@ pub struct Engine {
     b: Bufs,
     /// activations of a prompt chunk (own buffer, see prefill.rs)
     pb: PBufs,
-    _parena: Arena,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -225,7 +225,8 @@ impl Engine {
         let output_rows = g.tensor("output.weight")?.dims[1] as usize;
         let bufs_f32 = d * (1 + POOL + 3 + 3 + 4 + 2 + 2 + 3 + 6) + 256 + 4 * nh + 2 * kvd * 2 + 128 + cfg.n_head * (cfg.n_rel + 1)
             + cfg.n_expert + k * (2 + 3 * cfg.n_ff_exp + d) + output_rows + n_loop_q + 64;
-        let size = kv_bytes + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20);
+        let pbytes = PBufs::bytes(&cfg, pt);
+        let size = kv_bytes + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + pbytes;
         let (buf, base) = dev.alloc(size)?;
         let arena = Arena { buf, base, size, next: std::cell::Cell::new(0) };
         let f = |n: usize| arena.alloc(4 * n);
@@ -378,16 +379,15 @@ impl Engine {
         if std::env::var("INKWELL_KV").map(|v| v != "f16").unwrap_or(false) {
             eprintln!("Metal: the KV cache is f16 in this stage of the port (INKWELL_KV ignored)");
         }
-        let pbytes = PBufs::bytes(&cfg, pt);
-        let (pbuf, pbase) = dev.alloc(pbytes)?;
-        let parena = Arena { buf: pbuf, base: pbase, size: pbytes, next: std::cell::Cell::new(0) };
-        let pb = PBufs::layout(&cfg, pt, &mut |n| parena.alloc(n))?;
+        // the activations of a prompt chunk, in the same arena: the host side of every buffer (write, read) goes
+        // through this one arena
+        let pb = PBufs::layout(&cfg, pt, &mut |n| arena.alloc(n))?;
         let kv_per_tok = 2 * 2 * kvd * (0..n_slots).filter(|&s| !layers_swa[slot_phys(s)]).count();
         let file = g.mmap.len();
         eprintln!(
             "Metal: weights {:.2} GiB (mapped file), engine memory {:.2} GiB (prompt chunk {pt}: {:.2} GiB), context {max_ctx}",
             file as f64 / (1u64 << 30) as f64,
-            (size + pbytes) as f64 / (1u64 << 30) as f64,
+            size as f64 / (1u64 << 30) as f64,
             pbytes as f64 / (1u64 << 30) as f64
         );
         let mut one_expert = vec![0usize; cfg.n_phys];
@@ -407,7 +407,7 @@ impl Engine {
         let head_bytes = g.tensor("output.weight")?.size + g.tensor("output_norm.weight")?.size;
         let n_phys = cfg.n_phys;
         let e = Engine {
-            vram_used: file + size + pbytes,
+            vram_used: file + size,
             host_weight_bytes: 0,
             cfg,
             pt,
@@ -435,7 +435,6 @@ impl Engine {
             slots,
             b,
             pb,
-            _parena: parena,
             hist_all,
             hist_bytes,
             snaps,
