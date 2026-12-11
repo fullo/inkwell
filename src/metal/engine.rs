@@ -206,6 +206,8 @@ pub struct Engine {
     pending: RefCell<Option<super::dev::Pending>>,
     /// calls of `flush` in this token
     fcount: std::cell::Cell<usize>,
+    /// rows of a sliding-window ring past the window (the larger of the chunk and PT)
+    ring_pt: usize,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -235,16 +237,16 @@ impl Engine {
         let n_slots = cfg.n_phys + (cfg.n_passes - 1) * n_core;
         let d = cfg.n_embd;
         let kvd = cfg.n_head_kv * cfg.head_dim;
-        // the SWA rings hold n_swa + PT rows, so any chunk up to PT fits
-        let pt = prefill::metal_chunk(dev.info().working_set);
-        let ring_pt = crate::shared::PT;
         let mut layers_swa = Vec::new();
         for i in 0..cfg.n_phys {
             layers_swa.push(g.tensors.contains_key(&format!("blk.{i}.attn_norm.weight")));
         }
         let slot_phys = |s: usize| if s < cfg.n_phys { s } else { cfg.core_start + (s - cfg.n_phys) % n_core };
-        let cache_len = |s: usize| if layers_swa[slot_phys(s)] { cfg.n_swa + ring_pt } else { max_ctx };
-        let kv_bytes: usize = (0..n_slots).map(|s| 2 * 2 * cache_len(s) * kvd + 512).sum();
+        // the SWA rings hold n_swa + max(chunk, PT) rows, so the chunk fits (at least PT: a 512-token ring is the
+        // layout of the KV files of v0.7.1, kept when the chunk is 512 or smaller)
+        let ring_of = |pt: usize| pt.max(crate::shared::PT);
+        let cache_len_of = |s: usize, pt: usize| if layers_swa[slot_phys(s)] { cfg.n_swa + ring_of(pt) } else { max_ctx };
+        let kv_bytes_of = |pt: usize| -> usize { (0..n_slots).map(|s| 2 * 2 * cache_len_of(s, pt) * kvd + 512).sum() };
         let hist_per_slot = 3 * (2 * kvd + 2 * d);
         let hist_bytes = 4 * hist_per_slot * n_slots;
         let nh = cfg.n_head * cfg.head_dim;
@@ -255,8 +257,19 @@ impl Engine {
         // (+ 4 * d * n_core: the messages of every core layer of a pass, see `record`)
         let bufs_f32 = d * (1 + POOL + 3 + 3 + 4 + 2 + 2 + 3 + 6) + 8 * d + 4 * d * n_core + 512 + 256 + 4 * nh + 2 * kvd * 2 + 128 + cfg.n_head * (cfg.n_rel + 1)
             + cfg.n_expert + k * (2 + 3 * cfg.n_ff_exp + d) + output_rows + n_loop_q + 64;
+        let size_of = |pt: usize| -> usize {
+            kv_bytes_of(pt) + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + PBufs::bytes(&cfg, pt)
+        };
+        // the prompt chunk: the largest that fits next to the weights and this context in what Metal may use
+        // (see metal_chunk); what is already allocated counts, the mapped file at least
+        let info = dev.info();
+        let budget = (info.working_set as usize).saturating_sub((info.allocated as usize).max(g.mmap.len()));
+        let pt = prefill::metal_chunk(|pt| size_of(pt) + prefill::CHUNK_HEADROOM <= budget);
+        let ring_pt = ring_of(pt);
+        let cache_len = |s: usize| cache_len_of(s, pt);
+        let kv_bytes = kv_bytes_of(pt);
         let pbytes = PBufs::bytes(&cfg, pt);
-        let size = kv_bytes + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + pbytes;
+        let size = size_of(pt);
         let (buf, base) = dev.alloc(size)?;
         let arena = Arena { buf, base, size, next: std::cell::Cell::new(0) };
         let f = |n: usize| arena.alloc(4 * n);
@@ -470,6 +483,7 @@ impl Engine {
             group: std::cell::Cell::new(0),
             pending: RefCell::new(None),
             fcount: std::cell::Cell::new(0),
+            ring_pt,
             hist_all,
             hist_bytes,
             snaps,
@@ -1170,8 +1184,14 @@ impl Engine {
         }
         Ok((nll, arg))
     }
+    /// The checkpoints hold the sliding-window rings as they are: a ring sized for a chunk past PT is another
+    /// layout (the signature of v0.7.1 stays for the 512-token ring, so its KV files are still read).
     pub fn kv_signature(&self, model_id: &str) -> String {
-        format!("{model_id}|metal-f16")
+        if self.ring_pt == crate::shared::PT {
+            format!("{model_id}|metal-f16")
+        } else {
+            format!("{model_id}|metal-f16|ring{}", self.ring_pt)
+        }
     }
     /// The part of the state that is not one KV row per position: the rings of the sliding-window layers and the
     /// convolution histories (the same content as the CUDA checkpoint, in this engine's own layout).
