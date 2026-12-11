@@ -76,6 +76,8 @@ struct GSlot {
     kcache: u64,
     vcache: u64,
     cache_len: usize,
+    /// sliding-window layer: its cache is a ring that later tokens overwrite, so a checkpoint keeps all of it
+    ring: bool,
 }
 
 struct Bufs {
@@ -322,6 +324,7 @@ impl Engine {
                 kcache: arena.alloc(2 * cl * kvd)?,
                 vcache: arena.alloc(2 * cl * kvd)?,
                 cache_len: cl,
+                ring: layers_swa[slot_phys(s)],
             });
         }
         let b = Bufs {
@@ -920,22 +923,94 @@ impl Engine {
         Ok((nll, arg))
     }
     pub fn kv_signature(&self, model_id: &str) -> String {
-        format!("{model_id}|metal-f16|{}", self.max_ctx)
+        format!("{model_id}|metal-f16")
     }
+    /// The part of the state that is not one KV row per position: the rings of the sliding-window layers and the
+    /// convolution histories (the same content as the CUDA checkpoint, in this engine's own layout).
     pub fn capture_ckpt(&self) -> Result<Vec<u8>> {
-        bail!("KV cache on disk: not available on Metal yet")
+        self.sync()?;
+        let kvd = self.cfg.n_head_kv * self.cfg.head_dim;
+        let mut out = Vec::new();
+        for s in self.slots.iter().filter(|s| s.ring) {
+            for p in [s.kcache, s.vcache] {
+                let n = 2 * s.cache_len * kvd;
+                let start = out.len();
+                out.resize(start + n, 0u8);
+                unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
+            }
+        }
+        let start = out.len();
+        out.resize(start + self.hist_bytes, 0u8);
+        unsafe { std::ptr::copy_nonoverlapping(self.arena.host(self.hist_all), out[start..].as_mut_ptr(), self.hist_bytes) };
+        Ok(out)
     }
+    /// After a prompt the sampled token is not processed yet, so the state is still the one after the prompt.
     pub fn capture_ckpt_before_last(&self) -> Result<Vec<u8>> {
-        bail!("KV cache on disk: not available on Metal yet")
+        self.capture_ckpt()
     }
-    pub fn restore_state(&self, _data: &[u8], _pos: usize) -> Result<()> {
-        bail!("KV cache on disk: not available on Metal yet")
+    fn restore_ckpt(&self, data: &[u8]) -> Result<()> {
+        self.sync()?;
+        let kvd = self.cfg.n_head_kv * self.cfg.head_dim;
+        let ring: usize = self.slots.iter().filter(|s| s.ring).map(|s| 4 * s.cache_len * kvd).sum();
+        if data.len() != ring + self.hist_bytes {
+            bail!("checkpoint of {} bytes, this engine expects {}", data.len(), ring + self.hist_bytes);
+        }
+        let mut o = 0;
+        for s in self.slots.iter().filter(|s| s.ring) {
+            for p in [s.kcache, s.vcache] {
+                let n = 2 * s.cache_len * kvd;
+                unsafe { std::ptr::copy_nonoverlapping(data[o..].as_ptr(), self.arena.host(p), n) };
+                o += n;
+            }
+        }
+        unsafe { std::ptr::copy_nonoverlapping(data[o..].as_ptr(), self.arena.host(self.hist_all), self.hist_bytes) };
+        Ok(())
     }
-    pub fn dump_rows(&self, _lmax: usize) -> Result<Vec<u8>> {
-        bail!("KV cache on disk: not available on Metal yet")
+    /// Restore a checkpoint taken at `pos` while the KV rows before it are still in place.
+    pub fn restore_state(&self, data: &[u8], pos: usize) -> Result<()> {
+        self.restore_ckpt(data)?;
+        self.set_pos(pos)
     }
-    pub fn load_entry(&self, _e: &kvdisk::Entry, _ckpt: usize) -> Result<()> {
-        bail!("KV cache on disk: not available on Metal yet")
+    /// The rows [0, lmax) of every global-attention cache, K then V, slot after slot.
+    pub fn dump_rows(&self, lmax: usize) -> Result<Vec<u8>> {
+        self.sync()?;
+        let rb = 2 * self.cfg.n_head_kv * self.cfg.head_dim;
+        let mut out = Vec::new();
+        for s in self.slots.iter().filter(|s| !s.ring) {
+            for p in [s.kcache, s.vcache] {
+                let n = rb * lmax.min(s.cache_len);
+                let start = out.len();
+                out.resize(start + rb * lmax, 0u8);
+                unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
+            }
+        }
+        Ok(out)
+    }
+    /// Load the first rows of every global cache and the checkpoint `ckpt` of a file; the engine is then at its
+    /// position.
+    pub fn load_entry(&self, e: &kvdisk::Entry, ckpt: usize) -> Result<()> {
+        use std::io::{Read, Seek, SeekFrom};
+        self.sync()?;
+        let (pos, off, len) = e.ckpts[ckpt];
+        let rb = 2 * self.cfg.n_head_kv * self.cfg.head_dim;
+        let mut f = std::fs::File::open(&e.path)?;
+        let mut stream_off = e.rows_off;
+        for s in self.slots.iter().filter(|s| !s.ring) {
+            if pos > s.cache_len {
+                bail!("saved prompt of {pos} tokens is longer than the context ({})", s.cache_len);
+            }
+            for p in [s.kcache, s.vcache] {
+                f.seek(SeekFrom::Start(stream_off))?;
+                let dst = unsafe { std::slice::from_raw_parts_mut(self.arena.host(p), rb * pos) };
+                f.read_exact(dst)?;
+                stream_off += (rb * e.lmax) as u64;
+            }
+        }
+        let mut data = vec![0u8; len];
+        f.seek(SeekFrom::Start(off))?;
+        f.read_exact(&mut data)?;
+        self.restore_ckpt(&data)?;
+        self.set_pos(pos)
     }
 }
 

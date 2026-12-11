@@ -92,6 +92,16 @@ fn default_model_ultra() -> String {
 }
 
 /// KV bytes per token of the global-attention visits for a --kv value (see the README table)
+/// The KV storage asked with --kv. The Metal engine has only f16 for now (q8/q4/mix come with stage 4 of the Mac
+/// port), so on macOS every other choice becomes f16, and the context is sized for f16.
+fn kv_flag(asked: String) -> String {
+    if cfg!(target_os = "macos") && asked != "f16" {
+        eprintln!("Metal: KV cache in f16 (--kv {asked} is not available on Mac yet)");
+        return "f16".into();
+    }
+    asked
+}
+
 fn kv_bytes_per_token(kv: &str) -> usize {
     match kv.split(':').next().unwrap_or("mix") {
         "f16" => 32 * 1024,
@@ -143,7 +153,7 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let (f, rest) = parse_flags(args);
     let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
     // SAFETY: before any other thread starts
-    unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
+    unsafe { std::env::set_var("INKWELL_KV", kv_flag(get("kv", "mix"))) };
     let path = PathBuf::from(get("model", &default_model()));
     let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
     let tok = tokenizer::Tokenizer::load(g)?;
@@ -227,14 +237,15 @@ fn main() -> Result<()> {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         // SAFETY: before any other thread starts
-        unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
+        let kv = kv_flag(get("kv", "mix"));
+        unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
         let open = |p: &PathBuf| -> Result<&'static gguf::Gguf> { Ok(Box::leak(Box::new(gguf::Gguf::open(p)?))) };
         let mode = get("mode", "auto");
         let fast_path = PathBuf::from(get("model", &default_model()));
         let ultra_path = PathBuf::from(get("model-ultra-fast", &default_model_ultra()));
         let ultra: Option<&'static gguf::Gguf> = if ultra_path.exists() { Some(open(&ultra_path)?) } else { None };
-        let kv_bytes = kv_bytes_per_token(&get("kv", "mix"));
+        let kv_bytes = kv_bytes_per_token(&kv);
         let free = gpu::free_vram().unwrap_or(0);
         // the fast weights fit when the file plus buffers and 32K of KV stay inside the free VRAM
         let fits = |g: &gguf::Gguf| g.mmap.len() + (1.65 * 1073741824.0) as usize + 32768 * kv_bytes <= free;
