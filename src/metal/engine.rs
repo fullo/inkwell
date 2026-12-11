@@ -18,10 +18,22 @@ use std::cell::RefCell;
 mod prefill;
 use prefill::PBufs;
 
-/// Threadgroups a GEMV aims at (INKWELL_METAL_GEMV_TG, default 256): see `gemv`.
+/// Threadgroups a GEMV aims at (INKWELL_METAL_GEMV_TG, default 512): see `gemv`. With 2 rows per simdgroup, on an
+/// M5 Pro the ultra-fast model wrote 48.9 tok/s with 512 against 48.4 with 256 (not measured again on the M1 Pro:
+/// INKWELL_METAL_GEMV_TG=256 INKWELL_METAL_GEMV_R=1 is the GEMV of v0.7.2).
 fn gemv_tg() -> usize {
     static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
-    *V.get_or_init(|| std::env::var("INKWELL_METAL_GEMV_TG").ok().and_then(|v| v.parse().ok()).unwrap_or(256).max(1))
+    *V.get_or_init(|| std::env::var("INKWELL_METAL_GEMV_TG").ok().and_then(|v| v.parse().ok()).unwrap_or(512).max(1))
+}
+
+/// Rows a simdgroup of the GEMV works on at once (INKWELL_METAL_GEMV_R: 1, 2 or 4, default 2): see `gemv_impl`
+/// in kernels.metal. The same results whatever the value (every row sums in the same order).
+fn gemv_r() -> usize {
+    static V: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
+    *V.get_or_init(|| {
+        let r = std::env::var("INKWELL_METAL_GEMV_R").ok().and_then(|v| v.parse::<usize>().ok());
+        r.filter(|r| matches!(r, 1 | 2 | 4)).unwrap_or(2)
+    })
 }
 
 /// rows of the depth-attention pool (gpu.rs POOL)
@@ -602,11 +614,19 @@ impl Engine {
         // memory, 9 KB + up to 8 KB for 2304 columns, while 8 rows of a 2-bit matrix are 5 KB of weights: with 8
         // rows the copies cost more than the weights. So as many rows as keep ~GEMV_TG threadgroups in flight.
         let tg = gemv_tg();
-        let rpc = ((w.rows * n_slots / tg) / 8 * 8).clamp(8, 256);
+        let r = gemv_r();
+        // rows per threadgroup: a multiple of 8 simdgroups x r rows
+        let step = 8 * r;
+        let rpc = ((w.rows * n_slots / tg) / step * step).clamp(step, 256.max(step));
         let grid = (w.rows.div_ceil(rpc) as u32, n_slots as u32);
+        let kname = match r {
+            2 => format!("{name}_r2"),
+            4 => format!("{name}_r4"),
+            _ => name.to_string(),
+        };
         let key = if self.prof.borrow().is_some() { format!("{name} {}x{} x{n_slots}", w.rows, w.cols) } else { String::new() };
         self.launch_k(
-            name,
+            &kname,
             grid,
             256,
             (w.cols * 4) as u32,
