@@ -476,48 +476,69 @@ struct MixArgs {
     int n;
 };
 
-kernel void mix(constant MixArgs& a [[buffer(0)]], TG_ARGS) {
-    threadgroup float red[32];
-    threadgroup float inv[MIX_MAXS];
-    threadgroup float sc[MIX_MAXS * 4];
-    int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
-    int n = a.n, S = a.nb + 1;
-    device const float* st[MIX_MAXS];
-    for (int s = 0; s < a.nb; ++s) st[s] = a.pool + (long)idx[s] * n;
-    st[a.nb] = a.cur;
-    for (int s = 0; s < S; ++s) {
-        float ss = 0.0f;
-        for (int i = tid; i < n; i += nt) ss += st[s][i] * st[s][i];
-        ss = block_sum(ss, red, lane, sg, nsg);
-        if (tid == 0) inv[s] = rsqrt(ss / n + 1e-6f);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    float scale = rsqrt((float)n);
-    for (int q = 0; q < a.nq; ++q) {
-        for (int s = 0; s < S; ++s) {
-            float dot = 0.0f;
-            for (int i = tid; i < n; i += nt) dot += st[s][i] * a.queries[q * n + i];
-            dot = block_sum(dot, red, lane, sg, nsg);
-            if (tid == 0) sc[q * MIX_MAXS + s] = dot * inv[s] * scale;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
+// The depth-attention mix: for every query q, softmax over the S states of (state . query) * inv_rms / sqrt(n),
+// then out[q] = sum_s w[q][s] * inv_rms[s] * state[s]. All S norms and S*nq dots in one pass over the states and
+// one reduction (the version with one block reduction per norm and per dot waited at ~30 barriers per call).
+struct MixStates { device const float* p[MIX_MAXS]; };
+inline void mix_core(thread const MixStates& st, int S, int nq, device const float* queries, int n,
+                     device float* out, long out_stride, uint tid, uint nt, uint lane, uint sg, uint nsg,
+                     threadgroup float* part, threadgroup float* tot) {
+    const int NV = MIX_MAXS * 5;
+    float acc[NV];
+    for (int v = 0; v < NV; ++v) acc[v] = 0.0f;
+    for (int i = tid; i < n; i += nt) {
+        float qv[4];
+        for (int q = 0; q < 4; ++q) qv[q] = q < nq ? queries[q * n + i] : 0.0f;
+        for (int s = 0; s < MIX_MAXS; ++s) {
+            if (s >= S) break;
+            float x = st.p[s][i];
+            acc[s] += x * x;
+            for (int q = 0; q < 4; ++q) acc[MIX_MAXS * (q + 1) + s] += x * qv[q];
         }
     }
+    for (int v = 0; v < NV; ++v) {
+        float t = simd_sum(acc[v]);
+        if (lane == 0) part[sg * NV + v] = t;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if ((int)tid < NV) {
+        float t = 0.0f;
+        for (uint w = 0; w < nsg; ++w) t += part[w * NV + tid];
+        tot[tid] = t;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
     if (tid == 0) {
-        for (int q = 0; q < a.nq; ++q) {
+        float scale = rsqrt((float)n);
+        for (int s = 0; s < S; ++s) tot[s] = rsqrt(tot[s] / n + 1e-6f);
+        for (int q = 0; q < nq; ++q) {
+            threadgroup float* sc = tot + MIX_MAXS * (q + 1);
             float m = -1e30f;
-            for (int s = 0; s < S; ++s) m = fmax(m, sc[q * MIX_MAXS + s]);
+            for (int s = 0; s < S; ++s) { sc[s] = sc[s] * tot[s] * scale; m = fmax(m, sc[s]); }
             float z = 0.0f;
-            for (int s = 0; s < S; ++s) { float e = exp(sc[q * MIX_MAXS + s] - m); sc[q * MIX_MAXS + s] = e; z += e; }
-            for (int s = 0; s < S; ++s) sc[q * MIX_MAXS + s] *= inv[s] / z;
+            for (int s = 0; s < S; ++s) { float e = exp(sc[s] - m); sc[s] = e; z += e; }
+            for (int s = 0; s < S; ++s) sc[s] *= tot[s] / z;
         }
     }
     threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (int q = 0; q < a.nq; ++q)
+    for (int q = 0; q < nq; ++q) {
+        threadgroup const float* sc = tot + MIX_MAXS * (q + 1);
         for (int i = tid; i < n; i += nt) {
-            float acc = 0.0f;
-            for (int s = 0; s < S; ++s) acc += sc[q * MIX_MAXS + s] * st[s][i];
-            a.out[q * n + i] = acc;
+            float o = 0.0f;
+            for (int s = 0; s < S; ++s) o += sc[s] * st.p[s][i];
+            out[q * out_stride + i] = o;
         }
+    }
+}
+
+kernel void mix(constant MixArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float part[16 * MIX_MAXS * 5];
+    threadgroup float tot[MIX_MAXS * 5];
+    int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
+    int n = a.n, S = a.nb + 1;
+    MixStates st;
+    for (int s = 0; s < a.nb; ++s) st.p[s] = a.pool + (long)idx[s] * n;
+    st.p[a.nb] = a.cur;
+    mix_core(st, S, a.nq, a.queries, n, a.out, n, tid, nt, lane, sg, nsg, part, tot);
 }
 
 // cat = [rms(cur), rms(msg)] for the loop controller
@@ -918,48 +939,15 @@ struct MixBArgs {
     int T;
 };
 kernel void mix_b(constant MixBArgs& a [[buffer(0)]], TG_ARGS) {
-    threadgroup float red[32];
-    threadgroup float inv[MIX_MAXS];
-    threadgroup float sc[MIX_MAXS * 4];
+    threadgroup float part[16 * MIX_MAXS * 5];
+    threadgroup float tot[MIX_MAXS * 5];
     int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
     int n = a.n, S = a.nb + 1, t = bid;
     long tn = (long)a.T * n;
-    device const float* st[MIX_MAXS];
-    for (int s = 0; s < a.nb; ++s) st[s] = a.pool + (long)idx[s] * tn + (long)t * n;
-    st[a.nb] = a.cur + (long)t * n;
-    for (int s = 0; s < S; ++s) {
-        float ss = 0.0f;
-        for (int i = tid; i < n; i += nt) ss += st[s][i] * st[s][i];
-        ss = block_sum(ss, red, lane, sg, nsg);
-        if (tid == 0) inv[s] = rsqrt(ss / n + 1e-6f);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-    }
-    float scale = rsqrt((float)n);
-    for (int q = 0; q < a.nq; ++q) {
-        for (int s = 0; s < S; ++s) {
-            float dot = 0.0f;
-            for (int i = tid; i < n; i += nt) dot += st[s][i] * a.queries[q * n + i];
-            dot = block_sum(dot, red, lane, sg, nsg);
-            if (tid == 0) sc[q * MIX_MAXS + s] = dot * inv[s] * scale;
-            threadgroup_barrier(mem_flags::mem_threadgroup);
-        }
-    }
-    if (tid == 0) {
-        for (int q = 0; q < a.nq; ++q) {
-            float m = -1e30f;
-            for (int s = 0; s < S; ++s) m = fmax(m, sc[q * MIX_MAXS + s]);
-            float z = 0.0f;
-            for (int s = 0; s < S; ++s) { float e = exp(sc[q * MIX_MAXS + s] - m); sc[q * MIX_MAXS + s] = e; z += e; }
-            for (int s = 0; s < S; ++s) sc[q * MIX_MAXS + s] *= inv[s] / z;
-        }
-    }
-    threadgroup_barrier(mem_flags::mem_threadgroup);
-    for (int q = 0; q < a.nq; ++q)
-        for (int i = tid; i < n; i += nt) {
-            float acc = 0.0f;
-            for (int s = 0; s < S; ++s) acc += sc[q * MIX_MAXS + s] * st[s][i];
-            a.out[q * tn + (long)t * n + i] = acc;
-        }
+    MixStates st;
+    for (int s = 0; s < a.nb; ++s) st.p[s] = a.pool + (long)idx[s] * tn + (long)t * n;
+    st.p[a.nb] = a.cur + (long)t * n;
+    mix_core(st, S, a.nq, a.queries, n, a.out + (long)t * n, tn, tid, nt, lane, sg, nsg, part, tot);
 }
 
 // cat[t] = [rms(cur[t]), rms(msg[t])] ([T][2n]), one threadgroup per token
