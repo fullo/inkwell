@@ -335,7 +335,8 @@ CPU reference as the CUDA one.
 
 **1. Get the program.** Download `inkwell-v<version>-aarch64-apple-darwin.tar.gz` from
 [Releases](https://github.com/fullo/inkwell/releases) and unpack it. The binary is not signed by Apple, so macOS
-blocks a downloaded copy; remove the download mark once, in the unpacked folder:
+blocks a copy downloaded with a browser; remove the download mark once, in the unpacked folder (only if you
+downloaded it with a browser: `curl` and `gh` do not set the mark):
 
 ```bash
 xattr -d com.apple.quarantine inkwell

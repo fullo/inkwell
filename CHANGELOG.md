@@ -1,5 +1,20 @@
 # Changelog
 
+## v0.7.2 (2026-12-11)
+
+Small fixes found by trying the v0.7.1 Mac release as a user would. The engine does not change: the measurements in
+[docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md) still hold.
+
+### Fixes
+- **`inkwell --version`** (also `-V` and `version`) prints the version; `inkwell` with no arguments prints the
+  version and the usage instead of inspecting the default model (`inkwell inspect` still does that).
+- **`chat`, `gen`, `tokenize` and `inspect` without a model file** use the ultra-fast model when the fast one is
+  not there, with a line that says so, as `serve` already did. On a 16 GB Mac, where only the ultra-fast model fits, they stopped with
+  an error on the missing `UD-IQ3_XXS` file.
+- **`tokenize`** no longer prints the message about the KV cache on a Mac: it does not use the GPU.
+- **README (EN/IT)**: the `xattr` command is needed only for a copy downloaded with a browser; `curl` and `gh` do not
+  set the download mark.
+
 ## v0.7.1 (2026-12-11)
 
 Inkwell runs on Macs with Apple chips (M1 and newer): a second engine written for Metal, chosen when the program is

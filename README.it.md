@@ -349,7 +349,8 @@ reference CPU del motore CUDA.
 
 **1. Scaricate il programma.** Scaricate `inkwell-v<versione>-aarch64-apple-darwin.tar.gz` dalle
 [Release](https://github.com/fullo/inkwell/releases) ed estraetelo. L'eseguibile non è firmato da Apple, quindi macOS
-blocca una copia scaricata; togliete una volta il segno di download, nella cartella estratta:
+blocca una copia scaricata con il browser; togliete una volta il segno di download, nella cartella estratta (solo se
+l'avete scaricato con il browser: `curl` e `gh` non mettono il segno):
 
 ```bash
 xattr -d com.apple.quarantine inkwell

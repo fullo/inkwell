@@ -77,6 +77,18 @@ fn default_model() -> String {
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ3_XXS.gguf".into())
 }
 
+/// The fast model, else the ultra-fast one when only that is there (as serve does; on a 16 GB Mac only the
+/// ultra-fast model fits), with a line that says so: for the commands that take one model and no --model.
+fn default_model_or_ultra() -> PathBuf {
+    let fast = PathBuf::from(default_model());
+    let ultra = PathBuf::from(default_model_ultra());
+    if !fast.exists() && ultra.exists() {
+        eprintln!("{} not found: using the ultra-fast model {}", fast.display(), ultra.display());
+        return ultra;
+    }
+    fast
+}
+
 fn default_model_precise() -> String {
     // the NVFP4 GGUF built from the official weights (tools/convert_official.py), else Unsloth's UD-Q4_K_XL
     config_value("model_precise")
@@ -120,6 +132,7 @@ const AUTO_CTX_MAX: usize = 262144;
 const AUTO_CTX_MARGIN: usize = 64 << 20;
 
 const USAGE: &str = "usage:
+  inkwell --version   (also -V, version)
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
@@ -152,9 +165,10 @@ fn parse_flags(args: &[String]) -> (std::collections::HashMap<String, String>, V
 fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     let (f, rest) = parse_flags(args);
     let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
-    // SAFETY: before any other thread starts
-    unsafe { std::env::set_var("INKWELL_KV", kv_flag(get("kv", "mix"))) };
-    let path = PathBuf::from(get("model", &default_model()));
+    let path = match f.get("model") {
+        Some(m) => PathBuf::from(m),
+        None => default_model_or_ultra(),
+    };
     let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
     let tok = tokenizer::Tokenizer::load(g)?;
     if cmd == "tokenize" {
@@ -168,6 +182,8 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
         );
         return Ok(());
     }
+    // SAFETY: before any other thread starts
+    unsafe { std::env::set_var("INKWELL_KV", kv_flag(get("kv", "mix"))) };
     gpu::setup_cuda_path();
     let ctx: usize = get("ctx", "32768").parse()?;
     let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, ctx)?;
@@ -402,17 +418,23 @@ fn main() -> Result<()> {
     if let Some(cmd @ ("chat" | "gen" | "tokenize")) = args.get(1).map(String::as_str) {
         return user_command(cmd, &args[2..]);
     }
-    if matches!(
-        args.get(1).map(String::as_str),
-        Some("help" | "--help" | "-h")
-    ) {
-        println!("{USAGE}");
+    if matches!(args.get(1).map(String::as_str), Some("--version" | "-V" | "version")) {
+        println!("inkwell {}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
-    let dm = default_model();
-    let path = PathBuf::from(args.get(2).map(String::as_str).unwrap_or(&dm));
+    if matches!(
+        args.get(1).map(String::as_str),
+        Some("help" | "--help" | "-h") | None
+    ) {
+        println!("inkwell {}\n{USAGE}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    let path = match args.get(2) {
+        Some(p) => PathBuf::from(p),
+        None => default_model_or_ultra(),
+    };
     match args.get(1).map(String::as_str) {
-        Some("inspect") | None => inspect(&path),
+        Some("inspect") => inspect(&path),
         Some("dequant-raw") => {
             // dequant-raw <ggml type id> <blocks.bin> <out.f32>: dequantize raw blocks (checks against gguf-py)
             let ty = gguf::GgmlType::from_u32(args[2].parse()?);
@@ -821,6 +843,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Some(c) => anyhow::bail!("unknown command {c}"),
+        None => unreachable!(),
     }
 }
 
