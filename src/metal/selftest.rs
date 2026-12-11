@@ -209,6 +209,7 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     }
     println!("7. GEMM (prompt reading) against the CPU dequantization, one tensor per type, 40 activation rows");
     let n = 40usize;
+    let mut failed: Vec<String> = Vec::new();
     for (ty, t) in by_type {
         let cols = t.dims[0] as usize;
         let rows = (t.dims[1] as usize).min(200);
@@ -239,10 +240,18 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             }
         }
         let rel = worst / scale.max(1e-6);
-        println!("   {ty:>8} {:<34} {n} x {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output)", t.name);
-        if !(rel < 1e-4) {
-            bail!("GEMM {ty} differs from the CPU");
+        let ok = rel < 1e-4;
+        println!(
+            "   {ty:>8} {:<34} {n} x {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output){}",
+            t.name,
+            if ok { "" } else { "  <-- WRONG" }
+        );
+        if !ok {
+            failed.push(ty);
         }
+    }
+    if !failed.is_empty() {
+        bail!("GEMM differs from the CPU for {}", failed.join(", "));
     }
     Ok(())
 }
@@ -289,13 +298,14 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
     println!("  in chunks:           {:.2} s ({:.1} tok/s), {:.1}x", tb, n as f64 / tb, ta / tb);
     let am = |l: &[f32]| l.iter().enumerate().max_by(|a, b| a.1.partial_cmp(b.1).unwrap()).unwrap().0;
     let dmax = la.iter().zip(&lb).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
-    println!("  logits after the prompt: max|dlogit| {dmax:.4}, argmax {} / {}", am(&la), am(&lb));
+    let nan = lb.iter().filter(|v| !v.is_finite()).count();
+    println!("  logits after the prompt: max|dlogit| {dmax:.4}, argmax {} / {}, non-finite in chunks: {nan}", am(&la), am(&lb));
     let same = sa.iter().zip(&sb).take_while(|(a, b)| a == b).count();
     println!("  {n_gen} greedy tokens: {same} identical from the start");
     println!("    one by one: {:?}", sa);
     println!("    chunks:     {:?}", sb);
     println!("    text: {:?}", tok.decode(&sb));
-    if am(&la) != am(&lb) || dmax > 0.05 {
+    if nan > 0 || am(&la) != am(&lb) || !(dmax <= 0.05) {
         bail!("chunked prompt reading differs from the one-token path");
     }
     // a longer prompt, chunks only, for the speed

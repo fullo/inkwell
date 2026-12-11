@@ -347,7 +347,8 @@ inline u16 f2h(float f) { return as_type<u16>(half(f)); }
 // token embedding row of the current token + RMS norm with weight (embed_q4k of kernels.cu; any type)
 template <int T>
 inline void deq8c(device const u8* row, int g, thread float* v) {
-    deq8<T>(row, g, v, (constant u64*)IQ2XXS_GRID, (constant u32*)IQ3XXS_GRID, (constant u8*)KSIGNS_IQ2XS);
+    // the 64-bit grid of the type (IQ2_XXS, IQ2_XS and IQ2_S each have their own)
+    deq8<T>(row, g, v, grid64(T), (constant u32*)IQ3XXS_GRID, (constant u8*)KSIGNS_IQ2XS);
 }
 inline void deq8_any(int type, device const u8* row, int g, thread float* v) {
     switch (type) {
