@@ -136,7 +136,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -305,25 +305,40 @@ fn main() -> Result<()> {
         // `auto` for a context: the largest one that keeps every weight in VRAM (vram.rs), sized now, before any
         // engine is loaded, so that the profile gives clients the real contexts from the first request
         let mut vram_modes = serde_json::Map::new();
+        // `asked`: a number, `auto` (at most AUTO_CTX_MAX) or `auto:CAP` (at most CAP: the default of the fast mode
+        // on a Mac, see ctx_fast below)
         let mut sized = |name: &str, weights: Option<&'static gguf::Gguf>, asked: &str, min: usize| -> Result<usize> {
-            let Some(w) = weights else { return Ok(if asked == "auto" { min } else { asked.parse()? }) };
+            let cap = match asked.strip_prefix("auto") {
+                Some("") => Some(AUTO_CTX_MAX),
+                Some(c) => Some(c.trim_start_matches(':').parse::<usize>()?),
+                None => None,
+            };
+            let Some(w) = weights else { return Ok(if cap.is_some() { min } else { asked.parse()? }) };
             let plan = vram::Plan::new(&model::Model::load(w)?.cfg, gpu::KvMode::from_env());
             let bytes = gpu::vram_weight_bytes(w);
-            let auto = vram::auto_ctx(&plan, bytes, free, gpu::forced_chunk(), min, AUTO_CTX_MAX, AUTO_CTX_MARGIN);
-            let ctx = if asked == "auto" { auto.ctx } else { asked.parse()? };
-            if asked == "auto" {
+            let auto = vram::auto_ctx(&plan, bytes, free, gpu::forced_chunk(), min, cap.unwrap_or(AUTO_CTX_MAX), AUTO_CTX_MARGIN);
+            let ctx = if cap.is_some() { auto.ctx } else { asked.parse()? };
+            if let Some(cap) = cap {
+                let largest = if cap < AUTO_CTX_MAX { format!("the largest up to {cap}") } else { "the largest".to_string() };
                 if auto.all_in_vram {
-                    eprintln!("{name} context: {ctx} tokens, the largest that keeps every weight in VRAM ({:.2} GiB free)", vram::gib(free));
+                    eprintln!("{name} context: {ctx} tokens, {largest} that keeps every weight in VRAM ({:.2} GiB free)", vram::gib(free));
                 } else {
                     eprintln!("{name} context: {ctx} tokens; no context keeps every weight in VRAM ({:.2} GiB free), the least used experts go to RAM", vram::gib(free));
                 }
             }
             let pt = gpu::forced_chunk().unwrap_or_else(|| plan.chunk(bytes, free, ctx));
+            if cfg!(target_os = "macos") && cap.is_none() && !plan.fits(bytes, free, pt, ctx) {
+                // the Metal engine keeps every weight in the memory the GPU may use: there is no RAM to move experts to
+                eprintln!(
+                    "{name} context: {ctx} tokens take more than the {:.2} GiB Metal may use next to the weights; `auto` gives the largest that fits",
+                    vram::gib(free)
+                );
+            }
             vram_modes.insert(
                 name.to_string(),
                 serde_json::json!({
                     "context": ctx,
-                    "auto": asked == "auto",
+                    "auto": cap.is_some(),
                     "all_in_vram": plan.fits(bytes, free, pt, ctx),
                     "weights_gib": vram::gib(bytes),
                     "kv_bytes_per_token": plan.per_tok,
@@ -364,7 +379,15 @@ fn main() -> Result<()> {
             fast_ok,
             precise,
             ultra,
-            ctx_fast: sized("fast", if fast_ok && fast_path.exists() { Some(g) } else { None }, &get("ctx", "204800"), 32768)?,
+            // without --ctx: 204,800 tokens; on a Mac the largest context up to 204,800 that fits next to the weights
+            // (the GPU shares the memory with the system and has no RAM to move experts to: 204,800 took 17.64 of the
+            // 17.76 GiB Metal may use on a 24 GB M5 Pro)
+            ctx_fast: sized(
+                "fast",
+                if fast_ok && fast_path.exists() { Some(g) } else { None },
+                &get("ctx", if cfg!(target_os = "macos") { "auto:204800" } else { "204800" }),
+                32768,
+            )?,
             ctx_precise: sized("precise", precise, &get("ctx-precise", "65536"), 65536)?,
             ctx_ultra,
             vram: serde_json::json!({"free_at_start_gib": vram::gib(free), "modes": vram_modes}),
