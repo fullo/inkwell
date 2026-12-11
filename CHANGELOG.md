@@ -1,6 +1,6 @@
 # Changelog
 
-## v0.7.1 (2026-12-1X)
+## v0.7.1 (2026-12-11)
 
 Inkwell runs on Macs with Apple chips (M1 and newer): a second engine written for Metal, chosen when the program is
 built for macOS. The CUDA engine is the same code as in v0.7.0 (some shared parts moved to `src/shared.rs` and
