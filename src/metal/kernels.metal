@@ -13,7 +13,8 @@ typedef ushort u16;
 typedef uint u32;
 typedef ulong u64;
 
-// @TABLES@ (the lookup tables of src/tables.rs, inserted by metal/mod.rs)
+// the lookup tables of src/tables.rs, inserted by metal/mod.rs in place of the next line
+// @TABLES@
 
 // Sum over a threadgroup of up to 1024 threads (32 simdgroups); red has >= 32 floats.
 // The CUDA block_sum: a warp sum, one partial per warp in shared memory, then a warp sum of the partials.
@@ -309,13 +310,13 @@ inline void gemv_impl(constant GemvArgs& a, threadgroup float* xs, threadgroup u
 
 #define GEMV_KERNEL(NAME, T)                                                                                   \
     kernel void NAME(constant GemvArgs& a [[buffer(0)]], threadgroup float* xs [[threadgroup(0)]],             \
-                     uint2 bid [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],  \
-                     uint nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],             \
+                     uint2 bid [[threadgroup_position_in_grid]], uint2 tid [[thread_position_in_threadgroup]], \
+                     uint2 nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],            \
                      uint warp [[simdgroup_index_in_threadgroup]], uint nw [[simdgroups_per_threadgroup]]) {   \
         threadgroup u64 s64[n64(T)];                                                                     \
         threadgroup u32 s32[n32(T)];                                                                     \
         threadgroup u8 ssg[nsg(T)];                                                                      \
-        gemv_impl<T>(a, xs, s64, s32, ssg, bid, tid, nt, lane, warp, nw);                                      \
+        gemv_impl<T>(a, xs, s64, s32, ssg, bid, tid.x, nt.x, lane, warp, nw);                                      \
     }
 GEMV_KERNEL(gemv_f32, T_F32)
 GEMV_KERNEL(gemv_f16, T_F16)
@@ -333,3 +334,389 @@ GEMV_KERNEL(gemv_nvfp4, T_NVFP4)
 GEMV_KERNEL(gemv_q2_0, T_Q2_0)
 GEMV_KERNEL(gemv_iq1_s, T_IQ1_S)
 GEMV_KERNEL(gemv_iq4_xs, T_IQ4_XS)
+
+inline u16 f2h(float f) { return as_type<u16>(half(f)); }
+
+// Builtins shared by most kernels (the CUDA blockIdx.x, threadIdx.x, blockDim.x, lane, warp, warps per block).
+#define TG_ARGS                                                                                                \
+    uint bid [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],                    \
+    uint nt [[threads_per_threadgroup]], uint lane [[thread_index_in_simdgroup]],                              \
+    uint sg [[simdgroup_index_in_threadgroup]], uint nsg [[simdgroups_per_threadgroup]]
+
+// ---------------------------------------------------------------------------------------------------------
+// token embedding row of the current token + RMS norm with weight (embed_q4k of kernels.cu; any type)
+template <int T>
+inline void deq8c(device const u8* row, int g, thread float* v) {
+    deq8<T>(row, g, v, (constant u64*)IQ2XXS_GRID, (constant u32*)IQ3XXS_GRID, (constant u8*)KSIGNS_IQ2XS);
+}
+inline void deq8_any(int type, device const u8* row, int g, thread float* v) {
+    switch (type) {
+        case T_F32: deq8c<T_F32>(row, g, v); break;
+        case T_F16: deq8c<T_F16>(row, g, v); break;
+        case T_BF16: deq8c<T_BF16>(row, g, v); break;
+        case T_Q8_0: deq8c<T_Q8_0>(row, g, v); break;
+        case T_Q5_K: deq8c<T_Q5_K>(row, g, v); break;
+        case T_Q6_K: deq8c<T_Q6_K>(row, g, v); break;
+        case T_IQ4_XS: deq8c<T_IQ4_XS>(row, g, v); break;
+        case T_IQ4_NL: deq8c<T_IQ4_NL>(row, g, v); break;
+        case T_Q2_0: deq8c<T_Q2_0>(row, g, v); break;
+        default: deq8c<T_Q4_K>(row, g, v); break;
+    }
+}
+
+struct EmbedArgs {
+    device const u8* W;
+    int row_bytes;
+    device const int* tok;
+    device const float* norm_w;
+    device float* out;
+    int n;
+    float eps;
+    int type;
+};
+
+kernel void embed_q4k(constant EmbedArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    device const u8* row = a.W + (long)a.tok[0] * a.row_bytes;
+    float v[8] = {0, 0, 0, 0, 0, 0, 0, 0};
+    int g = tid;  // n/8 threads (288)
+    float ss = 0.0f;
+    if (g < a.n / 8) {
+        deq8_any(a.type, row, g, v);
+        for (int j = 0; j < 8; ++j) ss += v[j] * v[j];
+    }
+    ss = block_sum(ss, red, lane, sg, nsg);
+    float s = rsqrt(ss / a.n + a.eps);
+    if (g < a.n / 8)
+        for (int j = 0; j < 8; ++j) a.out[g * 8 + j] = v[j] * s * a.norm_w[g * 8 + j];
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Attention over the depth (mix of kernels.cu). States: pool rows i0..i(nb-1) and cur; each RMS-normalized.
+// out[q] = sum_s softmax_s(state_s . query_q / sqrt(n)) * state_s
+#define MIX_MAXS 8
+struct MixArgs {
+    device const float* pool;
+    int i0, i1, i2, i3, i4, i5;
+    int nb;
+    device const float* cur;
+    device const float* queries;
+    int nq;
+    device float* out;
+    int n;
+};
+
+kernel void mix(constant MixArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    threadgroup float inv[MIX_MAXS];
+    threadgroup float sc[MIX_MAXS * 4];
+    int idx[6] = {a.i0, a.i1, a.i2, a.i3, a.i4, a.i5};
+    int n = a.n, S = a.nb + 1;
+    device const float* st[MIX_MAXS];
+    for (int s = 0; s < a.nb; ++s) st[s] = a.pool + (long)idx[s] * n;
+    st[a.nb] = a.cur;
+    for (int s = 0; s < S; ++s) {
+        float ss = 0.0f;
+        for (int i = tid; i < n; i += nt) ss += st[s][i] * st[s][i];
+        ss = block_sum(ss, red, lane, sg, nsg);
+        if (tid == 0) inv[s] = rsqrt(ss / n + 1e-6f);
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    float scale = rsqrt((float)n);
+    for (int q = 0; q < a.nq; ++q) {
+        for (int s = 0; s < S; ++s) {
+            float dot = 0.0f;
+            for (int i = tid; i < n; i += nt) dot += st[s][i] * a.queries[q * n + i];
+            dot = block_sum(dot, red, lane, sg, nsg);
+            if (tid == 0) sc[q * MIX_MAXS + s] = dot * inv[s] * scale;
+            threadgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    if (tid == 0) {
+        for (int q = 0; q < a.nq; ++q) {
+            float m = -1e30f;
+            for (int s = 0; s < S; ++s) m = fmax(m, sc[q * MIX_MAXS + s]);
+            float z = 0.0f;
+            for (int s = 0; s < S; ++s) { float e = exp(sc[q * MIX_MAXS + s] - m); sc[q * MIX_MAXS + s] = e; z += e; }
+            for (int s = 0; s < S; ++s) sc[q * MIX_MAXS + s] *= inv[s] / z;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int q = 0; q < a.nq; ++q)
+        for (int i = tid; i < n; i += nt) {
+            float acc = 0.0f;
+            for (int s = 0; s < S; ++s) acc += sc[q * MIX_MAXS + s] * st[s][i];
+            a.out[q * n + i] = acc;
+        }
+}
+
+// cat = [rms(cur), rms(msg)] for the loop controller
+struct CtlCatArgs { device const float* cur; device const float* msg; device float* cat; int n; };
+kernel void ctl_cat(constant CtlCatArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float red[32];
+    for (int k = 0; k < 2; ++k) {
+        device const float* x = k ? a.msg : a.cur;
+        float ss = 0.0f;
+        for (int i = tid; i < a.n; i += nt) ss += x[i] * x[i];
+        ss = block_sum(ss, red, lane, sg, nsg);
+        float s = rsqrt(ss / a.n + 1e-6f);
+        for (int i = tid; i < a.n; i += nt) a.cat[k * a.n + i] = x[i] * s;
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}
+
+// out = cur - tanh(forget)*cur + tanh(gain)*msg
+struct CtlCombineArgs {
+    device const float* cur; device const float* msg; device const float* gain; device const float* forget;
+    device float* out; int n;
+};
+kernel void ctl_combine(constant CtlCombineArgs& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if ((int)i < a.n) a.out[i] = a.cur[i] - tanh(a.forget[i]) * a.cur[i] + tanh(a.gain[i]) * a.msg[i];
+}
+
+// causal short convolution (4 taps) with residual and optional input-dependent taps per head;
+// out = resid + (cur + conv)/div ; hist keeps the last 3 inputs [3][C]
+struct ConvArgs {
+    device const float* cur; device const float* w; device const float* dyn; int n_heads; device float* hist;
+    device const float* resid; device float* out; int C; float div;
+};
+kernel void conv(constant ConvArgs& a [[buffer(0)]], uint gc [[thread_position_in_grid]]) {
+    int c = gc, C = a.C;
+    if (c >= C) return;
+    float x0 = a.hist[c], x1 = a.hist[C + c], x2 = a.hist[2 * C + c], x3 = a.cur[c];
+    device const float* wc = a.w + c * 4;
+    float s = x0 * wc[0] + x1 * wc[1] + x2 * wc[2] + x3 * wc[3];
+    if (a.dyn) {
+        device const float* t = a.dyn + (c / (C / a.n_heads)) * 4;
+        s += x3 * t[0] + x2 * t[1] + x1 * t[2] + x0 * t[3];
+    }
+    float r = (x3 + s) / a.div;
+    a.hist[c] = x1;
+    a.hist[C + c] = x2;
+    a.hist[2 * C + c] = x3;
+    a.out[c] = (a.resid ? a.resid[c] : 0.0f) + r;
+}
+
+// q, k, v, r post-processing (one simdgroup per head row) and f16 KV cache store.
+// rows: [0,nh) q (128, clip with qscale, x tau if full), [nh,nh+nkv) k (clip), [.., +nkv) v (rmsnorm),
+//       [.., +nh) r (16, clip with rscale, x tau)
+struct QkvrArgs {
+    device float* q; device float* k; device float* v; device float* r;
+    device const float* qscale; device const float* rscale;
+    int nh, nkv, hd, nrel;
+    float qk_clip, rel_clip, eps;
+    int full;
+    float log_floor, log_alpha;
+    device const int* d_pos;
+    device u16* kcache; device u16* vcache;
+    int cache_len;
+};
+kernel void qkvr_post(constant QkvrArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                      uint lane [[thread_index_in_simdgroup]]) {
+    int warp = gid >> 5;
+    int nh = a.nh, nkv = a.nkv, hd = a.hd;
+    int pos = a.d_pos[0];
+    float tau = 1.0f;
+    if (a.full) tau = 1.0f + a.log_alpha * log(fmax(1.0f, (float)(pos + 1) / a.log_floor));
+    int cidx = pos % a.cache_len;
+    if (warp < nh) {  // q
+        device float* x = a.q + warp * hd;
+        device const float* sc = a.qscale + warp * hd;
+        float vals[4], ss = 0.0f;
+        for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j] * sc[lane * 4 + j]; ss += vals[j] * vals[j]; }
+        ss = simd_sum(ss);
+        float f = a.qk_clip / fmax(sqrt(ss), a.qk_clip) * tau;
+        for (int j = 0; j < 4; ++j) x[lane * 4 + j] = vals[j] * f;
+    } else if (warp < nh + nkv) {  // k
+        int h = warp - nh;
+        device float* x = a.k + h * hd;
+        float vals[4], ss = 0.0f;
+        for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
+        ss = simd_sum(ss);
+        float f = a.qk_clip / fmax(sqrt(ss), a.qk_clip);
+        device u16* kc = a.kcache + (long)cidx * nkv * hd + h * hd;
+        for (int j = 0; j < 4; ++j) kc[lane * 4 + j] = f2h(vals[j] * f);
+    } else if (warp < nh + 2 * nkv) {  // v
+        int h = warp - nh - nkv;
+        device float* x = a.v + h * hd;
+        float vals[4], ss = 0.0f;
+        for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
+        ss = simd_sum(ss);
+        float s = rsqrt(ss / hd + a.eps);
+        device u16* vc = a.vcache + (long)cidx * nkv * hd + h * hd;
+        for (int j = 0; j < 4; ++j) vc[lane * 4 + j] = f2h(vals[j] * s);
+    } else if (warp < 2 * nh + 2 * nkv) {  // r
+        int h = warp - nh - 2 * nkv;
+        device float* x = a.r + h * a.nrel;
+        float val = (int)lane < a.nrel ? x[lane] * a.rscale[h * a.nrel + lane] : 0.0f;
+        float ss = simd_sum(val * val);
+        float f = a.rel_clip / fmax(sqrt(ss), a.rel_clip) * tau;
+        if ((int)lane < a.nrel) x[lane] = val * f;
+    }
+}
+
+// decode attention over an f16 KV cache: one threadgroup per head (8 simdgroups), each simdgroup strides over
+// the keys with an online softmax, the sink in the denominator, the relative bias rel_bias[d] . r_h for
+// d < extent; output gated by sigmoid(gate)
+#define ATT_WARPS 8
+struct AttnArgs {
+    device const float* q; device const float* r; device const float* sinks; device const float* gate;
+    device const u16* kcache; device const u16* vcache; device const float* rel_bias; device const int* d_pos;
+    device float* out;
+    int nh, nkv, hd, nrel, extent, window, cache_len;
+    float scale;
+};
+kernel void attn_decode(constant AttnArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float tab[1024];
+    threadgroup float wm[ATT_WARPS], wl[ATT_WARPS];
+    threadgroup float wacc[ATT_WARPS][128];
+    int h = bid, kh = h / (a.nh / a.nkv);
+    int warp = sg;
+    int pos = a.d_pos[0];
+    int first = a.window > 0 ? max(0, pos - a.window + 1) : 0;
+    int nd = min(pos + 1, a.extent);
+    device const float* rh = a.r + h * a.nrel;
+    for (int d = tid; d < nd; d += nt) {
+        float s = 0.0f;
+        for (int i = 0; i < a.nrel; ++i) s += a.rel_bias[d * a.nrel + i] * rh[i];
+        tab[d] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float qv[4];
+    for (int j = 0; j < 4; ++j) qv[j] = a.q[h * a.hd + lane * 4 + j] * a.scale;
+    float m = -1e30f, l = 0.0f, acc[4] = {0, 0, 0, 0};
+    long kv_stride = (long)a.nkv * a.hd;
+    for (int j = first + warp; j <= pos; j += ATT_WARPS) {
+        long base = (long)(j % a.cache_len) * kv_stride + kh * a.hd + lane * 4;
+        device const u16* kp = a.kcache + base;
+        float s = qv[0] * h2f(kp[0]) + qv[1] * h2f(kp[1]) + qv[2] * h2f(kp[2]) + qv[3] * h2f(kp[3]);
+        s = simd_sum(s);
+        int d = pos - j;
+        if (d < a.extent) s += tab[d];
+        float mn = fmax(m, s);
+        float c = exp(m - mn), p = exp(s - mn);
+        device const u16* vp = a.vcache + base;
+        l = l * c + p;
+        for (int t = 0; t < 4; ++t) acc[t] = acc[t] * c + p * h2f(vp[t]);
+        m = mn;
+    }
+    if (lane == 0) { wm[warp] = m; wl[warp] = l; }
+    for (int t = 0; t < 4; ++t) wacc[warp][lane * 4 + t] = acc[t];
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (warp == 0) {
+        float sink = a.sinks[h];
+        float M = sink;
+        for (int w = 0; w < ATT_WARPS; ++w) M = fmax(M, wm[w]);
+        float L = exp(sink - M);
+        float o[4] = {0, 0, 0, 0};
+        for (int w = 0; w < ATT_WARPS; ++w) {
+            float c = exp(wm[w] - M);
+            L += wl[w] * c;
+            for (int t = 0; t < 4; ++t) o[t] += wacc[w][lane * 4 + t] * c;
+        }
+        for (int t = 0; t < 4; ++t) {
+            int i = h * a.hd + lane * 4 + t;
+            a.out[i] = o[t] / L * sigm(a.gate[i]);
+        }
+    }
+}
+
+// MoE router: sigmoid probs, top-k on probs + bias, weights = probs / (sum + 1e-20) * scale. One simdgroup, 128 experts.
+struct RouteArgs {
+    device const float* logits; device const float* bias; device int* ids; device float* weights;
+    int n_exp, k; float wscale;
+};
+kernel void moe_route(constant RouteArgs& a [[buffer(0)]], uint lane [[thread_index_in_simdgroup]]) {
+    float p[4], sel[4];
+    for (int j = 0; j < 4; ++j) {
+        int e = lane + 32 * j;
+        p[j] = e < a.n_exp ? sigm(a.logits[e]) : 0.0f;
+        sel[j] = e < a.n_exp ? p[j] + a.bias[e] : -1e30f;
+    }
+    float sum = 0.0f;
+    float chosen_p[16];
+    int chosen[16];
+    for (int t = 0; t < a.k; ++t) {
+        float bv = -1e30f;
+        int be = 0x7fffffff;
+        for (int j = 0; j < 4; ++j) {
+            int e = lane + 32 * j;
+            if (sel[j] > bv || (sel[j] == bv && e < be)) { bv = sel[j]; be = e; }
+        }
+        for (ushort o = 16; o > 0; o >>= 1) {
+            float ov = simd_shuffle_xor(bv, o);
+            int oe = simd_shuffle_xor(be, o);
+            if (ov > bv || (ov == bv && oe < be)) { bv = ov; be = oe; }
+        }
+        float pe = 0.0f;
+        for (int j = 0; j < 4; ++j)
+            if ((int)lane + 32 * j == be) { pe = p[j]; sel[j] = -1e30f; }
+        pe = simd_sum(pe);
+        chosen[t] = be;
+        chosen_p[t] = pe;
+        sum += pe;
+    }
+    if (lane == 0)
+        for (int t = 0; t < a.k; ++t) { a.ids[t] = chosen[t]; a.weights[t] = chosen_p[t] / (sum + 1e-20f) * a.wscale; }
+}
+
+// h[e][i] = situ(gu[e][i]*s, gu[e][nff+i]*s), s = gate_up scale of expert ids[e] (or 1)
+struct SituArgs {
+    device const float* gu; device const float* scale; device const int* ids; device float* h;
+    int nff; float beta, lb;
+};
+kernel void moe_situ(constant SituArgs& a [[buffer(0)]], uint2 bid2 [[threadgroup_position_in_grid]],
+                     uint2 tid [[thread_position_in_threadgroup]], uint2 nt [[threads_per_threadgroup]]) {
+    int e = bid2.y, i = bid2.x * nt.x + tid.x;
+    if (i >= a.nff) return;
+    float s = a.scale ? a.scale[a.ids[e]] : 1.0f;
+    float g = a.gu[e * 2 * a.nff + i] * s, u = a.gu[e * 2 * a.nff + a.nff + i] * s;
+    float act = a.beta * tanh(g / a.beta) * sigm(g);
+    a.h[e * a.nff + i] = act * a.lb * tanh(u / a.lb);
+}
+
+// out[i] = sum_e w[e] * s[ids[e]] * y[e][i]
+struct CombineArgs {
+    device const float* y; device const float* w; device const float* scale; device const int* ids; int k;
+    device float* out; int n;
+};
+kernel void moe_combine(constant CombineArgs& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if ((int)i >= a.n) return;
+    float acc = 0.0f;
+    for (int e = 0; e < a.k; ++e) acc += a.w[e] * (a.scale ? a.scale[a.ids[e]] : 1.0f) * a.y[e * a.n + i];
+    a.out[i] = acc;
+}
+
+struct CopyF32Args { device const float* src; device float* dst; int n; };
+kernel void copy_f32(constant CopyF32Args& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if ((int)i < a.n) a.dst[i] = a.src[i];
+}
+
+// softcap the logits in place and pick the argmax; writes the next token and records it at gen[pos]; pos++
+struct ArgmaxArgs { device float* logits; int n; float cap; device int* d_tok; device int* d_pos; device int* gen; };
+kernel void logits_argmax(constant ArgmaxArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float bv[32];
+    threadgroup int bi[32];
+    float best = -1e30f;
+    int bidx = 0;
+    for (int i = tid; i < a.n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) { v = a.cap * tanh(v / a.cap); a.logits[i] = v; }
+        if (v > best) { best = v; bidx = i; }
+    }
+    for (ushort o = 16; o > 0; o >>= 1) {
+        float ov = simd_shuffle_xor(best, o);
+        int oi = simd_shuffle_xor(bidx, o);
+        if (ov > best || (ov == best && oi < bidx)) { best = ov; bidx = oi; }
+    }
+    if (lane == 0) { bv[sg] = best; bi[sg] = bidx; }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        for (int k = 1; k < (int)nsg; ++k)
+            if (bv[k] > best || (bv[k] == best && bi[k] < bidx)) { best = bv[k]; bidx = bi[k]; }
+        int pos = a.d_pos[0];
+        a.d_tok[0] = bidx;
+        a.gen[pos] = bidx;
+        a.d_pos[0] = pos + 1;
+    }
+}
