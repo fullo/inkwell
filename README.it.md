@@ -187,7 +187,7 @@ sullo stesso PC con gli stessi file. Le richieste sono in [K/requests](docs/meas
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti che scrivono codice e
   Claude Code;
 - funziona sui **Mac con chip Apple** (M1 e successivi): su un M1 Pro con 16 GB, in modalità ultra-veloce, legge il
-  prompt a MAC_PREFILL token/s, scrive MAC_GEN token/s e tiene MAC_CTX token di contesto ([macOS](#macos-apple-silicon)).
+  prompt a 98,3 token/s, scrive 18,6 token/s e tiene 74.752 token di contesto ([macOS](#macos-apple-silicon)).
 
 ## Indice
 
@@ -369,7 +369,7 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-Sull'M1 Pro con 16 GB sono MAC_CTX token. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
+Sull'M1 Pro con 16 GB sono 74.752 token. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
 
 ```bash
 curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
@@ -387,11 +387,11 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 | cosa | risultato |
 |---|---|
-| lettura del prompt, 2.000 token | MAC_PREFILL token/s |
-| scrittura, 128 token dopo un prompt breve | MAC_GEN token/s |
-| contesto con `--ctx-ultra-fast auto` | MAC_CTX token |
-| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro MAC_DLOGIT |
-| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | MAC_PPL_CHUNK / MAC_PPL_ONE |
+| lettura del prompt, 2.000 token | 98,3 token/s |
+| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 18,6 token/s |
+| contesto con `--ctx-ultra-fast auto` | 74.752 token |
+| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0034 |
+| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | 3,8823 / 3,8872 |
 
 I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model F` (ogni kernel contro la CPU),
 `metal-gen --model F --tokens N` (velocità di scrittura; con `INKWELL_METAL_PROFILE=1` il tempo di ogni kernel),

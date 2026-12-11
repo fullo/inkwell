@@ -178,7 +178,7 @@ PC with the same files. The requests are in [K/requests](docs/measurements/2026-
 - has an ultra-fast mode that uses 11.1 GiB of VRAM with 32K tokens, meant for 12 GB cards (not tested on one);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code;
 - runs on **Macs with Apple chips** (M1 and newer): on an M1 Pro with 16 GB, in ultra-fast mode, it reads prompts at
-  MAC_PREFILL tokens/s, writes MAC_GEN tokens/s and keeps MAC_CTX tokens of context ([macOS](#macos-apple-silicon)).
+  98.3 tokens/s, writes 18.6 tokens/s and keeps 74,752 tokens of context ([macOS](#macos-apple-silicon)).
 
 ## Contents
 
@@ -355,7 +355,7 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-On the M1 Pro with 16 GB that is MAC_CTX tokens. Then open `http://127.0.0.1:8085`, or check it with `curl`:
+On the M1 Pro with 16 GB that is 74,752 tokens. Then open `http://127.0.0.1:8085`, or check it with `curl`:
 
 ```bash
 curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
@@ -373,11 +373,11 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 | what | result |
 |---|---|
-| prompt reading, 2,000 tokens | MAC_PREFILL tokens/s |
-| writing, 128 tokens after a short prompt | MAC_GEN tokens/s |
-| context with `--ctx-ultra-fast auto` | MAC_CTX tokens |
-| same most likely token as the CPU reference | 13 of 13 positions, logits within MAC_DLOGIT |
-| perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time | MAC_PPL_CHUNK / MAC_PPL_ONE |
+| prompt reading, 2,000 tokens | 98.3 tokens/s |
+| writing, 128 tokens after a short prompt, median of three runs | 18.6 tokens/s |
+| context with `--ctx-ultra-fast auto` | 74,752 tokens |
+| same most likely token as the CPU reference | 13 of 13 positions, logits within 0.0034 |
+| perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time | 3.8823 / 3.8872 |
 
 The Mac-only commands behind these numbers: `inkwell metal-test --model F` (every kernel against the CPU),
 `metal-gen --model F --tokens N` (writing speed; with `INKWELL_METAL_PROFILE=1` the time of every kernel),

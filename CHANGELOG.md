@@ -6,7 +6,7 @@ Inkwell runs on Macs with Apple chips (M1 and newer): a second engine written fo
 built for macOS. The CUDA engine is the same code as in v0.7.0 (some shared parts moved to `src/shared.rs` and
 `src/kvfile.rs`, unchanged), so the v0.7.0 measurements still hold for Windows and Linux. Measured on an M1 Pro with
 16 GB, ultra-fast model `UD-IQ2_XXS` ([docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
-prompt reading MAC_PREFILL tokens/s at 2,000 tokens, writing MAC_GEN tokens/s, context MAC_CTX tokens with
+prompt reading 98.3 tokens/s at 2,000 tokens, writing 18.6 tokens/s, context 74,752 tokens with
 `--ctx-ultra-fast auto`. No other engine was measured on a Mac.
 
 ### The Metal engine (`src/metal/`)
@@ -19,7 +19,7 @@ prompt reading MAC_PREFILL tokens/s at 2,000 tokens, writing MAC_GEN tokens/s, c
   of a prompt end to end (`gpu-check`: same most likely token at all 13).
 - **Prompt reading in chunks** of 512 tokens on the matrix units of the GPU (`simdgroup_matrix`), with sums in short
   blocks to keep the rounding of long sums low; attention of the prompt on the matrix units too. The perplexity of a
-  prompt read in chunks is the same as one token at a time (MAC_PPL_CHUNK against MAC_PPL_ONE on 4,000 tokens).
+  prompt read in chunks is within 0.2% of one token at a time (3.8823 against 3.8872 on 4,000 tokens).
 - **Writing**: matrix-vector products sized to keep the GPU busy, a variant for short or narrow matrices, and the
   independent kernels of a token (the eight projections of the attention, the normalizations of q, k and v, the two
   convolutions) allowed to run side by side.
