@@ -120,8 +120,8 @@ const AUTO_CTX_MAX: usize = 262144;
 const AUTO_CTX_MARGIN: usize = 64 << 20;
 
 const USAGE: &str = "usage:
-  inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort E] [--think] [--system TESTO]
-  inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort E] [--think]
+  inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
+  inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
   inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
@@ -178,7 +178,8 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     );
     eng.set_sampling(sampler.temp, get("seed", "42").parse()?)?;
     eng.capture()?;
-    let effort: f32 = get("effort", "0.9").parse()?;
+    // a number from 0 to 0.99, or a name as in serve (none, minimal, low, medium, high, max)
+    let effort: f32 = server_effort(&get("effort", "0.9"));
     let think = f.contains_key("think");
     match cmd {
         "chat" => chat::chat(
@@ -194,7 +195,10 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
             let piece = tokenizer::chat_prompt(&[("user".into(), prompt)], effort);
             let ids = tok.encode(&piece);
             let n: usize = get("n", "1024").parse()?;
-            let (_, _, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
+            let (out, answer, st) = chat::generate(&eng, &tok, &ids, n, &mut sampler, think)?;
+            if answer.is_empty() && out.len() >= n && !think {
+                eprintln!("no answer: the reasoning used all {n} tokens (raise --n, lower --effort, or add --think to see it)");
+            }
             eprintln!(
                 "prompt {} tokens in {:.2}s ({:.0} tok/s), generated {} tokens in {:.2}s ({:.1} tok/s)",
                 st.prompt_tokens,

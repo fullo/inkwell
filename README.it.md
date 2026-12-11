@@ -682,7 +682,7 @@ Opzioni di `serve`:
 | `--profile` | `inkwell-profile.json` | profilo misurato servito agli harness (vedi [Per chi scrive harness](#per-chi-scrive-harness)) |
 
 Opzioni di `chat` e `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1,0;
-0 = greedy), `--top-p` (1,0), `--seed`, `--effort` (un numero, 0,9 se non indicato), `--think` (mostra il ragionamento), `--system TESTO`
+0 = greedy), `--top-p` (1,0), `--seed`, `--effort` (0,9 se non indicato: un numero da 0 a 0,99, oppure un nome come in `serve`), `--think` (mostra il ragionamento), `--system TESTO`
 (chat), `--prompt TESTO` e `--n` (massimo di token generati, gen).
 
 Comandi di sviluppo (vedi `src/main.rs`): `ppl` (perplexity teacher-forced su un corpus, con accordo top-1

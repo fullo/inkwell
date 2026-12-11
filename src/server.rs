@@ -2055,7 +2055,52 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
             )
         }
     };
+    let streaming = r.headers().iter().any(|h| {
+        h.field.equiv("Content-Type") && matches!(h.value.as_str(), "text/event-stream" | "application/x-ndjson")
+    });
+    if streaming {
+        stream_response(req, r);
+        return;
+    }
     let _ = req.respond(cors(r));
+}
+
+/// A streamed answer (SSE or NDJSON), every event sent the moment it is produced. tiny_http's own chunked writer
+/// keeps 8 KB before it sends anything and never flushes in between, so a short stream reached the client only at
+/// its end (an Anthropic stream with hidden reasoning: nothing for the whole reasoning, then everything at once).
+/// Here the chunks are written by hand, one per event, each followed by a flush; the terminating chunk keeps the
+/// connection usable for the next request.
+fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read + Send>>) {
+    use std::io::Write;
+    let code = r.status_code().0;
+    let mut head = format!("HTTP/1.1 {code} OK\r\n");
+    for h in r.headers() {
+        head += &format!("{}: {}\r\n", h.field, h.value);
+    }
+    head += "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+    head += "Transfer-Encoding: chunked\r\n\r\n";
+    let mut reader = r.into_reader();
+    let mut w = req.into_writer();
+    if w.write_all(head.as_bytes()).and_then(|_| w.flush()).is_err() {
+        return;
+    }
+    let mut buf = vec![0u8; 1 << 16];
+    loop {
+        let n = match reader.read(&mut buf) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => n,
+        };
+        let ok = w
+            .write_all(format!("{n:x}\r\n").as_bytes())
+            .and_then(|_| w.write_all(&buf[..n]))
+            .and_then(|_| w.write_all(b"\r\n"))
+            .and_then(|_| w.flush());
+        if ok.is_err() {
+            // the client went away: dropping the reader cancels the generation
+            return;
+        }
+    }
+    let _ = w.write_all(b"0\r\n\r\n").and_then(|_| w.flush());
 }
 
 pub fn serve(
@@ -2110,6 +2155,55 @@ pub fn serve(
 
 #[cfg(test)]
 mod tests {
+    /// A streamed answer reaches the client event by event (not when the stream ends), and the connection stays
+    /// usable for a second request.
+    #[test]
+    fn stream_events_arrive_as_they_are_made() {
+        use std::io::{BufRead, BufReader, Write};
+        use std::time::{Duration, Instant};
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        std::thread::spawn(move || {
+            for _ in 0..2 {
+                let req = server.recv().unwrap();
+                let (tx, rx) = std::sync::mpsc::channel::<Vec<u8>>();
+                std::thread::spawn(move || {
+                    tx.send(b"event: a\n\n".to_vec()).unwrap();
+                    std::thread::sleep(Duration::from_millis(800));
+                    tx.send(b"event: b\n\n".to_vec()).unwrap();
+                });
+                let reader = ChanReader { rx, buf: Vec::new(), pos: 0, cancel: Arc::new(AtomicBool::new(false)) };
+                let hs = vec![header("Content-Type", "text/event-stream")];
+                let r = tiny_http::Response::new(200.into(), hs, Box::new(reader) as Box<dyn Read + Send>, None, None);
+                stream_response(req, r);
+            }
+        });
+        let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        let mut rd = BufReader::new(sock.try_clone().unwrap());
+        for round in 0..2 {
+            let t0 = Instant::now();
+            sock.write_all(b"POST / HTTP/1.1\r\nHost: x\r\nContent-Length: 0\r\n\r\n").unwrap();
+            let mut line = String::new();
+            let mut first_event = None;
+            let mut body = String::new();
+            loop {
+                line.clear();
+                rd.read_line(&mut line).unwrap();
+                if line.starts_with("event: a") && first_event.is_none() {
+                    first_event = Some(t0.elapsed());
+                }
+                body += &line;
+                if line == "0\r\n" {
+                    rd.read_line(&mut line).unwrap();
+                    break;
+                }
+            }
+            let first = first_event.expect("no first event");
+            assert!(first < Duration::from_millis(500), "round {round}: first event after {first:?}");
+            assert!(body.contains("event: b"), "round {round}: {body}");
+        }
+    }
+
     use super::*;
 
     /// A Claude Code style request: system blocks, a tool, a tool_use turn and its tool_result.

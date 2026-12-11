@@ -661,7 +661,7 @@ Options of `serve`:
 | `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see [For harness authors](#for-harness-authors)) |
 
 Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
-0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (a number, 0.9 by default), `--think` (show the reasoning), `--system TEXT`
+0 is greedy), `--top-p` (1.0), `--seed`, `--effort` (0.9 by default: a number from 0 to 0.99, or a name as in `serve`), `--think` (show the reasoning), `--system TEXT`
 (chat), `--prompt TEXT` and `--n` (maximum new tokens, gen).
 
 Development commands (see `src/main.rs`): `ppl` (teacher-forced perplexity on a corpus, with top-1 agreement

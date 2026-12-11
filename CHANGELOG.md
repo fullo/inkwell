@@ -31,6 +31,12 @@ prompt reading MAC_PREFILL tokens/s at 2,000 tokens, writing MAC_GEN tokens/s, c
 - **Mac-only commands**: `metal-test`, `metal-gen`, `metal-prefill`, `metal-ppl`.
 
 ### Fixes (all systems)
+- **Streamed answers arrive as they are written.** The HTTP library kept 8 KB of a stream before sending anything,
+  so a short stream reached the client only at its end: an Anthropic stream with hidden reasoning sent nothing for
+  the whole reasoning (30 s in a test on the Mac). Every event of an SSE or NDJSON stream is now sent the moment it
+  is produced (a test in `src/server.rs` checks it).
+- `gen` and `chat` accept `--effort` as a name (`low`, `medium`...) as `serve` does; `gen` says so when the reasoning
+  used all the `--n` tokens and no answer was written.
 - `/v1/models` announced a context of 204,800 tokens even when the fast mode cannot load; it now announces the
   context of the modes that can.
 - `.cargo/config.toml` sets `target-cpu=znver2` only for x86-64 builds (on a Mac the build failed).
