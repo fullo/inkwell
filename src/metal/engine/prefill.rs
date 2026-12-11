@@ -445,6 +445,12 @@ impl Engine {
         let b = &self.b;
         let d = c.n_embd;
         let td = (t * d * 4) as u64;
+        if targets.is_some() && self.eval_buf.borrow().is_none() {
+            // before the first kernel of the batch: a batch declares to the GPU only the buffers that exist when
+            // it starts, so a buffer made later stays invisible to it (its writes are lost) until the next batch
+            self.sync()?;
+            *self.eval_buf.borrow_mut() = Some(self.dev.alloc(4 * self.output.rows * 32)?);
+        }
         let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
         self.write(p.tok, &tv)?;
         self.launch(
@@ -508,11 +514,7 @@ impl Engine {
             self.rmsnorm(p.x, self.output_norm, p.xn, d, t)?;
             let rows = self.output.rows;
             let nb_max = 32usize;
-            let mut lb = self.eval_buf.borrow_mut();
-            if lb.is_none() {
-                *lb = Some(self.dev.alloc(4 * rows * nb_max)?);
-            }
-            let (lbuf, laddr) = lb.as_ref().unwrap().clone();
+            let (lbuf, laddr) = self.eval_buf.borrow().as_ref().unwrap().clone();
             let cap = c.softcap;
             let nv = c.n_vocab;
             let mut r0 = 0;

@@ -115,7 +115,8 @@ impl Dev {
         Ok(p)
     }
 
-    /// A new zeroed buffer in unified memory; returns its GPU address.
+    /// A new zeroed buffer in unified memory; returns its GPU address. A batch already started does not see it
+    /// (each batch declares the buffers that exist when it starts): allocate between batches.
     pub fn alloc(&self, bytes: usize) -> Result<(Buf, u64)> {
         let b = self
             .device
