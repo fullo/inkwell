@@ -2,11 +2,17 @@ mod chat;
 mod eval;
 mod experts;
 mod gguf;
+#[cfg(not(target_os = "macos"))]
 mod gpu;
+#[cfg(target_os = "macos")]
+#[path = "metal/mod.rs"]
+mod gpu;
+mod kvfile;
 mod loopguard;
 mod model;
 mod quant;
 mod server;
+mod shared;
 mod spec;
 mod tables;
 mod telemetry;
@@ -208,6 +214,15 @@ fn server_effort(s: &str) -> f32 {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-test") {
+        let (f, _) = parse_flags(&args[2..]);
+        let g = match f.get("model") {
+            Some(p) => Some(&*Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?))),
+            None => None,
+        };
+        return gpu::selftest::run(g);
+    }
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());

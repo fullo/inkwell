@@ -1,3 +1,4 @@
-# Ryzen 5 3600 (Zen 2): AVX2 + FMA + F16C, no AVX-512.
-[build]
+# Ryzen 5 3600 (Zen 2): AVX2 + FMA + F16C, no AVX-512. Only for x86_64 builds: on a Mac (aarch64) this CPU
+# name does not exist and the build would fail.
+[target.'cfg(target_arch = "x86_64")']
 rustflags = ["-C", "target-cpu=znver2"]

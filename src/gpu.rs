@@ -34,7 +34,7 @@ const KERNELS14: &str = include_str!("kernels14.cu");
 mod prefill;
 #[path = "kvdisk.rs"]
 pub mod kvdisk;
-pub use prefill::{PT, PT_MAX};
+pub use crate::shared::{KvMode, PT, PT_MAX, forced_chunk};
 const POOL: usize = 16;
 /// splits of the decode attention over the full-context layers (attn_split grid: kv heads x AS_SPLITS)
 const AS_SPLITS: usize = 72;
@@ -129,34 +129,6 @@ fn tables_cuda() -> String {
     s += &arr("KSIGNS64", "unsigned long long", &ks64, true);
     s += &arr("BITS64", "unsigned long long", &bits64, true);
     s
-}
-
-/// Storage of the KV cache of the full-attention layers (INKWELL_KV = f16 | q8 | q4 | mix[:recent]).
-#[derive(Clone, Copy, Debug)]
-pub enum KvMode {
-    F16,
-    Q8,
-    Q4,
-    /// 8-bit for the most recent N positions, 4-bit for the older ones
-    Mix(usize),
-}
-
-impl KvMode {
-    pub fn from_env() -> Self {
-        let v = std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into());
-        match v.as_str() {
-            "q8" => KvMode::Q8,
-            "q4" => KvMode::Q4,
-            "f16" => KvMode::F16,
-            m if m.starts_with("mix") => KvMode::Mix(m.strip_prefix("mix:").and_then(|r| r.parse().ok()).unwrap_or(8192)),
-            _ => KvMode::F16,
-        }
-    }
-}
-
-/// The prefill chunk forced with INKWELL_PT (a multiple of 256 between PT and PT_MAX), if any.
-pub fn forced_chunk() -> Option<usize> {
-    std::env::var("INKWELL_PT").ok().and_then(|v| v.parse::<usize>().ok()).map(|p| p.clamp(PT, PT_MAX) / 256 * 256)
 }
 
 /// Bytes of the weights the engine wants in VRAM: every tensor but the token embeddings, which stay in RAM.

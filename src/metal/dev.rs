@@ -1,0 +1,211 @@
+//! The Metal device: one queue, the kernels compiled at startup from MSL source (no Xcode needed, as NVRTC
+//! needs no CUDA toolkit), buffers addressed by 64-bit GPU addresses like the CUDA backend's device pointers.
+//!
+//! Every buffer lives in unified memory (storage mode shared): the CPU writes and reads it through `contents`,
+//! the kernels through `gpuAddress` + offset passed in their argument block (Metal 3 GPU addresses). The kernels
+//! reach the buffers only through those addresses, so every buffer is declared to each encoder with useResource.
+
+use anyhow::{Context, Result, anyhow, bail};
+use objc2::rc::Retained;
+use objc2::runtime::ProtocolObject;
+use objc2_foundation::NSString;
+use objc2_metal::*;
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::ffi::c_void;
+use std::ptr::NonNull;
+
+pub type Buf = Retained<ProtocolObject<dyn MTLBuffer>>;
+
+/// Apple Silicon page size: buffers made from existing memory must start and end on a page.
+pub const PAGE: usize = 16384;
+
+/// One kernel argument, as in the CUDA backend: a GPU address, an int, a long or a float.
+#[derive(Clone, Copy, Debug)]
+pub enum A {
+    P(u64),
+    I(i32),
+    L(i64),
+    F(f32),
+}
+
+/// Pack the arguments with the C layout rules (each at its own alignment), as the MSL struct reads them.
+pub fn pack(args: &[A]) -> Vec<u8> {
+    let mut v: Vec<u8> = Vec::with_capacity(8 * args.len() + 16);
+    let mut put = |b: &[u8], align: usize| {
+        while v.len() % align != 0 {
+            v.push(0);
+        }
+        v.extend_from_slice(b);
+    };
+    for a in args {
+        match *a {
+            A::P(x) => put(&x.to_le_bytes(), 8),
+            A::I(x) => put(&x.to_le_bytes(), 4),
+            A::L(x) => put(&x.to_le_bytes(), 8),
+            A::F(x) => put(&x.to_le_bytes(), 4),
+        }
+    }
+    while v.len() % 16 != 0 || v.is_empty() {
+        v.push(0);
+    }
+    v
+}
+
+pub struct Dev {
+    pub device: Retained<ProtocolObject<dyn MTLDevice>>,
+    queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
+    lib: Retained<ProtocolObject<dyn MTLLibrary>>,
+    pipes: RefCell<HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>>,
+    /// every buffer the kernels may reach through an address
+    bufs: RefCell<Vec<Buf>>,
+}
+
+/// What the device offers, read once at startup (printed by `inkwell metal-test`).
+pub struct Info {
+    pub name: String,
+    pub working_set: u64,
+    pub max_buffer: usize,
+    pub allocated: usize,
+    pub unified: bool,
+    pub metal3: bool,
+}
+
+impl Dev {
+    /// Open the default GPU and compile `src` (MSL). `fast_math` false keeps IEEE rounding, as the CPU
+    /// reference and the CUDA kernels (compiled without fast math) have.
+    pub fn new(src: &str, fast_math: bool) -> Result<Self> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| anyhow!("no Metal device"))?;
+        if !device.supportsFamily(MTLGPUFamily::Metal3) {
+            bail!("this GPU does not support Metal 3 (GPU addresses in buffers)");
+        }
+        let queue = device.newCommandQueue().ok_or_else(|| anyhow!("no Metal command queue"))?;
+        let opts = MTLCompileOptions::new();
+        opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
+        opts.setMathMode(if fast_math { MTLMathMode::Fast } else { MTLMathMode::Safe });
+        let lib = device
+            .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+            .map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
+        Ok(Dev { device, queue, lib, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()) })
+    }
+
+    pub fn info(&self) -> Info {
+        let d = &self.device;
+        Info {
+            name: d.name().to_string(),
+            working_set: d.recommendedMaxWorkingSetSize(),
+            max_buffer: d.maxBufferLength(),
+            allocated: d.currentAllocatedSize(),
+            unified: d.hasUnifiedMemory(),
+            metal3: d.supportsFamily(MTLGPUFamily::Metal3),
+        }
+    }
+
+    /// The compute pipeline of kernel `name`, built at its first use.
+    fn pipe(&self, name: &str) -> Result<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
+        if let Some(p) = self.pipes.borrow().get(name) {
+            return Ok(p.clone());
+        }
+        let f = self.lib.newFunctionWithName(&NSString::from_str(name)).with_context(|| format!("no kernel {name}"))?;
+        let p = self
+            .device
+            .newComputePipelineStateWithFunction_error(&f)
+            .map_err(|e| anyhow!("pipeline {name}: {}", e.localizedDescription()))?;
+        self.pipes.borrow_mut().insert(name.to_string(), p.clone());
+        Ok(p)
+    }
+
+    /// A new zeroed buffer in unified memory; returns its GPU address.
+    pub fn alloc(&self, bytes: usize) -> Result<(Buf, u64)> {
+        let b = self
+            .device
+            .newBufferWithLength_options(bytes.max(16), MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked)
+            .with_context(|| format!("Metal: cannot allocate {bytes} bytes"))?;
+        let addr = b.gpuAddress();
+        self.bufs.borrow_mut().push(b.clone());
+        Ok((b, addr))
+    }
+
+    /// Wrap existing memory (page-aligned, e.g. the memory-mapped GGUF file) without copying it.
+    ///
+    /// # Safety
+    /// `ptr..ptr+bytes` must stay mapped as long as the device lives; `ptr` and `bytes` must be multiples of PAGE.
+    pub unsafe fn wrap(&self, ptr: *const u8, bytes: usize) -> Result<(Buf, u64)> {
+        if ptr as usize % PAGE != 0 || bytes % PAGE != 0 {
+            bail!("Metal: memory to wrap must be page-aligned ({ptr:p}, {bytes})");
+        }
+        let p = NonNull::new(ptr as *mut c_void).context("null pointer")?;
+        let b = unsafe {
+            self.device.newBufferWithBytesNoCopy_length_options_deallocator(
+                p,
+                bytes,
+                MTLResourceOptions::StorageModeShared | MTLResourceOptions::HazardTrackingModeUntracked,
+                None,
+            )
+        }
+        .with_context(|| format!("Metal: cannot wrap {bytes} bytes"))?;
+        let addr = b.gpuAddress();
+        self.bufs.borrow_mut().push(b.clone());
+        Ok((b, addr))
+    }
+
+    /// Start a batch of kernels: they run in order, each one seeing the writes of the previous ones.
+    pub fn batch(&self) -> Result<Batch<'_>> {
+        let cb = self.queue.commandBuffer().context("no command buffer")?;
+        let enc = cb.computeCommandEncoder().context("no compute encoder")?;
+        for b in self.bufs.borrow().iter() {
+            let r: &ProtocolObject<dyn MTLResource> = ProtocolObject::from_ref(&**b);
+            enc.useResource_usage(r, MTLResourceUsage::Read | MTLResourceUsage::Write);
+        }
+        Ok(Batch { dev: self, cb, enc })
+    }
+
+    /// One kernel, run to completion (tests and one-off work).
+    pub fn run(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        let b = self.batch()?;
+        b.launch(name, grid, block, smem, args)?;
+        b.wait()
+    }
+}
+
+/// A command buffer being filled with kernels (the Metal counterpart of the work queued on a CUDA stream).
+pub struct Batch<'a> {
+    dev: &'a Dev,
+    cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
+    enc: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
+}
+
+impl Batch<'_> {
+    /// Queue kernel `name` on a grid of `grid` threadgroups of `block` threads, with `smem` bytes of dynamic
+    /// threadgroup memory (bound at index 0) and the arguments packed in one block (buffer index 0).
+    pub fn launch(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
+        let p = self.dev.pipe(name)?;
+        if block as usize > p.maxTotalThreadsPerThreadgroup() {
+            bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
+        }
+        self.enc.setComputePipelineState(&p);
+        let bytes = pack(args);
+        unsafe {
+            self.enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len(), 0);
+            if smem > 0 {
+                self.enc.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
+            }
+        }
+        self.enc.dispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize { width: grid.0 as usize, height: grid.1 as usize, depth: grid.2 as usize },
+            MTLSize { width: block as usize, height: 1, depth: 1 },
+        );
+        Ok(())
+    }
+
+    /// Send the batch to the GPU and wait for it.
+    pub fn wait(self) -> Result<()> {
+        self.enc.endEncoding();
+        self.cb.commit();
+        self.cb.waitUntilCompleted();
+        if let Some(e) = self.cb.error() {
+            bail!("Metal command buffer failed: {}", e.localizedDescription());
+        }
+        Ok(())
+    }
+}
