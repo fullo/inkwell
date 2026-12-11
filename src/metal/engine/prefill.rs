@@ -159,11 +159,7 @@ impl Engine {
             }
             return self.gemv(w, p.ids, xs, w.cols, y, w.rows, n);
         }
-        let mut name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
-        if std::env::var_os("INKWELL_METAL_GEMM_HALF").is_some() {
-            // weights rounded to f16 in the tile (llama.cpp's choice); activations and sums f32
-            name.push_str("_h");
-        }
+        let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
         // grouped: at most n/32 full tiles plus one partial tile per expert
         let (alist, off, tiles, gy) = if grouped {
             (p.alist, p.off, p.tiles, n / 32 + self.cfg.n_expert.min(n))
