@@ -215,6 +215,15 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
                 st.decode_s,
                 st.gen_tokens as f64 / st.decode_s
             );
+            if let Some(s) = eng.lru_stats()? {
+                eprintln!(
+                    "expert cache: {} experts brought from RAM over {} picks ({:.2}%, {:.1} MB/token)",
+                    s[0],
+                    s[1],
+                    100.0 * s[0] as f64 / s[1].max(1) as f64,
+                    s[2] as f64 / 1e6 / st.gen_tokens.max(1) as f64
+                );
+            }
             Ok(())
         }
         _ => unreachable!(),
