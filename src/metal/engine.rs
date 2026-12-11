@@ -178,6 +178,8 @@ pub struct Engine {
     b: Bufs,
     /// activations of a prompt chunk (own buffer, see prefill.rs)
     pb: PBufs,
+    /// logits of 32 rows for eval_nll_chunked (allocated on first use)
+    eval_buf: RefCell<Option<(Buf, u64)>>,
     /// INKWELL profile of the kernels: name -> (launches, GPU seconds), when on (each kernel waited for)
     prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
     hist_all: u64,
@@ -437,6 +439,7 @@ impl Engine {
             slots,
             b,
             pb,
+            eval_buf: RefCell::new(None),
             prof: RefCell::new(None),
             hist_all,
             hist_bytes,

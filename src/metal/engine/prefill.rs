@@ -430,6 +430,12 @@ impl Engine {
     /// One chunk of t <= pt tokens at the current position. With `last`: the logits of the last token, the next
     /// token in d_tok and pos += t (the sampling kernel adds the last 1); otherwise pos += t.
     pub(super) fn chunk(&self, toks: &[u32], last: bool) -> Result<()> {
+        self.chunk_ex(toks, last, None).map(|_| ())
+    }
+
+    /// The chunk, then with `targets` (the next token of every row): the NLL and the argmax of every row from the
+    /// softcapped logits (the quality check of the chunked path, as eval_nll does one token at a time).
+    pub(super) fn chunk_ex(&self, toks: &[u32], last: bool, targets: Option<&[u32]>) -> Result<Vec<(f32, u32)>> {
         let t = toks.len();
         if t == 0 || t > self.pt {
             bail!("bad chunk size {t}");
@@ -496,6 +502,40 @@ impl Engine {
         if pool_next > POOL {
             bail!("pool overflow");
         }
+        if let Some(tg) = targets {
+            let mut out = Vec::with_capacity(t);
+            self.mix_b(t, &blocks, p.cur, self.output_res_query, 1, p.x)?;
+            self.rmsnorm(p.x, self.output_norm, p.xn, d, t)?;
+            let rows = self.output.rows;
+            let nb_max = 32usize;
+            let mut lb = self.eval_buf.borrow_mut();
+            if lb.is_none() {
+                *lb = Some(self.dev.alloc(4 * rows * nb_max)?);
+            }
+            let (lbuf, laddr) = lb.as_ref().unwrap().clone();
+            let cap = c.softcap;
+            let nv = c.n_vocab;
+            let mut r0 = 0;
+            while r0 < t {
+                let nb = (t - r0).min(nb_max);
+                self.gemm(&self.output, p.xn + (r0 * d * 4) as u64, 1, laddr, nb, false)?;
+                self.sync()?;
+                use objc2_metal::MTLBuffer;
+                let all = unsafe { std::slice::from_raw_parts(lbuf.contents().as_ptr() as *const f32, rows * nb) };
+                for i in 0..nb {
+                    let lg = &all[i * rows..i * rows + nv];
+                    let v: Vec<f32> = lg.iter().map(|&x| if cap > 0.0 { cap * (x / cap).tanh() } else { x }).collect();
+                    let (am, m) = v.iter().enumerate().fold((0usize, f32::MIN), |b, (j, &x)| if x > b.1 { (j, x) } else { b });
+                    let z: f64 = v.iter().map(|&x| ((x - m) as f64).exp()).sum();
+                    let tgt = tg[r0 + i] as usize;
+                    out.push(((z.ln() - (v[tgt] - m) as f64) as f32, am as u32));
+                }
+                r0 += nb;
+            }
+            self.launch("pos_add", (1, 1), 32, 0, &[A::P(b.pos), A::I(t as i32)])?;
+            self.sync()?;
+            return Ok(out);
+        }
         if last {
             // the output of the last token only: its row of cur is the state the one-token path would have
             let last_row = p.cur + ((t - 1) * d * 4) as u64;
@@ -529,6 +569,24 @@ impl Engine {
         } else {
             self.launch("pos_add", (1, 1), 32, 0, &[A::P(b.pos), A::I(t as i32)])?;
         }
-        self.sync()
+        self.sync()?;
+        Ok(Vec::new())
+    }
+
+    /// NLL and argmax of every next token of `toks`, the prompt read in chunks (eval_nll reads it one token at a
+    /// time): the perplexity of the chunked path.
+    pub fn eval_nll_chunked(&self, toks: &[u32]) -> Result<(Vec<f32>, Vec<u32>)> {
+        let n = toks.len().saturating_sub(1);
+        let (mut nll, mut arg) = (Vec::with_capacity(n), Vec::with_capacity(n));
+        let mut i = 0;
+        while i < n {
+            let e = (i + self.pt).min(n);
+            for (a, b) in self.chunk_ex(&toks[i..e], false, Some(&toks[i + 1..e + 1]))? {
+                nll.push(a);
+                arg.push(b);
+            }
+            i = e;
+        }
+        Ok((nll, arg))
     }
 }

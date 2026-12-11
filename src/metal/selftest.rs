@@ -318,9 +318,7 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
     println!("    one by one: {:?}", sa);
     println!("    chunks:     {:?}", sb);
     println!("    text: {:?}", tok.decode(&sb));
-    if nan > 0 || am(&la) != am(&lb) || !(kl <= 1e-3) {
-        bail!("chunked prompt reading differs from the one-token path");
-    }
+    let failed = nan > 0 || am(&la) != am(&lb) || !(kl <= 1e-3);
     if std::env::var_os("INKWELL_METAL_PROFILE").is_some() {
         // the same prompt in chunks again, every kernel timed on the GPU
         e.reset()?;
@@ -335,5 +333,37 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
             println!("  {:>6.1}%  {t:>7.3} s  {cnt:>6}x  {k}", 100.0 * t / total);
         }
     }
+    if failed {
+        bail!("chunked prompt reading differs from the one-token path");
+    }
+    Ok(())
+}
+
+/// `inkwell metal-ppl --model F --file TEXT [--tokens N]`: perplexity of the first N tokens of a text with the
+/// prompt read one token at a time and in chunks; mean |dNLL| and how often the top token agrees.
+pub fn ppl_check(g: &'static Gguf, file: &str, n: usize) -> Result<()> {
+    let tok = crate::tokenizer::Tokenizer::load(g)?;
+    let text = std::fs::read_to_string(file)?;
+    let mut ids = tok.encode(&text);
+    ids.truncate(n);
+    let n = ids.len();
+    let cfg = crate::model::Model::load(g)?.cfg;
+    let e = super::Engine::new(g, cfg, n + 64)?;
+    let ppl = |v: &[f32]| (v.iter().map(|&x| x as f64).sum::<f64>() / v.len().max(1) as f64).exp();
+    println!("{file}: {n} tokens, chunk {}", e.pt);
+    e.reset()?;
+    let t0 = std::time::Instant::now();
+    let (nb, ab) = e.eval_nll_chunked(&ids)?;
+    println!("  in chunks:           ppl {:.4}  ({:.1} s)", ppl(&nb), t0.elapsed().as_secs_f64());
+    if std::env::var_os("INKWELL_METAL_PPL_CHUNKS_ONLY").is_some() {
+        return Ok(());
+    }
+    e.reset()?;
+    let t0 = std::time::Instant::now();
+    let (na, aa) = e.eval_nll(&ids)?;
+    println!("  one token at a time: ppl {:.4}  ({:.1} s)", ppl(&na), t0.elapsed().as_secs_f64());
+    let d: f64 = na.iter().zip(&nb).map(|(a, b)| (a - b).abs() as f64).sum::<f64>() / na.len().max(1) as f64;
+    let same = aa.iter().zip(&ab).filter(|(a, b)| a == b).count();
+    println!("  mean |dNLL| {d:.2e}, top token the same at {same} of {} positions ({:.2}%)", aa.len(), 100.0 * same as f64 / aa.len().max(1) as f64);
     Ok(())
 }

@@ -241,6 +241,16 @@ fn main() -> Result<()> {
         let n: usize = f.get("tokens").map_or(Ok(600), |v| v.parse())?;
         return gpu::selftest::prefill_check(g, n);
     }
+    #[cfg(target_os = "macos")]
+    if args.get(1).map(String::as_str) == Some("metal-ppl") {
+        let (f, _) = parse_flags(&args[2..]);
+        let usage = || anyhow::anyhow!("metal-ppl --model FILE --file TEXT [--tokens N]");
+        let p = f.get("model").ok_or_else(usage)?;
+        let file = f.get("file").ok_or_else(usage)?;
+        let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?));
+        let n: usize = f.get("tokens").map_or(Ok(2048), |v| v.parse())?;
+        return gpu::selftest::ppl_check(g, file, n);
+    }
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
