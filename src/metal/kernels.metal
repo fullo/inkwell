@@ -1092,8 +1092,6 @@ kernel void moe_route_b(constant RouteArgs& a [[buffer(0)]], uint bid [[threadgr
 
 // group the T*k assignments by expert: off [n_exp + 1] then the count and list of the active experts;
 // alist = assignment ids a = t*k + slot, sorted by expert (any order inside an expert). One threadgroup.
-// activation rows of a GEMM tile (moe_sort cuts the expert lists in tiles of GM rows)
-#define GM 64
 struct SortArgs { device const int* ids; int na; int n_exp; device int* off; device int* alist; device int* tiles; };
 kernel void moe_sort(constant SortArgs& a [[buffer(0)]], uint tid [[thread_position_in_threadgroup]],
                      uint nt [[threads_per_threadgroup]]) {
@@ -1119,7 +1117,7 @@ kernel void moe_sort(constant SortArgs& a [[buffer(0)]], uint tid [[thread_posit
             int nt = 0;
             for (int e = 0; e < a.n_exp; ++e) {
                 int c = a.off[e + 1] - a.off[e];
-                for (int t = 0; t * GM < c; ++t) a.tiles[1 + nt++] = e | (t << 16);
+                for (int t = 0; t * 32 < c; ++t) a.tiles[1 + nt++] = e | (t << 16);
             }
             a.tiles[0] = nt;
         }
@@ -1156,10 +1154,9 @@ kernel void pos_add(constant PosAddArgs& a [[buffer(0)]], uint i [[thread_positi
 // ---------------------------------------------------------------------------------------------------------
 // GEMM with dequantization on the fly: Y[a][r] = sum_k W[mat][r][k] * X[a / x_div][k], on the simdgroup
 // 8x8 matrix units in f32. Tile: GM activation rows x GN weight rows, K step GK; 128 threads = 4
-// simdgroups, each one owns GN/4 = 16 weight rows of the tile for all GM activation rows. GM = 64: every
-// weight block is expanded once for up to 64 rows (an expert gets ~32 rows of a 512-token chunk); the 8-row
-// groups past the tile's last row are skipped, so a part-filled tile costs only its rows in multiplies.
+// simdgroups, each one owns GN/4 = 16 weight rows of the tile for all GM activation rows.
 // dense: one matrix, a = 0..N-1. grouped (alist != 0): z = expert, a = alist[off[e] + i].
+#define GM 32
 #define GN 64
 #define GK 32
 struct GemmArgs {
@@ -1194,9 +1191,8 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
     if (n32(T) > 1) for (int i = tid; i < 256; i += 128) s32[i] = IQ3XXS_GRID[i];
     if (nsg(T) > 1) for (int i = tid; i < 128; i += 128) ssg[i] = KSIGNS_IQ2XS[i];
     device const u8* Wm = expert_w(a.W, a.ms, a.alist ? e : 0);
-    const int ni = (nn + 7) / 8;  // 8-row groups holding rows (the same in the whole threadgroup)
-    simdgroup_float8x8 acc[GM / 8][2];
-    for (int i = 0; i < GM / 8; ++i)
+    simdgroup_float8x8 acc[4][2];
+    for (int i = 0; i < 4; ++i)
         for (int j = 0; j < 2; ++j) acc[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
     simdgroup_float8x8 eye = simdgroup_float8x8(1.0f);
     threadgroup_barrier(mem_flags::mem_threadgroup);
@@ -1215,7 +1211,7 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
             dst[1] = float4(v[4], v[5], v[6], v[7]);
         }
         // activations: GM rows x GK columns
-        for (int i = tid; i < ni * 8 * GK / 4; i += 128) {
+        for (int i = tid; i < GM * GK / 4; i += 128) {
             int c = i / (GK / 4), k4 = i % (GK / 4);
             int ar = arow[c];
             ((threadgroup float4*)Xs)[i] = ar >= 0 ? ((device const float4*)(a.X + (long)(ar / a.x_div) * a.cols + k0))[k4]
@@ -1225,39 +1221,31 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
         // the GK columns of this step into fresh partial sums, then added to the totals once: a long running
         // sum of every column one after the other rounds about as many times as there are columns (2e-6 of the
         // output with 2304 columns, 20x the GEMV, which sums in 32 lanes), blocked sums round far less
-        simdgroup_float8x8 B[GK / 8][2];
-        // weight rows are stored row after row: load the 8x8 blocks transposed (k x row), once for all rows
-        for (int kq = 0; kq < GK / 8; ++kq)
-            for (int j = 0; j < 2; ++j)
-                simdgroup_load(B[kq][j], Ws + (sg * 16 + j * 8) * GK + kq * 8, GK, ulong2(0, 0), true);
-        for (int i = 0; i < GM / 8; ++i) {
-            if (i >= ni) break;
-            simdgroup_float8x8 part[2] = {make_filled_simdgroup_matrix<float, 8, 8>(0.0f),
-                                          make_filled_simdgroup_matrix<float, 8, 8>(0.0f)};
-            for (int kq = 0; kq < GK / 8; ++kq) {
-                simdgroup_float8x8 A;
-                simdgroup_load(A, Xs + i * 8 * GK + kq * 8, GK);
-                for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(part[j], A, B[kq][j], part[j]);
-            }
-            // acc += part, as part x identity + acc (exact: every product is by 1 or 0)
-            for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], part[j], eye, acc[i][j]);
+        simdgroup_float8x8 part[4][2];
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 2; ++j) part[i][j] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+        for (int kk = 0; kk < GK; kk += 8) {
+            simdgroup_float8x8 A[4], B[2];
+            for (int i = 0; i < 4; ++i) simdgroup_load(A[i], Xs + i * 8 * GK + kk, GK);
+            // weight rows are stored row after row: load the 8x8 block transposed (k x row)
+            for (int j = 0; j < 2; ++j) simdgroup_load(B[j], Ws + (sg * 16 + j * 8) * GK + kk, GK, ulong2(0, 0), true);
+            for (int i = 0; i < 4; ++i)
+                for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(part[i][j], A[i], B[j], part[i][j]);
         }
+        // acc += part, as part x identity + acc (exact: every product is by 1 or 0)
+        for (int i = 0; i < 4; ++i)
+            for (int j = 0; j < 2; ++j) simdgroup_multiply_accumulate(acc[i][j], part[i][j], eye, acc[i][j]);
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
     // the results through threadgroup memory (the weight tile is free now), then to their rows of Y
-    // in halves of 32 rows: Cs (32 x GN floats) fits in the weight tile
     threadgroup float* Cs = Ws;
-    for (int h = 0; h < GM / 32; ++h) {
-        if (h * 32 >= nn) break;
-        for (int i = 0; i < 4; ++i)
-            for (int j = 0; j < 2; ++j) simdgroup_store(acc[h * 4 + i][j], Cs + i * 8 * GN + sg * 16 + j * 8, GN);
-        threadgroup_barrier(mem_flags::mem_threadgroup);
-        for (int i = tid; i < 32 * GN; i += 128) {
-            int c = i / GN, rr = i % GN;
-            int ar = arow[h * 32 + c], r = r0 + rr;
-            if (ar >= 0 && r < a.rows) a.Y[(long)ar * a.rows + r] = Cs[c * GN + rr];
-        }
-        threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = 0; i < 4; ++i)
+        for (int j = 0; j < 2; ++j) simdgroup_store(acc[i][j], Cs + i * 8 * GN + sg * 16 + j * 8, GN);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < GM * GN; i += 128) {
+        int c = i / GN, rr = i % GN;
+        int ar = arow[c], r = r0 + rr;
+        if (ar >= 0 && r < a.rows) a.Y[(long)ar * a.rows + r] = Cs[c * GN + rr];
     }
 }
 
@@ -1265,7 +1253,7 @@ inline void gemm_impl(constant GemmArgs& a, threadgroup float* Xs, threadgroup f
     kernel void NAME(constant GemmArgs& a [[buffer(0)]], uint3 bid [[threadgroup_position_in_grid]],           \
                      uint3 tid [[thread_position_in_threadgroup]], uint sg [[simdgroup_index_in_threadgroup]]) { \
         threadgroup float Xs[GM * GK];                                                                         \
-        threadgroup float Ws[GN * GK > 32 * GN ? GN * GK : 32 * GN];                                           \
+        threadgroup float Ws[GN * GK > GM * GN ? GN * GK : GM * GN];                                           \
         threadgroup int arow[GM];                                                                              \
         threadgroup u64 s64[n64(T)];                                                                           \
         threadgroup u32 s32[n32(T)];                                                                           \

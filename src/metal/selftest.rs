@@ -197,7 +197,7 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     Ok(())
 }
 
-/// 7. GEMM of every weight type (the prompt kernels): 72 activation rows (one whole tile of 64 and a partial
+/// 7. GEMM of every weight type (the prompt kernels): 40 activation rows (one whole tile of 32 and a partial
 /// one) times the first rows of one tensor per type, against the CPU dequantization.
 pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     use std::collections::BTreeMap;
@@ -207,8 +207,8 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
             by_type.entry(format!("{:?}", t.ty)).or_insert(t);
         }
     }
-    println!("7. GEMM (prompt reading) against the CPU dequantization, one tensor per type, 72 activation rows");
-    let n = 72usize;
+    println!("7. GEMM (prompt reading) against the CPU dequantization, one tensor per type, 40 activation rows");
+    let n = 40usize;
     let mut failed: Vec<String> = Vec::new();
     for (ty, t) in by_type {
         let cols = t.dims[0] as usize;
@@ -222,7 +222,7 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
         let name = gemv_name(t.ty).unwrap().replacen("gemv_", "gemm_", 1);
         dev.run(
             &name,
-            (rows.div_ceil(64) as u32, n.div_ceil(64) as u32, 1),
+            (rows.div_ceil(64) as u32, n.div_ceil(32) as u32, 1),
             128,
             0,
             &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0), A::P(0)],
