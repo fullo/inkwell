@@ -107,11 +107,12 @@ impl PBufs {
     }
 }
 
-/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=512). By default 512 when the GPU may use at
-/// least 20 GB, else 256: the activations of a chunk (0.29 / 0.14 GiB) take unified memory that the weights and
-/// the KV cache share. Measured on an M1 Pro, 2000 tokens: 512 reads 50.4 tok/s, 256 reads 42.0, same results.
-pub(super) fn metal_chunk(working_set: u64) -> usize {
-    let default = if working_set >= 20 << 30 { 512 } else { 256 };
+/// The prompt chunk of the Metal engine: INKWELL_METAL_PT (16..=512), by default 512. The experts' GEMMs read
+/// and expand the weights of every expert once per chunk, so a longer chunk fills their tiles better. Measured on
+/// an M1 Pro 16 GB, 4000 tokens: 512 reads 96.6 tok/s, 256 reads 78.7 (experts 24.9 s against 33.1 s), same
+/// perplexity (3.8823); the chunk's activations take 0.29 GiB instead of 0.14 (memory_pressure 16% free).
+pub(super) fn metal_chunk(_working_set: u64) -> usize {
+    let default = 512;
     std::env::var("INKWELL_METAL_PT").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(default).clamp(16, crate::shared::PT) / 16 * 16
 }
 
