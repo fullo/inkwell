@@ -32,7 +32,7 @@ jobs:
             exe: inkwell
             rustflags: -C target-cpu=x86-64-v3
           # Apple Silicon (M1 and newer): the Metal engine, kernels compiled at startup by the system
-          - os: macos-14
+          - os: macos-latest
             target: aarch64-apple-darwin
             exe: inkwell
             rustflags: ""
