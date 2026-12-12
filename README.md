@@ -365,9 +365,14 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 **What differs from the CUDA engine**
 
-- The memory of the context (KV cache) is kept at 16 bits: `--kv q8`, `q4` and `mix` are accepted and replaced by
-  `f16`, with a message. So a Mac keeps fewer tokens than the same memory would hold with compression.
-- The prompt is read in chunks of 512 tokens (`INKWELL_METAL_PT` changes it, from 16 to 512).
+- Every weight stays in the memory the GPU may use: there is no RAM to move the least used experts to. Without
+  `--ctx`, the fast context is the largest one up to 204,800 tokens that fits; a `--ctx` that does not fit is
+  started anyway, with a message.
+- The prompt is read in chunks of 2,048, 1,024 or 512 tokens, the largest that fits next to the context
+  (`INKWELL_METAL_PT` sets it, from 16 to 2048).
+
+The memory of the context (KV cache) has the formats of the CUDA engine, with the same layout: `--kv mix` by
+default, `q8`, `q4`, `f16`.
 
 **Measured on an M1 Pro with 16 GB** (14-core GPU, macOS 27.2.1, Inkwell v0.7.1, ultra-fast model `UD-IQ2_XXS`;
 [raw data and commands](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):

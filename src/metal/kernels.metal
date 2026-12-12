@@ -421,6 +421,63 @@ GEMVS_KERNEL(gemvs_iq4_xs, T_IQ4_XS)
 
 inline u16 f2h(float f) { return as_type<u16>(half(f)); }
 
+// ---------------------------------------------------------------------------------------------------------
+// quantized KV cache of the full-attention layers (kvq.cu, same layout and rounding): an 8-bit ring of the most
+// recent r8 positions and/or a 4-bit store of every position, 32-value groups with an f16 scale. A key/value is
+// read from the 8-bit ring when it is among the r8 latest written positions, from the 4-bit store otherwise.
+struct KVD {
+    device char* q8[2]; device u16* s8[2];  // [K, V]: int8 data [r8][nkv][128], f16 scales [r8][nkv][4]
+    device u8* q4[2]; device u16* s4[2];    // [K, V]: packed int4 data [c4][nkv][64], f16 scales [c4][nkv][4]
+    int r8, c4, nkv, pad;
+};
+
+// store the 128-value row (pos, head h) of K (isv = 0) or V (isv = 1); lane owns values lane*4 .. lane*4+3.
+// The divisions are the correctly rounded ones (precise::divide), as CUDA's without fast math, so that a value
+// at a rounding boundary takes the same integer on both.
+inline void kv_store(device const KVD* d, int isv, int pos, int h, thread const float* v, uint lane) {
+    float am = fmax(fmax(fabs(v[0]), fabs(v[1])), fmax(fabs(v[2]), fabs(v[3])));
+    am = fmax(am, simd_shuffle_xor(am, 1));
+    am = fmax(am, simd_shuffle_xor(am, 2));
+    am = fmax(am, simd_shuffle_xor(am, 4));
+    int grp = lane >> 3;
+    if (d->r8 > 0) {
+        long row = (long)(pos % d->r8) * d->nkv + h;
+        float s = precise::divide(am, 127.0f), inv = s > 0.0f ? precise::divide(1.0f, s) : 0.0f;
+        u32 packed = 0;
+        for (int j = 0; j < 4; ++j) {
+            int q = (int)rint(v[j] * inv);
+            packed |= ((u32)(q & 0xff)) << (8 * j);
+        }
+        ((device u32*)d->q8[isv])[row * 32 + lane] = packed;
+        if ((lane & 7) == 0) d->s8[isv][row * 4 + grp] = f2h(s);
+    }
+    if (d->c4 > 0) {
+        long row = (long)pos * d->nkv + h;
+        float s = precise::divide(am, 7.0f), inv = s > 0.0f ? precise::divide(1.0f, s) : 0.0f;
+        u32 packed = 0;
+        for (int j = 0; j < 4; ++j) {
+            int q = min(7, max(-7, (int)rint(v[j] * inv))) + 8;
+            packed |= ((u32)q) << (4 * j);
+        }
+        ((device u16*)d->q4[isv])[row * 32 + lane] = (u16)packed;
+        if ((lane & 7) == 0) d->s4[isv][row * 4 + grp] = f2h(s);
+    }
+}
+
+// load 4 consecutive values starting at element e (a multiple of 4) of row (j, h); `last` = latest written position
+inline float4 kv_load4(device const KVD* d, int isv, int j, int last, int h, int e) {
+    if (d->r8 > 0 && last - j < d->r8) {
+        long row = (long)(j % d->r8) * d->nkv + h;
+        float s = h2f(d->s8[isv][row * 4 + (e >> 5)]);
+        char4 q = *(device const char4*)(d->q8[isv] + row * 128 + e);
+        return float4(q) * s;
+    }
+    long row = (long)j * d->nkv + h;
+    float s = h2f(d->s4[isv][row * 4 + (e >> 5)]);
+    u16 b = *(device const u16*)(d->q4[isv] + row * 64 + (e >> 1));
+    return float4((int)(b & 0xf) - 8, (int)((b >> 4) & 0xf) - 8, (int)((b >> 8) & 0xf) - 8, (int)(b >> 12) - 8) * s;
+}
+
 // Builtins shared by most kernels (the CUDA blockIdx.x, threadIdx.x, blockDim.x, lane, warp, warps per block).
 #define TG_ARGS                                                                                                \
     uint bid [[threadgroup_position_in_grid]], uint tid [[thread_position_in_threadgroup]],                    \
@@ -629,6 +686,7 @@ struct QkvrArgs {
     device const int* d_pos;
     device u16* kcache; device u16* vcache;
     int cache_len;
+    device const KVD* kvd;  // quantized cache of a full-attention layer (null: f16 kcache/vcache)
 };
 kernel void qkvr_post(constant QkvrArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
                       uint lane [[thread_index_in_simdgroup]]) {
@@ -653,6 +711,11 @@ kernel void qkvr_post(constant QkvrArgs& a [[buffer(0)]], uint gid [[thread_posi
         for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
         ss = simd_sum(ss);
         float f = a.qk_clip / fmax(sqrt(ss), a.qk_clip);
+        if (a.kvd) {
+            for (int j = 0; j < 4; ++j) vals[j] *= f;
+            kv_store(a.kvd, 0, pos, h, vals, lane);
+            return;
+        }
         device u16* kc = a.kcache + (long)cidx * nkv * hd + h * hd;
         for (int j = 0; j < 4; ++j) kc[lane * 4 + j] = f2h(vals[j] * f);
     } else if (warp < nh + 2 * nkv) {  // v
@@ -662,6 +725,11 @@ kernel void qkvr_post(constant QkvrArgs& a [[buffer(0)]], uint gid [[thread_posi
         for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
         ss = simd_sum(ss);
         float s = rsqrt(ss / hd + a.eps);
+        if (a.kvd) {
+            for (int j = 0; j < 4; ++j) vals[j] *= s;
+            kv_store(a.kvd, 1, pos, h, vals, lane);
+            return;
+        }
         device u16* vc = a.vcache + (long)cidx * nkv * hd + h * hd;
         for (int j = 0; j < 4; ++j) vc[lane * 4 + j] = f2h(vals[j] * s);
     } else if (warp < 2 * nh + 2 * nkv) {  // r
@@ -684,6 +752,7 @@ struct AttnArgs {
     device float* out;
     int nh, nkv, hd, nrel, extent, window, cache_len;
     float scale;
+    device const KVD* kvd;
 };
 kernel void attn_decode(constant AttnArgs& a [[buffer(0)]], TG_ARGS) {
     threadgroup float tab[1024];
@@ -707,16 +776,24 @@ kernel void attn_decode(constant AttnArgs& a [[buffer(0)]], TG_ARGS) {
     long kv_stride = (long)a.nkv * a.hd;
     for (int j = first + warp; j <= pos; j += ATT_WARPS) {
         long base = (long)(j % a.cache_len) * kv_stride + kh * a.hd + lane * 4;
-        device const u16* kp = a.kcache + base;
-        float s = qv[0] * h2f(kp[0]) + qv[1] * h2f(kp[1]) + qv[2] * h2f(kp[2]) + qv[3] * h2f(kp[3]);
+        float4 kf, vf;
+        if (a.kvd) {
+            kf = kv_load4(a.kvd, 0, j, pos, kh, lane * 4);
+            vf = kv_load4(a.kvd, 1, j, pos, kh, lane * 4);
+        } else {
+            device const u16* kp = a.kcache + base;
+            device const u16* vp = a.vcache + base;
+            kf = float4(h2f(kp[0]), h2f(kp[1]), h2f(kp[2]), h2f(kp[3]));
+            vf = float4(h2f(vp[0]), h2f(vp[1]), h2f(vp[2]), h2f(vp[3]));
+        }
+        float s = qv[0] * kf[0] + qv[1] * kf[1] + qv[2] * kf[2] + qv[3] * kf[3];
         s = simd_sum(s);
         int d = pos - j;
         if (d < a.extent) s += tab[d];
         float mn = fmax(m, s);
         float c = exp(m - mn), p = exp(s - mn);
-        device const u16* vp = a.vcache + base;
         l = l * c + p;
-        for (int t = 0; t < 4; ++t) acc[t] = acc[t] * c + p * h2f(vp[t]);
+        for (int t = 0; t < 4; ++t) acc[t] = acc[t] * c + p * vf[t];
         m = mn;
     }
     if (lane == 0) { wm[warp] = m; wl[warp] = l; }
@@ -1067,6 +1144,7 @@ struct QkvrBArgs {
     device u16* kcache; device u16* vcache;
     int cache_len;
     int T;
+    device const KVD* kvd;
 };
 kernel void qkvr_post_b(constant QkvrBArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
                         uint lane [[thread_index_in_simdgroup]]) {
@@ -1096,6 +1174,11 @@ kernel void qkvr_post_b(constant QkvrBArgs& a [[buffer(0)]], uint gid [[thread_p
         for (int j = 0; j < 4; ++j) { vals[j] = x[lane * 4 + j]; ss += vals[j] * vals[j]; }
         ss = simd_sum(ss);
         float f = isv ? rsqrt(ss / hd + a.eps) : a.qk_clip / fmax(sqrt(ss), a.qk_clip);
+        if (a.kvd) {
+            for (int j = 0; j < 4; ++j) vals[j] *= f;
+            kv_store(a.kvd, isv, pos, h, vals, lane);
+            return;
+        }
         device u16* dst = (isv ? a.vcache : a.kcache) + (long)cidx * C + h * hd;
         for (int j = 0; j < 4; ++j) dst[lane * 4 + j] = f2h(vals[j] * f);
     } else {
@@ -1111,6 +1194,7 @@ kernel void qkvr_post_b(constant QkvrBArgs& a [[buffer(0)]], uint gid [[thread_p
 // attention for T queries at positions pos0 + t: grid (nh, T), the math of attn_decode
 kernel void attn_b(constant AttnArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
                    uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
+                   uint2 ntg [[threadgroups_per_grid]],
                    uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
     threadgroup float tab[1024];
     threadgroup float wm[ATT_WARPS], wl[ATT_WARPS];
@@ -1132,18 +1216,27 @@ kernel void attn_b(constant AttnArgs& a [[buffer(0)]], uint2 bid [[threadgroup_p
     for (int j = 0; j < 4; ++j) qv[j] = a.q[qo + lane * 4 + j] * a.scale;
     float m = -1e30f, l = 0.0f, acc[4] = {0, 0, 0, 0};
     long kv_stride = (long)a.nkv * a.hd;
+    const int last = a.d_pos[0] + (int)ntg.y - 1;  // the whole chunk is written before its attention
     for (int j = first + warp; j <= pos; j += ATT_WARPS) {
         long base = (long)(j % a.cache_len) * kv_stride + kh * a.hd + lane * 4;
-        device const u16* kp = a.kcache + base;
-        float s = qv[0] * h2f(kp[0]) + qv[1] * h2f(kp[1]) + qv[2] * h2f(kp[2]) + qv[3] * h2f(kp[3]);
+        float4 kf, vf;
+        if (a.kvd) {
+            kf = kv_load4(a.kvd, 0, j, last, kh, lane * 4);
+            vf = kv_load4(a.kvd, 1, j, last, kh, lane * 4);
+        } else {
+            device const u16* kp = a.kcache + base;
+            device const u16* vp = a.vcache + base;
+            kf = float4(h2f(kp[0]), h2f(kp[1]), h2f(kp[2]), h2f(kp[3]));
+            vf = float4(h2f(vp[0]), h2f(vp[1]), h2f(vp[2]), h2f(vp[3]));
+        }
+        float s = qv[0] * kf[0] + qv[1] * kf[1] + qv[2] * kf[2] + qv[3] * kf[3];
         s = simd_sum(s);
         int d = pos - j;
         if (d < a.extent) s += tab[d];
         float mn = fmax(m, s);
         float c = exp(m - mn), p = exp(s - mn);
-        device const u16* vp = a.vcache + base;
         l = l * c + p;
-        for (int u = 0; u < 4; ++u) acc[u] = acc[u] * c + p * h2f(vp[u]);
+        for (int u = 0; u < 4; ++u) acc[u] = acc[u] * c + p * vf[u];
         m = mn;
     }
     if (lane == 0) { wm[warp] = m; wl[warp] = l; }
@@ -1417,6 +1510,7 @@ struct AttnMmaArgs {
     int nh, nkv, hd, nrel, extent, window, cache_len;
     float scale;
     int T;
+    device const KVD* kvd;
 };
 kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
                        uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
@@ -1455,7 +1549,10 @@ kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[thread
         for (int i = tid; i < AK * 32; i += nt) {
             int key = i / 32, d4 = i % 32, j = jb + key;
             float4 kv = float4(0.0f), vv = float4(0.0f);
-            if (j <= posmax) {
+            if (j <= posmax && a.kvd) {
+                kv = kv_load4(a.kvd, 0, j, pos0 + T - 1, kh, d4 * 4);
+                vv = kv_load4(a.kvd, 1, j, pos0 + T - 1, kh, d4 * 4);
+            } else if (j <= posmax) {
                 long base = (long)(j % a.cache_len) * kv_stride + kh * hd + d4 * 4;
                 kv = float4(h2f(a.kcache[base]), h2f(a.kcache[base + 1]), h2f(a.kcache[base + 2]), h2f(a.kcache[base + 3]));
                 vv = float4(h2f(a.vcache[base]), h2f(a.vcache[base + 1]), h2f(a.vcache[base + 2]), h2f(a.vcache[base + 3]));
@@ -1548,4 +1645,31 @@ kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[thread
         long o = (long)(t0 + rr) * qs + h * hd + dd;
         a.out[o] = a.out[o] * sigm(a.gate[o]);
     }
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// Self-test of the quantized KV (metal-test): kv_store of rows src[isv][pos][h][128] for positions pos0 .. pos0+npos,
+// and kv_load4 of every row back, one simdgroup per (position, head, K or V)
+struct KvTestArgs {
+    device const KVD* kvd;
+    device const float* src;
+    device float* out;
+    int pos0, npos, nkv, last, ntot;
+};
+kernel void selftest_kv_store(constant KvTestArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                              uint lane [[thread_index_in_simdgroup]]) {
+    int w = gid >> 5;
+    if (w >= 2 * a.npos * a.nkv) return;
+    int isv = w & 1, ph = w >> 1, pos = a.pos0 + ph / a.nkv, h = ph % a.nkv;
+    float v[4];
+    for (int j = 0; j < 4; ++j) v[j] = a.src[(((long)isv * a.ntot + pos) * a.nkv + h) * 128 + lane * 4 + j];
+    kv_store(a.kvd, isv, pos, h, v, lane);
+}
+kernel void selftest_kv_load(constant KvTestArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                             uint lane [[thread_index_in_simdgroup]]) {
+    int w = gid >> 5;
+    if (w >= 2 * a.npos * a.nkv) return;
+    int isv = w & 1, ph = w >> 1, pos = a.pos0 + ph / a.nkv, h = ph % a.nkv;
+    float4 f = kv_load4(a.kvd, isv, pos, a.last, h, lane * 4);
+    for (int j = 0; j < 4; ++j) a.out[(((long)isv * a.ntot + pos) * a.nkv + h) * 128 + lane * 4 + j] = f[j];
 }

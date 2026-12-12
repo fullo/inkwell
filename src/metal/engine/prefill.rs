@@ -346,6 +346,7 @@ impl Engine {
                 A::P(s.vcache),
                 A::I(s.cache_len as i32),
                 A::I(t as i32),
+                A::P(s.kvd),
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
@@ -382,6 +383,7 @@ impl Engine {
         if mma {
             args.push(A::I(t as i32));
         }
+        args.push(A::P(s.kvd));
         self.launch(kname, grid, threads, 0, &args)?;
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
         if ip % c.block == 0 {
