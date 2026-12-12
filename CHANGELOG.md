@@ -1,5 +1,20 @@
 # Changelog
 
+## Unreleased
+
+Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
+
+- **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,
+  so it also counted experts the cache had already moved to VRAM (270 MB per token shown, 2.2 MB measured by the
+  server). With the cache it now shows the bytes the cache brought from RAM, counted per request by the server
+  (`pcie_bytes`, `pcie_tokens`, `expert_cache` in the request of `/v1/inkwell/telemetry`).
+- **Console, token path**: drawn again when the number of experts in RAM per layer changes, so its tooltips follow the
+  cache.
+- **`inkwell <command> --help`** prints the usage; `inkwell serve --help` used to start the server.
+- **`docs/inkwell-profile.example.json`**: fast and precise speeds of 0.7.4 (precise 32K, 8-bit memory: 45.1 → 60.3
+  tokens/s); ultra-fast keeps the 0.7.0 measurements, the same code.
+- **History, chapter 11** (`docs/storia.md`, `docs/history.md`): the expert cache, why and how it was measured.
+
 ## v0.7.4 (2026-12-12)
 
 The CUDA engine gets a cache of experts managed by the GPU: when the weights do not fit in VRAM, the experts that the
