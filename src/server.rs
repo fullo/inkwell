@@ -770,6 +770,32 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     // may repeat on purpose. Tool calls are not watched.
     let mut guard = job.loop_guard.map(|c| (LoopGuard::new(c), LoopGuard::new(c.for_answer())));
     let lru0 = eng.lru_stats()?;
+    // Speculative decoding with prompt lookup (INKWELL_SPEC=<max drafts>, off by default): the continuation of the
+    // latest n-gram already in the context is verified in one batched pass; the drafts the model accepts are
+    // emitted one by one through the same path as a decoded token. Only with GPU sampling (top_p 1) and without
+    // the console's per-token trace.
+    let spec_max: usize = std::env::var("INKWELL_SPEC").ok().and_then(|v| v.parse().ok()).unwrap_or(0).min(15);
+    let spec_on = spec_max > 0 && gpu_sampling && !eng.tracing();
+    let mut lookup = if spec_on {
+        let mut lk = crate::spec::Lookup::new(spec_max);
+        lk.extend(&sess.cached);
+        Some(lk)
+    } else {
+        None
+    };
+    let mut spec_k = spec_max.min(std::env::var("INKWELL_SPEC_K0").ok().and_then(|v| v.parse().ok()).unwrap_or(3)).max(1);
+    let mut spec_seed = job.seed ^ 0x9e3779b97f4a7c15;
+    let mut u01 = move || {
+        spec_seed ^= spec_seed << 13;
+        spec_seed ^= spec_seed >> 7;
+        spec_seed ^= spec_seed << 17;
+        (spec_seed >> 40) as f32 / 16777216.0
+    };
+    // tokens already fed to the engine by a verification and not yet emitted (the last one of a verification is
+    // the model's own pick and is not fed yet)
+    let mut ahead: std::collections::VecDeque<(u32, bool)> = std::collections::VecDeque::new();
+    let mut next_fed = false;
+    let (mut sp_verifies, mut sp_drafted, mut sp_accepted) = (0usize, 0usize, 0usize);
     while n < job.max_tokens.min(room) {
         if job.cancel.load(Ordering::Relaxed) {
             reason = "cancelled";
@@ -782,12 +808,42 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let fed = next;
         let fed_pos = sess.cached.len();
         // feed the token (EOS too, so that a following turn continues from a consistent state)
-        if gpu_sampling {
+        if next_fed {
+            // fed by the verification that accepted it
+        } else if let Some(lk) = lookup.as_mut().filter(|_| next != tok.eos) {
+            let mut hist_tail = lk.draft_after(next);
+            // never past the token budget, the context, or an EOS (whatever follows an EOS would be fed for nothing)
+            let budget = job.max_tokens.min(room).saturating_sub(n);
+            let ctx_room = eng.max_ctx.saturating_sub(sess.cached.len() + 18);
+            hist_tail.truncate(spec_k.min(budget).min(ctx_room));
+            if let Some(e) = hist_tail.iter().position(|&t| t == tok.eos) {
+                hist_tail.truncate(e + 1);
+            }
+            if hist_tail.is_empty() {
+                eng.step_next()?;
+            } else {
+                let k = hist_tail.len();
+                let acc = eng.spec_verify(next, &hist_tail, &mut u01)?;
+                let a = acc.len() - 1;
+                sp_verifies += 1;
+                sp_drafted += k;
+                sp_accepted += a;
+                spec_k = if a == k { (k + 1).min(spec_max) } else { (a + 1).clamp(1, spec_max) };
+                for (i, &t) in acc.iter().enumerate() {
+                    ahead.push_back((t, i < a));
+                }
+            }
+        } else if gpu_sampling {
             eng.step_next()?;
         } else {
             logits = eng.forward_logits(next)?;
         }
         sess.cached.push(next);
+        // `next` is in the cache now: a stop after this point must not push it again
+        next_fed = false;
+        if let Some(lk) = lookup.as_mut() {
+            lk.push(next);
+        }
         if next == tok.eos {
             reason = "stop";
             break;
@@ -842,8 +898,12 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 break;
             }
         }
-        if gpu_sampling {
+        if let Some((t, f)) = ahead.pop_front() {
+            next = t;
+            next_fed = f;
+        } else if gpu_sampling {
             next = eng.next_token()?;
+            next_fed = false;
         }
         // the console: what this token did in the layers (read after the step synchronized), then the pause
         // of the token-by-token view
@@ -852,6 +912,23 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         if tr.is_some() {
             crate::telemetry::pace(&job.cancel);
         }
+    }
+    // drafts fed by the last verification but not emitted (the loop stopped on a stop string, the loop guard, a
+    // cancel...): they are in the KV, so they join the cached tokens; a next prompt that does not contain them
+    // diverges there and is restored like any other divergence
+    if next_fed {
+        sess.cached.push(next);
+    }
+    while let Some((t, f)) = ahead.pop_front() {
+        if f {
+            sess.cached.push(t);
+        }
+    }
+    if sp_verifies > 0 {
+        eprintln!(
+            "speculative (prompt lookup): {sp_verifies} verifications, {sp_accepted} of {sp_drafted} drafts accepted ({:.0}%), {n} tokens",
+            100.0 * sp_accepted as f64 / sp_drafted.max(1) as f64
+        );
     }
     parser.flush(&job.tx);
     if let (Some(a), Some(b)) = (lru0, eng.lru_stats()?) {

@@ -41,12 +41,25 @@ impl Lookup {
         }
     }
 
+    /// The drafts after `next`, a token chosen but not pushed yet: drafted as if it were pushed, without keeping it.
+    pub fn draft_after(&mut self, next: u32) -> Vec<u32> {
+        let mut c = Lookup { hist: Vec::new(), idx: [HashMap::new(), HashMap::new(), HashMap::new()], max_draft: self.max_draft };
+        std::mem::swap(&mut c.hist, &mut self.hist);
+        c.idx = std::mem::take(&mut self.idx);
+        c.hist.push(next);
+        let d = c.draft();
+        c.hist.pop();
+        self.hist = c.hist;
+        self.idx = c.idx;
+        d
+    }
+
     /// Drafted continuation of the longest recent n-gram match (longest n first). Matches shorter than
-    /// INKWELL_SPEC_MIN_NGRAM tokens (2..=4, default 2) are not used: a short match proposes more drafts that the
+    /// INKWELL_SPEC_MIN_NGRAM tokens (2..=4, default 4: measured best 12/12) are not used: a short match proposes more drafts that the
     /// model rejects, and a rejected verification costs several decode steps.
     pub fn draft(&self) -> Vec<u32> {
         let n = self.hist.len();
-        let min_g: usize = std::env::var("INKWELL_SPEC_MIN_NGRAM").ok().and_then(|v| v.parse().ok()).unwrap_or(2).clamp(2, 4);
+        let min_g: usize = std::env::var("INKWELL_SPEC_MIN_NGRAM").ok().and_then(|v| v.parse().ok()).unwrap_or(4).clamp(2, 4);
         for k in (0..3).rev() {
             let g = k + 2;
             if g < min_g {
