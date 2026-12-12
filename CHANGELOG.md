@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
+- On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
+  of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand
+  goes in as two halves, three products with f32 sums, so the results stay as close to the one-token path as before.
+  M5 Pro, 2,000-token prompt: 395 → 545 tokens/s (IQ3_XXS), 399 → 558 (IQ2_XXS); writing unchanged.
+  Measurements: [docs/measurements/2026-12-12_metal-tensor-gemm](docs/measurements/2026-12-12_metal-tensor-gemm/results.md).
+- The tensor kernels compile in a second library (language 4.0) alongside the main one. `INKWELL_METAL_NO_TENSOR=1`
+  turns them off, `INKWELL_METAL_TENSOR=1` tries them on other Metal 4 GPUs, `INKWELL_METAL_TENSOR_HALF=1` uses plain
+  half operands (+64% instead of +38%, with a larger difference from the one-token path).
+- `metal-test` checks the tensor GEMMs of every weight type against the CPU.
+
 ## v0.7.4 (2026-12-12)
 
 The CUDA engine gets a cache of experts managed by the GPU: when the weights do not fit in VRAM, the experts that the

@@ -169,7 +169,15 @@ impl Engine {
             }
             return self.gemv(w, p.ids, xs, w.cols, y, w.rows, n);
         }
-        let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
+        let mut name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
+        if self.dev.has_tensor() {
+            // the same tiles on the Metal 4 matrix units, f32 values as two halves (kernels.metal, gemmt_impl);
+            // INKWELL_METAL_TENSOR_HALF=1: plain half operands
+            name = name.replacen("gemm_", "gemmt_", 1);
+            if std::env::var_os("INKWELL_METAL_TENSOR_HALF").is_some() {
+                name += "_half";
+            }
+        }
         // grouped: at most n/32 full tiles plus one partial tile per expert
         let (alist, off, tiles, gy) = if grouped {
             (p.alist, p.off, p.tiles, n / 32 + self.cfg.n_expert.min(n))

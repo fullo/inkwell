@@ -1,0 +1,75 @@
+1. device: Apple M5 Pro
+   unified memory: true, Metal 3: true
+   memory the GPU may use (recommendedMaxWorkingSetSize): 19.07 GB
+   largest single buffer (maxBufferLength): 14.30 GB
+2. MSL kernels compiled in 38 ms (math mode: safe)
+3. table of GPU addresses followed by a kernel: ok
+4. kernels against the CPU
+  rmsnorm without weight: 8 rows of 2304, largest relative difference from the CPU 9.33e-7
+5. model file 8.49 GB mapped in 1 view(s) without a copy, in 0 ms
+  rmsnorm with output_norm.weight read from the file: 8 rows of 2304, largest relative difference from the CPU 9.79e-7
+   744 tensors: first and last 256 bytes read by the GPU equal the file
+6. GEMV against the CPU dequantization (quant.rs), one tensor per type
+    gemv     BF16 blk.0.attn_sink_proj.weight        24 rows x 2304: largest difference 2.38e-7 (1.76e-7 of the largest output)
+   gemvs     BF16 blk.0.attn_sink_proj.weight        24 rows x 2304: largest difference 1.79e-7 (1.32e-7 of the largest output)
+    gemv      F32 blk.0.attn_q_clip.weight           24 rows x 128: largest difference 9.54e-7 (1.17e-7 of the largest output)
+   gemvs      F32 blk.0.attn_q_clip.weight           24 rows x 128: largest difference 9.54e-7 (1.17e-7 of the largest output)
+    gemv    IQ1_S blk.0.ffn_gate_up_exps.weight      256 rows x 2304: largest difference 4.88e-3 (1.12e-7 of the largest output)
+   gemvs    IQ1_S blk.0.ffn_gate_up_exps.weight      256 rows x 2304: largest difference 3.91e-3 (8.95e-8 of the largest output)
+    gemv    IQ2_S blk.16.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 1.95e-3 (1.08e-7 of the largest output)
+   gemvs    IQ2_S blk.16.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 1.95e-3 (1.08e-7 of the largest output)
+    gemv   IQ2_XS blk.10.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 3.91e-3 (9.22e-8 of the largest output)
+   gemvs   IQ2_XS blk.10.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 3.91e-3 (9.22e-8 of the largest output)
+    gemv  IQ2_XXS blk.12.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 1.95e-3 (1.11e-7 of the largest output)
+   gemvs  IQ2_XXS blk.12.ffn_gate_up_exps.weight     256 rows x 2304: largest difference 1.95e-3 (1.11e-7 of the largest output)
+    gemv  IQ3_XXS blk.20.attn_q.weight               256 rows x 2304: largest difference 1.79e-7 (8.08e-8 of the largest output)
+   gemvs  IQ3_XXS blk.20.attn_q.weight               256 rows x 2304: largest difference 2.38e-7 (1.08e-7 of the largest output)
+    gemv   IQ4_XS output.weight                      256 rows x 2304: largest difference 1.79e-7 (1.23e-7 of the largest output)
+   gemvs   IQ4_XS output.weight                      256 rows x 2304: largest difference 2.38e-7 (1.64e-7 of the largest output)
+    gemv    NVFP4 blk.11.ffn_down_exps.weight        256 rows x 1152: largest difference 9.77e-4 (9.53e-8 of the largest output)
+   gemvs    NVFP4 blk.11.ffn_down_exps.weight        256 rows x 1152: largest difference 9.77e-4 (9.53e-8 of the largest output)
+    gemv     Q2_0 blk.0.ffn_down_exps.weight         256 rows x 1152: largest difference 1.95e-3 (1.08e-7 of the largest output)
+   gemvs     Q2_0 blk.0.ffn_down_exps.weight         256 rows x 1152: largest difference 1.95e-3 (1.08e-7 of the largest output)
+    gemv     Q4_K blk.18.attn_q.weight               256 rows x 2304: largest difference 2.38e-7 (1.29e-7 of the largest output)
+   gemvs     Q4_K blk.18.attn_q.weight               256 rows x 2304: largest difference 2.38e-7 (1.29e-7 of the largest output)
+    gemv     Q5_K blk.16.attn_q.weight               256 rows x 2304: largest difference 1.79e-7 (1.28e-7 of the largest output)
+   gemvs     Q5_K blk.16.attn_q.weight               256 rows x 2304: largest difference 2.38e-7 (1.71e-7 of the largest output)
+    gemv     Q6_K blk.0.attn_gate.weight             256 rows x 2304: largest difference 1.49e-7 (8.36e-8 of the largest output)
+   gemvs     Q6_K blk.0.attn_gate.weight             256 rows x 2304: largest difference 2.38e-7 (1.34e-7 of the largest output)
+    gemv     Q8_0 blk.0.attn_k.weight                256 rows x 2304: largest difference 2.38e-7 (1.35e-7 of the largest output)
+   gemvs     Q8_0 blk.0.attn_k.weight                256 rows x 2304: largest difference 2.38e-7 (1.35e-7 of the largest output)
+7. GEMM (prompt reading) against the CPU dequantization, one tensor per type, 40 activation rows
+     gemm     BF16 blk.0.attn_sink_proj.weight        40 x 24 rows x 2304: largest difference 4.77e-7 (2.16e-7 of the largest output)
+    gemmt     BF16 blk.0.attn_sink_proj.weight        40 x 24 rows x 2304: largest difference 1.55e-6 (7.03e-7 of the largest output)
+     gemm      F32 blk.0.attn_q_clip.weight           40 x 24 rows x 128: largest difference 2.44e-6 (1.56e-7 of the largest output)
+    gemmt      F32 blk.0.attn_q_clip.weight           40 x 24 rows x 128: largest difference 1.91e-6 (1.21e-7 of the largest output)
+     gemm    IQ1_S blk.0.ffn_gate_up_exps.weight      40 x 200 rows x 2304: largest difference 1.56e-2 (2.83e-7 of the largest output)
+    gemmt    IQ1_S blk.0.ffn_gate_up_exps.weight      40 x 200 rows x 2304: largest difference 3.91e-2 (7.08e-7 of the largest output)
+     gemm    IQ2_S blk.16.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 4.88e-3 (2.92e-7 of the largest output)
+    gemmt    IQ2_S blk.16.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 1.07e-2 (6.42e-7 of the largest output)
+     gemm   IQ2_XS blk.10.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 1.37e-2 (3.26e-7 of the largest output)
+    gemmt   IQ2_XS blk.10.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 3.12e-2 (7.46e-7 of the largest output)
+     gemm  IQ2_XXS blk.12.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 4.88e-3 (2.80e-7 of the largest output)
+    gemmt  IQ2_XXS blk.12.ffn_gate_up_exps.weight     40 x 200 rows x 2304: largest difference 1.27e-2 (7.27e-7 of the largest output)
+     gemm  IQ3_XXS blk.20.attn_q.weight               40 x 200 rows x 2304: largest difference 7.15e-7 (2.86e-7 of the largest output)
+    gemmt  IQ3_XXS blk.20.attn_q.weight               40 x 200 rows x 2304: largest difference 1.79e-6 (7.15e-7 of the largest output)
+     gemm   IQ4_XS output.weight                      40 x 200 rows x 2304: largest difference 7.75e-7 (3.62e-7 of the largest output)
+    gemmt   IQ4_XS output.weight                      40 x 200 rows x 2304: largest difference 2.26e-6 (1.06e-6 of the largest output)
+     gemm    NVFP4 blk.11.ffn_down_exps.weight        40 x 200 rows x 1152: largest difference 2.93e-3 (2.18e-7 of the largest output)
+    gemmt    NVFP4 blk.11.ffn_down_exps.weight        40 x 200 rows x 1152: largest difference 4.88e-3 (3.64e-7 of the largest output)
+     gemm     Q2_0 blk.0.ffn_down_exps.weight         40 x 200 rows x 1152: largest difference 5.86e-3 (2.40e-7 of the largest output)
+    gemmt     Q2_0 blk.0.ffn_down_exps.weight         40 x 200 rows x 1152: largest difference 1.17e-2 (4.79e-7 of the largest output)
+     gemm     Q4_K blk.18.attn_q.weight               40 x 200 rows x 2304: largest difference 7.15e-7 (3.12e-7 of the largest output)
+    gemmt     Q4_K blk.18.attn_q.weight               40 x 200 rows x 2304: largest difference 1.91e-6 (8.32e-7 of the largest output)
+     gemm     Q5_K blk.16.attn_q.weight               40 x 200 rows x 2304: largest difference 7.15e-7 (2.84e-7 of the largest output)
+    gemmt     Q5_K blk.16.attn_q.weight               40 x 200 rows x 2304: largest difference 1.67e-6 (6.63e-7 of the largest output)
+     gemm     Q6_K blk.0.attn_gate.weight             40 x 200 rows x 2304: largest difference 7.15e-7 (3.30e-7 of the largest output)
+    gemmt     Q6_K blk.0.attn_gate.weight             40 x 200 rows x 2304: largest difference 1.55e-6 (7.15e-7 of the largest output)
+     gemm     Q8_0 blk.0.attn_k.weight                40 x 200 rows x 2304: largest difference 5.96e-7 (2.78e-7 of the largest output)
+    gemmt     Q8_0 blk.0.attn_k.weight                40 x 200 rows x 2304: largest difference 1.91e-6 (8.89e-7 of the largest output)
+8. quantized KV cache against the CPU (stored by kv_store, read by kv_load4)
+   q8                72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.004 of the largest value
+   q4                72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.071 of the largest value
+   mix (ring of 16)  72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.071 of the largest value
+memory allocated on the GPU by this test: 8.50 GB
+all checks passed in 1.2 s
