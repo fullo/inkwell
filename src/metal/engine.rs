@@ -1228,6 +1228,15 @@ impl Engine {
     pub fn read_trace(&self) -> Result<TokenTrace> {
         bail!("telemetry: not available on Metal yet")
     }
+    /// The expert cache of the CUDA engine (counters since the load): none on Metal, every expert stays in the
+    /// memory the GPU may use.
+    pub fn lru_stats(&self) -> Result<Option<[u64; 3]>> {
+        Ok(None)
+    }
+    /// Bytes of each expert in RAM now, per physical layer: always the placement of the load on Metal.
+    pub fn host_experts_now(&self) -> Result<Vec<Vec<usize>>> {
+        Ok(self.host_experts.clone())
+    }
     pub fn take_prefill_hist(&self) -> Result<Vec<i32>> {
         Ok(Vec::new())
     }
