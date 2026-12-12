@@ -885,6 +885,33 @@ impl Engine {
             "gemvt_iq4_xs_4",
             "gemvt_iq4_xs_8",
             "gemvt_iq4_xs_16",
+            "gemvts_iq2_xxs_1",
+            "gemvts_iq2_xxs_2",
+            "gemvts_iq2_xxs_4",
+            "gemvts_iq2_xs_1",
+            "gemvts_iq2_xs_2",
+            "gemvts_iq2_xs_4",
+            "gemvts_iq2_s_1",
+            "gemvts_iq2_s_2",
+            "gemvts_iq2_s_4",
+            "gemvts_iq3_xxs_1",
+            "gemvts_iq3_xxs_2",
+            "gemvts_iq3_xxs_4",
+            "gemvts_nvfp4_1",
+            "gemvts_nvfp4_2",
+            "gemvts_nvfp4_4",
+            "gemvts_iq4_nl_1",
+            "gemvts_iq4_nl_2",
+            "gemvts_iq4_nl_4",
+            "gemvts_q2_0_1",
+            "gemvts_q2_0_2",
+            "gemvts_q2_0_4",
+            "gemvts_iq1_s_1",
+            "gemvts_iq1_s_2",
+            "gemvts_iq1_s_4",
+            "gemvts_iq4_xs_1",
+            "gemvts_iq4_xs_2",
+            "gemvts_iq4_xs_4",
         ] {
             funcs.insert(name.to_string(), module.load_function(name)?);
         }
@@ -1732,6 +1759,11 @@ impl Engine {
     }
 
     fn launch3(&self, name: &str, grid: (u32, u32, u32), block: u32, args: &[A]) -> Result<()> {
+        self.launch3s(name, grid, block, 0, args)
+    }
+
+    /// launch3 with dynamic shared memory
+    pub(crate) fn launch3s(&self, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A]) -> Result<()> {
         if skip_kernel(name) {
             return Ok(());
         }
@@ -1755,7 +1787,7 @@ impl Engine {
             drop(lb);
             self.stream.synchronize()?;
             let t = std::time::Instant::now();
-            self.raw_launch(f, grid, block, 0, args)?;
+            self.raw_launch(f, grid, block, smem, args)?;
             self.stream.synchronize()?;
             let dt = t.elapsed().as_secs_f64();
             let mut p = self.prof.borrow_mut();
@@ -1766,12 +1798,12 @@ impl Engine {
         }
         if self.pdl {
             drop(lb);
-            return self.raw_launch(f, grid, block, 0, args);
+            return self.raw_launch(f, grid, block, smem, args);
         }
         let cfg = LaunchConfig {
             grid_dim: grid,
             block_dim: (block, 1, 1),
-            shared_mem_bytes: 0,
+            shared_mem_bytes: smem,
         };
         unsafe { lb.launch(cfg) }?;
         Ok(())

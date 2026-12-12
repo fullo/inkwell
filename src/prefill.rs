@@ -239,6 +239,44 @@ impl Engine {
                 )?;
             }
             let (gz, alist, off) = if grouped { (n.min(self.cfg.n_expert) as u32, p.alist, p.off) } else { (1, 0, 0) };
+            // experts: rows staged in shared memory as in the decode kernel (INKWELL_NO_GEMVTS: the plain gemvt)
+            let staged = match w.ty {
+                GgmlType::IQ2_XXS => "gemvts_iq2_xxs",
+                GgmlType::IQ2_XS => "gemvts_iq2_xs",
+                GgmlType::IQ2_S => "gemvts_iq2_s",
+                GgmlType::IQ3_XXS => "gemvts_iq3_xxs",
+                GgmlType::NVFP4 => "gemvts_nvfp4",
+                GgmlType::IQ4_NL => "gemvts_iq4_nl",
+                GgmlType::Q2_0 => "gemvts_q2_0",
+                GgmlType::IQ1_S => "gemvts_iq1_s",
+                GgmlType::IQ4_XS => "gemvts_iq4_xs",
+                _ => "",
+            };
+            if grouped && !staged.is_empty() && !env_flag("INKWELL_NO_GEMVTS") {
+                let rpc: usize = std::env::var("INKWELL_GEMVTS_RPC").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+                let snm = std::env::var("INKWELL_GEMVT_GNM").ok().and_then(|v| v.parse::<usize>().ok()).filter(|m| [1, 2, 4].contains(m)).unwrap_or(2);
+                return self.launch3s(
+                    &format!("{staged}_{snm}"),
+                    (w.rows.div_ceil(rpc) as u32, 1, gz),
+                    256,
+                    (rpc * w.row_bytes + 32) as u32,
+                    &[
+                        A::P(w.ptr),
+                        A::L(w.ms()),
+                        A::I(w.row_bytes as i32),
+                        A::I(w.rows as i32),
+                        A::I(w.cols as i32),
+                        A::P(p.sxq),
+                        A::P(p.sxd),
+                        A::I(x_div as i32),
+                        A::P(y),
+                        A::P(alist),
+                        A::P(off),
+                        A::I(rpc as i32),
+                        A::I(self.cfg.n_expert as i32),
+                    ],
+                );
+            }
             // enough CTAs for the small matrices (router, sinks, controller)
             let rpc = (w.rows / 128).clamp(1, 32);
             // rows per group: dense = the tokens (each weight row read once); experts = 2 by default, because over a

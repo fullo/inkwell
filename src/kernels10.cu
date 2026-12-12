@@ -127,3 +127,71 @@ GEMVT_KERNEL(gemvt_nvfp4, T_NVFP4)
 GEMVT_KERNEL(gemvt_q2_0, T_Q2_0)
 GEMVT_KERNEL(gemvt_iq1_s, T_IQ1_S)
 GEMVT_KERNEL(gemvt_iq4_xs, T_IQ4_XS)
+
+// =============================================================================================
+// Experts of a short block (verification of drafted tokens): like the decode kernel moe_q8s, the CTA's rows are
+// first copied to shared memory with aligned 16-byte loads (coalesced reads whatever the block layout), then every
+// warp takes one (row, group of NM tokens) pair. blockIdx.z walks the active experts (alist/off as in gemvt).
+// =============================================================================================
+template <int T, int NM>
+__device__ void gemvts_impl(const u8* __restrict__ W, long long mat_stride, int row_bytes, int rows, int cols,
+                            const signed char* xq, const float* xd, int x_div, float* Y, const int* alist,
+                            const int* off, int rpc, int nexp) {
+    extern __shared__ uint4 sm4[];
+    if ((int)blockIdx.z >= off[nexp + 1]) return;
+    const int e = off[nexp + 2 + blockIdx.z];
+    const int base = off[e], cnt = off[e + 1] - base;
+    const int r0 = blockIdx.x * rpc;
+    const int nr = min(rpc, rows - r0);
+    if (cnt <= 0 || nr <= 0) return;
+    const u8* src = expert_w(W, mat_stride, e) + (long long)r0 * row_bytes;
+    unsigned long long a0 = (unsigned long long)src & ~15ull;
+    int offb = (int)((unsigned long long)src - a0);
+    int nvec = (offb + nr * row_bytes + 15) >> 4;
+    const uint4* g4 = (const uint4*)a0;
+    for (int i = threadIdx.x; i < nvec; i += blockDim.x) sm4[i] = __ldg(&g4[i]);
+    __syncthreads();
+    const u8* sbase = (const u8*)sm4 + offb;
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
+    const int U = units_per_row<T>(cols);
+    const int ng = (cnt + NM - 1) / NM;
+    for (int pr = warp; pr < nr * ng; pr += nw) {
+        const int r = pr % nr, g0 = (pr / nr) * NM, gc = min(NM, cnt - g0);
+        const u8* rowp = sbase + (long long)r * row_bytes;
+        int xr[NM], ar[NM];
+        float acc[NM];
+        #pragma unroll
+        for (int i = 0; i < NM; ++i) {
+            int a = i < gc ? alist[base + g0 + i] : 0;
+            ar[i] = a;
+            xr[i] = a / x_div;
+            acc[i] = 0.0f;
+        }
+        for (int u = lane; u < U; u += 32) {
+            #pragma unroll
+            for (int i = 0; i < NM; ++i)
+                if (i < gc) acc[i] += unit_dot<T>(rowp, u, (const int*)(xq + (long long)xr[i] * cols), xd + (long long)xr[i] * (cols / 32));
+        }
+        #pragma unroll
+        for (int i = 0; i < NM; ++i) {
+            float v = warp_sum(acc[i]);
+            if (lane == 0 && i < gc) Y[(long long)ar[i] * rows + r0 + r] = v;
+        }
+    }
+}
+#define GEMVTS_ONE(NAME, T, NM)                                                                                    \
+    extern "C" __global__ void NAME##_##NM(const u8* W, long long ms, int rb, int rows, int cols,                  \
+                                           const signed char* xq, const float* xd, int x_div, float* Y,            \
+                                           const int* alist, const int* off, int rpc, int nexp) {                  \
+        gemvts_impl<T, NM>(W, ms, rb, rows, cols, xq, xd, x_div, Y, alist, off, rpc, nexp);                     \
+    }
+#define GEMVTS_KERNEL(NAME, T) GEMVTS_ONE(NAME, T, 1) GEMVTS_ONE(NAME, T, 2) GEMVTS_ONE(NAME, T, 4)
+GEMVTS_KERNEL(gemvts_iq2_xxs, T_IQ2_XXS)
+GEMVTS_KERNEL(gemvts_iq2_xs, T_IQ2_XS)
+GEMVTS_KERNEL(gemvts_iq2_s, T_IQ2_S)
+GEMVTS_KERNEL(gemvts_iq3_xxs, T_IQ3_XXS)
+GEMVTS_KERNEL(gemvts_nvfp4, T_NVFP4)
+GEMVTS_KERNEL(gemvts_iq4_nl, T_IQ4_NL)
+GEMVTS_KERNEL(gemvts_q2_0, T_Q2_0)
+GEMVTS_KERNEL(gemvts_iq1_s, T_IQ1_S)
+GEMVTS_KERNEL(gemvts_iq4_xs, T_IQ4_XS)
