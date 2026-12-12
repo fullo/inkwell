@@ -384,7 +384,9 @@ impl Engine {
             args.push(A::I(t as i32));
         }
         args.push(A::P(s.kvd));
-        self.launch(kname, grid, threads, 0, &args)?;
+        // the profile tells the global layers (keys from the whole context) from the sliding-window ones
+        let key = format!("{kname} {}", if l.swa { "window" } else { "global" });
+        self.launch_k(kname, grid, threads, 0, &args, &key)?;
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
         if ip % c.block == 0 {
             let slot_p = *pool_next;

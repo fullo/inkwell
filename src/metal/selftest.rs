@@ -320,6 +320,27 @@ pub fn prefill_check(g: &'static Gguf, n: usize) -> Result<()> {
         Ok((logits, out, dt))
     };
     println!("prompt of {n} tokens, chunk {} tokens", e.pt);
+    if std::env::var_os("INKWELL_METAL_CHUNKED_ONLY").is_some() {
+        // only the chunked path, for long prompts (the one-token path would take minutes): its time and, with
+        // INKWELL_METAL_PROFILE=1, the GPU time of every kernel
+        let (_, sb, tb) = run(&e, false)?;
+        println!("  in chunks:           {:.2} s ({:.1} tok/s)", tb, n as f64 / tb);
+        println!("    chunks:     {:?}", sb);
+        if std::env::var_os("INKWELL_METAL_PROFILE").is_some() {
+            e.reset()?;
+            e.prof_start()?;
+            let t0 = std::time::Instant::now();
+            e.prefill(&ids)?;
+            let wall = t0.elapsed().as_secs_f64();
+            let v = e.prof_take();
+            let total: f64 = v.iter().map(|x| x.2).sum();
+            println!("profile of the chunked prompt ({n} tokens): GPU {total:.2} s in {} kernels, wall {wall:.2} s", v.iter().map(|x| x.1).sum::<usize>());
+            for (k, cnt, t) in v.iter().take(30) {
+                println!("  {:>6.1}%  {t:>7.3} s  {cnt:>6}x  {k}", 100.0 * t / total);
+            }
+        }
+        return Ok(());
+    }
     let (la, sa, ta) = run(&e, true)?;
     println!("  one token at a time: {:.2} s ({:.1} tok/s)", ta, n as f64 / ta);
     let (lb, sb, tb) = run(&e, false)?;
