@@ -1,4 +1,4 @@
-   Compiling inkwell v0.7.3 (/Users/fullo/Development/inkwell)
+   Compiling inkwell v0.7.3 (<repository folder>)
 warning: unused import: `Map`
   --> src/server.rs:13:18
    |
