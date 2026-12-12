@@ -397,7 +397,7 @@ default, `q8`, `q4`, `f16`.
 | perplexity of 4,000 tokens of `docs/storia.md`, chunks / one token at a time, KV f16 | 3.6823 / 3.6841 | 3.8833 / 3.8867 |
 | same, KV q8 | 3.6875 / 3.6863 | 3.8927 / 3.8917 |
 
-**Compared with llama.cpp on the M5 Pro** (llama.cpp v1.1.1, official build b12977, the release compared on the PC;
+**Compared with llama.cpp on the M5 Pro** (llama.cpp v1.1.1, official build b12977; the PC tables above use the newer official build b13171;
 Inkwell v0.7.3; fast model `UD-IQ3_XXS`, the same requests to both servers, 128 tokens written, median of three
 alternated runs; [raw data and commands](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md)). Only KV formats
 with the same bits are compared. On Metal, llama.cpp's flash attention does not run Inkling 2's attention, so with

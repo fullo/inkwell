@@ -1,6 +1,20 @@
 # Changelog
 
-## Unreleased
+## v0.7.4 (2026-12-12)
+
+The CUDA engine gets a cache of experts managed by the GPU: when the weights do not fit in VRAM, the experts that the
+text needs move to the card while it writes. Measured on the RTX 5060 Ti 16 GB against the README numbers of v0.7.0,
+with 8-bit memory ([docs/measurements/2026-12-12_v0.7.4-release](docs/measurements/2026-12-12_v0.7.4-release/results.md)):
+
+- **Precise mode, writing:** 45.1 → 59.8 tokens/s with 32K tokens of source code, 28.3 → 42.6 with 128K, 33.4 → 49.7
+  on a 99,206-token book.
+- **Fast mode at 262,144 tokens** (1.93 GiB of experts in RAM): writing 31.0 → 37.8 tokens/s; with the 393,216-token
+  context full and 4-bit memory 36.9 → 41.4.
+- **Quality unchanged:** perplexity within the noise of three runs, needle in a haystack 20 of 21, and with split-K off
+  the same digits as 0.6.
+- Where every expert stays on the card (fast and ultra-fast modes up to 128K) the code is the one of 0.7.0.
+
+The Metal engine computes the same numbers as in 0.7.3; this release adds the llama.cpp comparison on the M5 Pro.
 
 ### Expert cache managed by the GPU (CUDA)
 - **With experts in RAM** (precise mode, or any context that does not fit), the VRAM places of the experts are the
@@ -21,6 +35,11 @@
   brought from RAM; `matrix` prints the counters; the console's PCIe bytes per token come from the cache and its map
   of the experts in RAM is read again after each request. `INKWELL_LRU_WARM=N` (development) makes `ppl` generate N
   tokens first, to check prompt reading on a placement the cache has changed.
+- Release measurements (2026-12-12, llama.cpp official b13171 and Unsloth's build b13146, same PC, same files): in
+  precise mode with 32K tokens of source code Inkwell writes at 59.8 tokens/s against 53.7 (Unsloth, `-ncmoe 1`) and
+  50.9 (official), and reads at 1,268 against 1,407 and 1,146; on five public requests 1,340 / 68.8 against
+  1,375 / 61.1 and 1,328 / 56.8. Fast mode at 256K with 8-bit memory: 788 / 37.8 against 715 / 29.4 (`-ncmoe 2`) and
+  291 / 19.6 (`-ncmoe 8`). Linux (WSL) was measured too: prompt 4-6% and writing 1-2% slower than on Windows.
 
 ### macOS
 - **main builds on macOS again** (PR #53): the expert cache API that the server and the console call since PR #48
