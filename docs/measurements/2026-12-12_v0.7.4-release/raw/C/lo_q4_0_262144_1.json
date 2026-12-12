@@ -1,0 +1,1 @@
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 381.99127778907894, "gen_n": 128, "gen_tok_s": 30.970314587676597}

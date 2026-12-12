@@ -1,0 +1,35 @@
+0.00.152.415 I srv  llama_server: initializing ...
+0.00.152.446 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.152.686 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.163.022 I srv    load_model: loading model 'F:\GitHub\Inference\models\Inkling-2-Mini-official-NVFP4.gguf'
+0.02.946.538 W llama_model_loader: tensor overrides to CPU are used with mmap enabled - consider using --load-mode none for better performance
+0.12.443.446 I cmn          init: llama threadpool init, n_threads = 6
+0.13.323.789 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 33792, kv_unified = 'false'
+0.13.377.536 I srv    load_model: device argmax attached and parked on 1 slot(s), scheduler reserve 53.7 ms
+0.13.382.991 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.13.383.028 I srv  server_run_i: model loaded
+0.13.383.135 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.14.414.086 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.14.414.145 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.18.604.325 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   4096, progress = 0.12, t =   4.19 s / 977.53 tokens per second
+0.20.368.019 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   6144, progress = 0.19, t =   5.95 s / 1031.94 tokens per second
+0.22.174.348 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   8192, progress = 0.25, t =   7.76 s / 1055.65 tokens per second
+0.24.061.092 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  10240, progress = 0.31, t =   9.65 s / 1061.48 tokens per second
+0.25.937.895 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  12288, progress = 0.38, t =  11.52 s / 1066.32 tokens per second
+0.27.812.005 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  14336, progress = 0.44, t =  13.40 s / 1070.03 tokens per second
+0.29.593.474 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  16384, progress = 0.50, t =  15.18 s / 1079.37 tokens per second
+0.31.361.008 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  18432, progress = 0.56, t =  16.95 s / 1087.64 tokens per second
+0.33.148.739 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  20480, progress = 0.62, t =  18.73 s / 1093.17 tokens per second
+0.34.962.704 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  22528, progress = 0.69, t =  20.55 s / 1096.33 tokens per second
+0.36.769.472 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  24576, progress = 0.75, t =  22.36 s / 1099.34 tokens per second
+0.38.636.635 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  26624, progress = 0.81, t =  24.22 s / 1099.15 tokens per second
+0.40.526.810 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  28672, progress = 0.88, t =  26.11 s / 1098.01 tokens per second
+0.42.412.516 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  30720, progress = 0.94, t =  28.00 s / 1097.21 tokens per second
+0.43.849.202 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  32252, progress = 0.98, t =  29.44 s / 1095.70 tokens per second
+0.44.380.077 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  32764, progress = 1.00, t =  29.97 s / 1093.38 tokens per second
+0.47.369.593 I slot print_timing: id  0 | task 0 | prompt eval time =   30152.36 ms / 32768 tokens (    0.92 ms per token,  1086.75 tokens per second)
+0.47.369.601 I slot print_timing: id  0 | task 0 |        eval time =    2803.06 ms /   128 tokens (   22.07 ms per token,    45.31 tokens per second)
+0.47.369.602 I slot print_timing: id  0 | task 0 |       total time =   32955.42 ms / 32896 tokens
+0.47.369.603 I slot print_timing: id  0 | task 0 |    graphs reused =        126
+0.47.369.605 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     0        (same size) / (changed size)
+0.47.371.181 I slot      release: id  0 | task 0 | stop processing: n_tokens = 32895, truncated = 0

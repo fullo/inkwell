@@ -1,0 +1,22 @@
+lo ncmoe 2: vram before 480 ready 15822 MiB; 
+lo ncmoe 4: vram before 473 ready 15810 MiB; 
+lo ncmoe 6: vram before 473 ready 15818 MiB; 
+lu ncmoe 2: vram before 473 ready 15554 MiB; 
+lu ncmoe 4: vram before 473 ready 14774 MiB; 
+lu ncmoe 6: vram before 473 ready 14162 MiB; 
+lo 6 ready 15818 MiB |  16283 = 15174 + (15113 =  8585 +    4503 +    2024) +      -14003 |
+lo 8 ready 15038 MiB |  16283 = 15174 + (14333 =  7805 +    4503 +    2024) +      -13223 |
+lo 10 ready 14218 MiB |  16283 = 15174 + (13513 =  6985 +    4503 +    2024) +      -12403 |
+lu 6 ready 14162 MiB |  16283 = 15174 + (13550 =  8585 +    4546 +     419) +      -12440 |
+lu 8 ready 13382 MiB |  16283 = 15174 + (12810 =  7805 +    4546 +     458) +      -11700 |
+lu 10 ready 12602 MiB |  16283 = 15174 + (12019 =  6985 +    4546 +     488) +      -10910 |
+lo q8_0 32768 ncmoe 0: vram after load 12551 of 16311 MiB
+lu q8_0 32768 ncmoe 0: vram after load 12315 of 16311 MiB
+lo q4_0 32768 ncmoe 0: vram after load 12227 of 16311 MiB
+lu q4_0 32768 ncmoe 0: vram after load 11991 of 16311 MiB
+lo q8_0 131072 ncmoe 0: vram after load 14855 of 16311 MiB
+lu q8_0 131072 ncmoe 0: vram after load 13947 of 16311 MiB
+lo q4_0 131072 ncmoe 0: vram after load 13763 of 16311 MiB
+lu q4_0 131072 ncmoe 0: vram after load 12857 of 16311 MiB
+lo q4_0 262144 ncmoe 0: vram after load 15813 of 16311 MiB
+lu q4_0 262144 ncmoe 0: vram after load 14009 of 16311 MiB

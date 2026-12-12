@@ -1,0 +1,1 @@
+{"ctx":131072,"decode_tok_s":49.16433120089448,"expert_cache":[729,49152,3265173504],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_2","prefill_tok_s":913.6928075762243,"vram_gib":15.38320541381836}

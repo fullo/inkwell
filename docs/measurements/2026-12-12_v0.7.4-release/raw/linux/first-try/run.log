@@ -1,0 +1,22 @@
+[2026-12-12 14:16:56] === copy start
+[2026-12-12 14:19:00] === copy done
+[2026-12-12 14:19:00] === run start
+[2026-12-12 14:19:01] win nvfp4 q8 run 1 vram_before=682
+{"ctx":32768,"decode_tok_s":59.824534639901174,"expert_cache":[368,49152,1648263168],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1267.6191685325798,"vram_gib":15.33944320678711}
+[2026-12-12 14:20:13] linux nvfp4 q8 run 1 vram_before=681
+[2026-12-12 14:20:15] win iq3 q8 run 1 vram_before=681
+{"ctx":32768,"decode_tok_s":68.01494607185258,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1887.632184730156,"vram_gib":14.686210632324219}
+[2026-12-12 14:20:52] linux iq3 q8 run 1 vram_before=670
+[2026-12-12 14:20:53] linux nvfp4 q8 run 2 vram_before=670
+[2026-12-12 14:20:54] win nvfp4 q8 run 2 vram_before=670
+{"ctx":32768,"decode_tok_s":59.93296684948406,"expert_cache":[373,49152,1670658048],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1255.0184604490762,"vram_gib":15.351921081542969}
+[2026-12-12 14:21:51] linux iq3 q8 run 2 vram_before=657
+[2026-12-12 14:21:52] win iq3 q8 run 2 vram_before=657
+{"ctx":32768,"decode_tok_s":68.10147609417392,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1887.3993165515571,"vram_gib":14.686210632324219}
+[2026-12-12 14:22:29] win nvfp4 q8 run 3 vram_before=657
+{"ctx":32768,"decode_tok_s":59.70445548230565,"expert_cache":[386,49152,1728884736],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1255.845311652321,"vram_gib":15.351921081542969}
+[2026-12-12 14:23:21] linux nvfp4 q8 run 3 vram_before=657
+[2026-12-12 14:23:23] win iq3 q8 run 3 vram_before=657
+{"ctx":32768,"decode_tok_s":67.9619073509298,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1886.1518012936774,"vram_gib":14.686210632324219}
+[2026-12-12 14:23:59] linux iq3 q8 run 3 vram_before=657
+[2026-12-12 14:24:00] === run done

@@ -1,0 +1,33 @@
+0.00.142.509 I srv  llama_server: initializing ...
+0.00.142.530 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.142.710 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.156.196 I srv    load_model: loading model 'F:\GitHub\Inference\models\Inkling-2-Mini-UD-IQ3_XXS.gguf'
+0.10.099.808 I cmn          init: llama threadpool init, n_threads = 6
+0.10.985.232 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 33792, kv_unified = 'false'
+0.11.032.754 I srv    load_model: device argmax attached and parked on 1 slot(s), scheduler reserve 47.4 ms
+0.11.039.708 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.11.039.749 I srv  server_run_i: model loaded
+0.11.039.875 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.12.127.812 I slot       select: id  0 | task -1 | selected slot by LRU, n_tokens = 0, t_last = -1
+0.12.127.888 I slot launch_slot_: id  0 | task 0 | processing task, is_child = 0
+0.16.342.198 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   6144, progress = 0.19, t =   4.21 s / 1457.92 tokens per second
+0.17.700.834 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =   8192, progress = 0.25, t =   5.57 s / 1469.98 tokens per second
+0.19.080.675 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  10240, progress = 0.31, t =   6.95 s / 1472.81 tokens per second
+0.20.479.779 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  12288, progress = 0.38, t =   8.35 s / 1471.30 tokens per second
+0.21.885.480 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  14336, progress = 0.44, t =   9.76 s / 1469.23 tokens per second
+0.23.300.699 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  16384, progress = 0.50, t =  11.17 s / 1466.43 tokens per second
+0.24.730.180 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  18432, progress = 0.56, t =  12.60 s / 1462.60 tokens per second
+0.26.182.511 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  20480, progress = 0.62, t =  14.05 s / 1457.18 tokens per second
+0.27.649.887 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  22528, progress = 0.69, t =  15.52 s / 1451.37 tokens per second
+0.29.144.038 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  24576, progress = 0.75, t =  17.02 s / 1444.29 tokens per second
+0.30.646.535 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  26624, progress = 0.81, t =  18.52 s / 1437.70 tokens per second
+0.32.176.131 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  28672, progress = 0.88, t =  20.05 s / 1430.16 tokens per second
+0.33.720.010 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  30720, progress = 0.94, t =  21.59 s / 1422.75 tokens per second
+0.34.891.470 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  32252, progress = 0.98, t =  22.76 s / 1416.83 tokens per second
+0.35.323.581 I slot print_timing: id  0 | task 0 | prompt processing, n_tokens =  32764, progress = 1.00, t =  23.20 s / 1412.51 tokens per second
+0.37.511.962 I slot print_timing: id  0 | task 0 | prompt eval time =   23356.08 ms / 32768 tokens (    0.71 ms per token,  1402.98 tokens per second)
+0.37.511.969 I slot print_timing: id  0 | task 0 |        eval time =    2027.84 ms /   128 tokens (   15.97 ms per token,    62.63 tokens per second)
+0.37.511.970 I slot print_timing: id  0 | task 0 |       total time =   25383.92 ms / 32896 tokens
+0.37.511.971 I slot print_timing: id  0 | task 0 |    graphs reused =        126
+0.37.511.972 I slot print_timing: id  0 | task 0 |   graph reallocs =          2    /     1        (same size) / (changed size)
+0.37.513.234 I slot      release: id  0 | task 0 | stop processing: n_tokens = 32895, truncated = 0
