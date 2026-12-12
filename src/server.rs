@@ -769,6 +769,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     // the thinking and the answer have a guard each; the answer needs twice the repeats, because a table or a list
     // may repeat on purpose. Tool calls are not watched.
     let mut guard = job.loop_guard.map(|c| (LoopGuard::new(c), LoopGuard::new(c.for_answer())));
+    let lru0 = eng.lru_stats()?;
     while n < job.max_tokens.min(room) {
         if job.cancel.load(Ordering::Relaxed) {
             reason = "cancelled";
@@ -853,6 +854,17 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         }
     }
     parser.flush(&job.tx);
+    if let (Some(a), Some(b)) = (lru0, eng.lru_stats()?) {
+        let (sw, picks) = (b[0] - a[0], (b[1] - a[1]).max(1));
+        eprintln!(
+            "expert cache: {sw} experts brought from RAM in {n} tokens ({:.2}% of the picks, {:.1} MB/token)",
+            100.0 * sw as f64 / picks as f64,
+            (b[2] - a[2]) as f64 / 1e6 / n.max(1) as f64
+        );
+        if eng.tracing() {
+            crate::telemetry::placement(eng.host_experts_now()?);
+        }
+    }
     eng.snapshot(1, false)?;
     sess.snap_at[1] = sess.cached.len();
     if saving && !ckpts.is_empty() {

@@ -1,0 +1,5 @@
+[2mThe user asks for a Rust function parsing semantic version string like 1.2.3-beta.1 into a struct, with unit tests. This is benign coding. Need provide code. Need ensure correctness.
+
+Design: struct SemVer { major: u64, minor: u64, patch: u64, pre: Option<String>, build: Option<String> } maybe include raw. Parse: split off build at '+', then pre at first '-' after core. Core split '.' into exactly 3 numeric parts, no leading zeros? SemVer spec disallows leading zeros in numeric identifiers. Implement validation: numeric parts nonempty, all digits, no leading zeros unless "0". Pre-release identifiers: dot-separated, each nonempty, alphanumeric or hyphen, numeric identifiers no leading zeros. Build identifiers: dot-separated nonempty, alphanumeric or hyphen. Return Result<SemVer, ParseError>. Use std::error::Error? Simpler custom enum with Display.
+
+Need write function parse_semver(&str) -> Result<SemVer, SemVerError>. Unit tests in same file #[cfg(test)]. Include examples: valid 1.2.3, 1.2.3-beta.1, 1.2.3-rc.1+build.5, invalid 1

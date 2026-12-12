@@ -29,6 +29,7 @@ const KERNELS11: &str = include_str!("kernels11.cu");
 const KERNELS12: &str = include_str!("kernels12.cu");
 const KERNELS13: &str = include_str!("kernels13.cu");
 const KERNELS14: &str = include_str!("kernels14.cu");
+const KERNELS15: &str = include_str!("kernels15.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -194,6 +195,116 @@ impl Drop for Engine {
     }
 }
 
+/// The expert cache over the split expert tensors (see ExpertLru). None (fixed placement) when an expert's size is
+/// not a multiple of 16 bytes (the swap kernel moves 16-byte units).
+fn build_lru(
+    stream: &Arc<CudaStream>,
+    cfg: &Config,
+    layers: &[GLayer],
+    cold: &[Vec<bool>],
+    addr: &HashMap<(usize, usize), (Vec<u64>, Vec<u64>, usize)>,
+    share: Option<&[Vec<f64>]>,
+    stage_bytes: &HashMap<String, usize>,
+) -> Result<Option<ExpertLru>> {
+    let ne = cfg.n_expert;
+    let n_g = cfg.n_phys * ne;
+    if cfg.n_expert_used > 8 {
+        return Ok(None); // LruSwaps holds 8 swaps
+    }
+    let mut classes: Vec<[usize; 2]> = Vec::new();
+    let (mut slot_gu_h, mut slot_dn_h, mut owner, mut slot_cls, mut slot_share) = (Vec::new(), Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let (mut hs_gu_dev, mut hs_dn_dev, mut hs_gu_cpu, mut hs_dn_cpu) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut loc = vec![i32::MIN; n_g];
+    let mut g_cls = vec![-1i32; n_g];
+    let mut ms = vec![[0usize; 2]; cfg.n_phys];
+    let mut tabs = vec![0u64; 2 * cfg.n_phys];
+    for il in 0..cfg.n_phys {
+        let (Some(gu), Some(dn)) = (addr.get(&(il, 0)), addr.get(&(il, 1))) else { continue };
+        if gu.2 % 16 != 0 || dn.2 % 16 != 0 {
+            eprintln!("expert cache off: experts of layer {il} are not a multiple of 16 bytes");
+            return Ok(None);
+        }
+        ms[il] = [gu.2, dn.2];
+        let c = match classes.iter().position(|x| *x == ms[il]) {
+            Some(c) => c,
+            None => {
+                classes.push(ms[il]);
+                classes.len() - 1
+            }
+        };
+        tabs[2 * il] = layers[il].gate_up.ptr;
+        tabs[2 * il + 1] = layers[il].down.ptr;
+        for e in 0..ne {
+            let g = il * ne + e;
+            g_cls[g] = c as i32;
+            if cold[il][e] {
+                loc[g] = -(hs_gu_dev.len() as i32) - 1;
+                hs_gu_dev.push(gu.0[e]);
+                hs_dn_dev.push(dn.0[e]);
+                hs_gu_cpu.push(gu.1[e]);
+                hs_dn_cpu.push(dn.1[e]);
+            } else {
+                loc[g] = slot_gu_h.len() as i32;
+                slot_gu_h.push(gu.0[e]);
+                slot_dn_h.push(dn.0[e]);
+                owner.push(g as i32);
+                slot_cls.push(c as i32);
+                slot_share.push(share.and_then(|s| s.get(il)).and_then(|r| r.get(e)).copied().unwrap_or(0.0));
+            }
+        }
+    }
+    let n_slots = slot_gu_h.len();
+    if n_slots == 0 || hs_gu_dev.is_empty() {
+        return Ok(None);
+    }
+    // initial ages: the least used experts of the profile are the oldest, the first to leave
+    let mut order: Vec<usize> = (0..n_slots).collect();
+    order.sort_by(|&a, &b| slot_share[a].total_cmp(&slot_share[b]).then(a.cmp(&b)));
+    let mut age = vec![0u32; n_slots];
+    for (r, &s) in order.iter().enumerate() {
+        age[s] = r as u32 + 1;
+    }
+    let cls_n16: Vec<u32> = classes.iter().flat_map(|c| [(c[0] / 16) as u32, (c[1] / 16) as u32]).collect();
+    let up_i32 = |v: &[i32]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
+    let up_u32 = |v: &[u32]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
+    let up_u64 = |v: &[u64]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
+    let lr = ExpertLru {
+        loc: up_i32(&loc)?,
+        owner: up_i32(&owner)?,
+        age: up_u32(&age)?,
+        slot_cls: up_i32(&slot_cls)?,
+        g_cls: up_i32(&g_cls)?,
+        slot_gu: up_u64(&slot_gu_h)?,
+        slot_dn: up_u64(&slot_dn_h)?,
+        hs_gu: up_u64(&hs_gu_dev)?,
+        hs_dn: up_u64(&hs_dn_dev)?,
+        tabs: up_u64(&tabs)?,
+        cls_n16: up_u32(&cls_n16)?,
+        tick: up_u32(&[n_slots as u32 + 1])?,
+        swaps: stream.alloc_zeros::<u8>(512)?.leak().tracked(),
+        stats: stream.alloc_zeros::<u8>(32)?.leak().tracked(),
+        n_slots,
+        slot_gu_h,
+        slot_dn_h,
+        hs_gu_cpu,
+        hs_dn_cpu,
+        hs_gu_dev,
+        hs_dn_dev,
+        ms,
+        stage_cap: [
+            stage_bytes.get("ffn_gate_up_exps").copied().unwrap_or(0),
+            stage_bytes.get("ffn_down_exps").copied().unwrap_or(0),
+        ],
+        dirty: std::cell::Cell::new(true),
+        stage_ops: std::cell::RefCell::new(Vec::new()),
+    };
+    eprintln!(
+        "expert cache on the GPU: {n_slots} places in VRAM, {} in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)",
+        lr.hs_gu_dev.len()
+    );
+    Ok(Some(lr))
+}
+
 /// Free VRAM of device 0 in bytes (a short-lived context; used to pick the weights before loading them).
 pub fn free_vram() -> Result<usize> {
     let ctx = CudaContext::new(0)?;
@@ -260,6 +371,48 @@ pub(crate) struct StageRt {
     /// on for the current chunk, and the index of the next layer visit
     pub(crate) on: std::cell::Cell<bool>,
     pub(crate) v: std::cell::Cell<usize>,
+}
+
+/// The expert cache managed by the GPU (kernels15.cu): with experts in RAM, the VRAM places of the experts are the
+/// slots of one LRU cache over all layers, updated after every router of generation inside the CUDA graph. A miss
+/// swaps the picked expert in RAM with the least recently used one in VRAM: RAM and VRAM use stay the same.
+/// INKWELL_NO_EXPERT_LRU=1 keeps the fixed placement of 0.7 (the frequency profile).
+pub(crate) struct ExpertLru {
+    /// device state (see expert_lru): loc [layer * n_expert + e], owner/age/slot class [slot], class [layer * n_expert + e]
+    loc: u64,
+    owner: u64,
+    age: u64,
+    slot_cls: u64,
+    g_cls: u64,
+    /// VRAM addresses of the slots and mapped host addresses of the places in RAM, gate_up and down parts
+    slot_gu: u64,
+    slot_dn: u64,
+    hs_gu: u64,
+    hs_dn: u64,
+    /// per layer: the address tables of gate_up and down
+    tabs: u64,
+    cls_n16: u64,
+    tick: u64,
+    swaps: u64,
+    /// [swaps, picks, bytes brought into VRAM] since the load
+    stats: u64,
+    n_slots: usize,
+    /// host side, for the copies of prompt reading: per slot and place, the addresses (slots: VRAM; places: CPU and
+    /// mapped), and per layer the bytes of one expert's gate_up and down parts
+    slot_gu_h: Vec<u64>,
+    slot_dn_h: Vec<u64>,
+    hs_gu_cpu: Vec<u64>,
+    hs_dn_cpu: Vec<u64>,
+    hs_gu_dev: Vec<u64>,
+    hs_dn_dev: Vec<u64>,
+    ms: Vec<[usize; 2]>,
+    /// bytes of each staging buffer of prompt reading, gate_up and down
+    stage_cap: [usize; 2],
+    /// generation ran since the staging of prompt reading was last rebuilt from the placement
+    pub(crate) dirty: std::cell::Cell<bool>,
+    /// per layer and kind (0 gate_up, 1 down): the copies of prompt reading, (CPU source, offset in the staging
+    /// buffer, bytes)
+    pub(crate) stage_ops: std::cell::RefCell<Vec<[Vec<(u64, u64, usize)>; 2]>>,
 }
 
 impl GT {
@@ -417,6 +570,7 @@ pub struct Engine {
     pub(crate) qcache: std::cell::Cell<(u64, usize, usize)>,
     pgraphs: std::cell::RefCell<HashMap<(usize, bool), CudaGraph>>,
     pub(crate) stage: Option<StageRt>,
+    pub(crate) lru: Option<ExpertLru>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -458,6 +612,8 @@ pub struct TokenTrace {
     /// top-5 next-token candidates and their probabilities
     pub alt_ids: Vec<u32>,
     pub alt_p: Vec<f32>,
+    /// with the expert cache: bytes it has brought from RAM into VRAM since the load
+    pub lru_bytes: Option<u64>,
 }
 
 impl Engine {
@@ -469,7 +625,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -484,7 +640,8 @@ impl Engine {
             KERNELS11,
             KERNELS12,
             KERNELS13,
-            KERNELS14
+            KERNELS14,
+            KERNELS15
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -561,6 +718,8 @@ impl Engine {
             "quant_q8s",
             "gemv_qmulti",
             "router_topk",
+            "expert_lru",
+            "expert_swap",
             "route_trace",
             "route_hist_b",
             "top_alts",
@@ -766,6 +925,8 @@ impl Engine {
         };
         // per layer: how many of its cold experts are copied (a prefix of its cold block)
         let mut stage_n: Vec<usize> = Vec::new();
+        // the profile's share of the picks per expert, for the initial ages of the expert cache
+        let mut prof_share: Option<Vec<Vec<f64>>> = None;
         let host_set: std::collections::HashSet<String> = {
             // the sizes of the KV cache and of the buffers come from vram.rs, shared with `serve --ctx auto`
             let plan = crate::vram::Plan::new(&cfg, KvMode::from_env());
@@ -788,6 +949,7 @@ impl Engine {
             };
             let profile = if need > target { crate::experts::load(cfg.n_phys, cfg.n_expert) } else { None };
             if let Some(p) = profile.filter(|_| need > target) {
+                prof_share = Some(p.decode.clone());
                 let visits: Vec<usize> =
                     (0..cfg.n_phys).map(|il| if il >= cfg.core_start && il < cfg.core_end { cfg.n_passes } else { 1 }).collect();
                 let pw: f64 = std::env::var("INKWELL_EXPERT_PREFILL_WEIGHT").ok().and_then(|v| v.parse().ok()).unwrap_or(4.0);
@@ -863,6 +1025,13 @@ impl Engine {
             }
             set
         };
+        // the expert cache: on when single experts went to RAM (split tensors), unless INKWELL_NO_EXPERT_LRU is set
+        let lru_want = cold.iter().flatten().any(|&c| c) && std::env::var_os("INKWELL_NO_EXPERT_LRU").is_none();
+        // with the cache every expert tensor is split (a table of addresses), also in layers with no expert in RAM yet:
+        // per (layer, kind 0 gate_up / 1 down), the address of each expert (VRAM or mapped host), its CPU address
+        // (host only, else 0) and the bytes of one expert
+        type LruAddrs = HashMap<(usize, usize), (Vec<u64>, Vec<u64>, usize)>;
+        let lru_addr: std::cell::RefCell<LruAddrs> = std::cell::RefCell::new(HashMap::new());
         let expert_bytes = one_expert.clone();
         // per layer and expert: bytes of it in host memory. Split experts: all of it or nothing; whole tensors: the
         // part of every expert in the tensors moved (e.g. only ffn_gate_up_exps of a layer)
@@ -938,7 +1107,7 @@ impl Engine {
             let rows = t.dims.get(1).copied().unwrap_or(1) as usize;
             let row_bytes = quant::row_bytes(t.ty, cols);
             let il: usize = t.name.split('.').nth(1).and_then(|x| x.parse().ok()).unwrap_or(usize::MAX);
-            let split = t.name.contains("_exps.weight") && cold_ref.get(il).is_some_and(|c| c.iter().any(|&x| x));
+            let split = t.name.contains("_exps.weight") && cold_ref.get(il).is_some_and(|c| lru_want || c.iter().any(|&x| x));
             if split {
                 // hot experts in one VRAM block, cold ones in one pinned host block, and a table of addresses
                 let c = &cold_ref[il];
@@ -948,10 +1117,15 @@ impl Engine {
                 }
                 let n_cold = c.iter().filter(|&&x| x).count();
                 let n_hot = cfg.n_expert - n_cold;
-                let host = unsafe { result::malloc_host(n_cold * ms, 0x02) }? as *mut u8;
-                track_host(host as u64);
-                let mut hdev: sys::CUdeviceptr = 0;
-                unsafe { sys::cuMemHostGetDevicePointer_v2(&mut hdev, host as *mut std::ffi::c_void, 0) }.result()?;
+                let (host, hdev) = if n_cold > 0 {
+                    let host = unsafe { result::malloc_host(n_cold * ms, 0x02) }? as *mut u8;
+                    track_host(host as u64);
+                    let mut hdev: sys::CUdeviceptr = 0;
+                    unsafe { sys::cuMemHostGetDevicePointer_v2(&mut hdev, host as *mut std::ffi::c_void, 0) }.result()?;
+                    (host, hdev)
+                } else {
+                    (std::ptr::null_mut(), 0)
+                };
                 let mut hot_bytes = Vec::with_capacity(n_hot * ms);
                 let (mut ih, mut ic) = (0usize, 0usize);
                 let mut addr = vec![0u64; cfg.n_expert];
@@ -976,9 +1150,21 @@ impl Engine {
                 let table = stream.clone_htod(&addr)?.leak().tracked();
                 uploaded.set(uploaded.get() + n_hot * ms + addr.len() * 8);
                 let kind = t.name.split('.').nth(2).unwrap_or("");
+                if lru_want {
+                    let ki = if kind.contains("down") { 1 } else { 0 };
+                    let mut cpu = vec![0u64; cfg.n_expert];
+                    let mut ic = 0usize;
+                    for e in 0..cfg.n_expert {
+                        if c[e] {
+                            cpu[e] = host as u64 + (ic * ms) as u64;
+                            ic += 1;
+                        }
+                    }
+                    lru_addr.borrow_mut().insert((il, ki), (addr.clone(), cpu, ms));
+                }
                 let mut stage_tab = [0u64; 2];
                 let m = stage_n_ref.get(il).copied().unwrap_or(0);
-                if let Some(bufs) = stage_ref.get(kind).filter(|_| m > 0) {
+                if let Some(bufs) = stage_ref.get(kind).filter(|_| m > 0 || lru_want) {
                     for (k, tab) in stage_tab.iter_mut().enumerate() {
                         let mut a = addr.clone();
                         let mut ic = 0usize;
@@ -1143,6 +1329,11 @@ impl Engine {
             t0.elapsed()
         );
 
+        let lru = if lru_want {
+            build_lru(&stream, &cfg, &layers, &cold, &lru_addr.borrow(), prof_share.as_deref(), &stage_bytes)?
+        } else {
+            None
+        };
         let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
         let f = |n: usize| alloc(4 * n);
         let kvd = cfg.n_head_kv * cfg.head_dim;
@@ -1431,6 +1622,7 @@ impl Engine {
             qcache: std::cell::Cell::new((0, 0, 0)),
             pgraphs: std::cell::RefCell::new(HashMap::new()),
             stage,
+            lru,
             hist_all,
             hist_bytes,
             snaps,
@@ -2596,6 +2788,9 @@ impl Engine {
             ],
         )?;
         self.trace_route(slot)?;
+        if let Some(lr) = &self.lru {
+            self.lru_visit(lr, il)?;
+        }
         let stage = !env_flag("INKWELL_NO_STAGE");
         let rpc: usize = std::env::var("INKWELL_RPC")
             .ok()
@@ -2826,6 +3021,132 @@ impl Engine {
         Ok(())
     }
 
+    /// Expert cache, after the router of a generation visit of layer `il`: mark the picks, swap the ones in RAM into
+    /// the least recently used VRAM places (kernels15.cu).
+    fn lru_visit(&self, lr: &ExpertLru, il: usize) -> Result<()> {
+        if lr.ms.get(il).is_none_or(|m| m[0] == 0) {
+            return Ok(());
+        }
+        let c = &self.cfg;
+        self.launch(
+            "expert_lru",
+            (1, 1),
+            256,
+            0,
+            &[
+                A::I(il as i32),
+                A::P(self.b.ids),
+                A::I(c.n_expert_used as i32),
+                A::I(c.n_expert as i32),
+                A::I(lr.n_slots as i32),
+                A::P(lr.loc),
+                A::P(lr.owner),
+                A::P(lr.age),
+                A::P(lr.slot_cls),
+                A::P(lr.g_cls),
+                A::P(lr.slot_gu),
+                A::P(lr.slot_dn),
+                A::P(lr.hs_gu),
+                A::P(lr.hs_dn),
+                A::P(lr.tabs),
+                A::P(lr.cls_n16),
+                A::P(lr.tick),
+                A::P(lr.swaps),
+                A::P(lr.stats),
+            ],
+        )?;
+        let g: u32 = std::env::var("INKWELL_LRU_CTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+        self.launch("expert_swap", (g, 2 * c.n_expert_used as u32), 256, 0, &[A::P(lr.swaps)])
+    }
+
+    /// Expert cache counters since the load: [swaps, picks, bytes brought into VRAM]. None without the cache.
+    pub fn lru_stats(&self) -> Result<Option<[u64; 3]>> {
+        let Some(lr) = &self.lru else { return Ok(None) };
+        let mut v = [0u64; 3];
+        self.stream.synchronize()?;
+        unsafe { result::memcpy_dtoh_async(&mut v, lr.stats, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
+        Ok(Some(v))
+    }
+
+    /// Per physical layer and expert: bytes of it in RAM now (the placement changes with the expert cache).
+    pub fn host_experts_now(&self) -> Result<Vec<Vec<usize>>> {
+        let Some(lr) = &self.lru else { return Ok(self.host_experts.clone()) };
+        let ne = self.cfg.n_expert;
+        let mut loc = vec![0i32; self.cfg.n_phys * ne];
+        self.stream.synchronize()?;
+        unsafe { result::memcpy_dtoh_async(&mut loc, lr.loc, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
+        Ok((0..self.cfg.n_phys)
+            .map(|il| (0..ne).map(|e| if loc[il * ne + e] < 0 && lr.ms[il][0] > 0 { self.expert_bytes[il] } else { 0 }).collect())
+            .collect())
+    }
+
+    /// Prompt reading with the expert cache: when generation may have moved experts since the last time, rebuild
+    /// from the placement on the GPU which experts of each layer the staging copies (the first ones of the layer in
+    /// RAM, as many as a staging buffer holds) and the tables that read them from the staging buffers.
+    pub(crate) fn lru_restage(&self) -> Result<()> {
+        let (Some(lr), Some(st)) = (&self.lru, &self.stage) else { return Ok(()) };
+        if !lr.dirty.get() {
+            return Ok(());
+        }
+        self.stream.synchronize()?;
+        st.copy.synchronize()?;
+        let ne = self.cfg.n_expert;
+        let n_phys = self.cfg.n_phys;
+        let mut loc = vec![0i32; n_phys * ne];
+        let cs = self.stream.cu_stream();
+        unsafe { result::memcpy_dtoh_async(&mut loc, lr.loc, cs) }?;
+        self.stream.synchronize()?;
+        let mut ops: Vec<[Vec<(u64, u64, usize)>; 2]> = vec![[Vec::new(), Vec::new()]; n_phys];
+        let mut tabs: Vec<(u64, Vec<u64>)> = Vec::new();
+        for il in 0..n_phys {
+            if lr.ms[il][0] == 0 {
+                continue;
+            }
+            let l = &self.layers[il];
+            // the experts of the layer in RAM, in the order of their places
+            let mut cold: Vec<(usize, usize)> =
+                (0..ne).filter_map(|e| { let x = loc[il * ne + e]; (x < 0).then(|| ((-x - 1) as usize, e)) }).collect();
+            cold.sort_unstable();
+            for (kind, w) in [&l.gate_up, &l.down].into_iter().enumerate() {
+                if w.stage_tab[0] == 0 {
+                    continue;
+                }
+                let ms = lr.ms[il][kind];
+                let m = cold.len().min(lr.stage_cap[kind] / ms);
+                let (slot_h, hs_dev, hs_cpu) =
+                    if kind == 0 { (&lr.slot_gu_h, &lr.hs_gu_dev, &lr.hs_gu_cpu) } else { (&lr.slot_dn_h, &lr.hs_dn_dev, &lr.hs_dn_cpu) };
+                for (i, &(h, _)) in cold[..m].iter().enumerate() {
+                    let (src, off) = (hs_cpu[h], (i * ms) as u64);
+                    match ops[il][kind].last_mut() {
+                        Some(last) if last.0 + last.2 as u64 == src && last.1 + last.2 as u64 == off => last.2 += ms,
+                        _ => ops[il][kind].push((src, off, ms)),
+                    }
+                }
+                for k in 0..2 {
+                    let mut tab: Vec<u64> = (0..ne)
+                        .map(|e| {
+                            let x = loc[il * ne + e];
+                            if x >= 0 { slot_h[x as usize] } else { hs_dev[(-x - 1) as usize] }
+                        })
+                        .collect();
+                    for (i, &(_, e)) in cold[..m].iter().enumerate() {
+                        tab[e] = w.stage_dst[k] + (i * ms) as u64;
+                    }
+                    tabs.push((w.stage_tab[k], tab));
+                }
+            }
+        }
+        for (dst, tab) in &tabs {
+            unsafe { result::memcpy_htod_async(*dst, tab, cs) }?;
+        }
+        self.stream.synchronize()?;
+        *lr.stage_ops.borrow_mut() = ops;
+        lr.dirty.set(false);
+        Ok(())
+    }
+
     /// Console telemetry: keep the experts chosen at this visit (decode), recorded only while tracing.
     fn trace_route(&self, slot: usize) -> Result<()> {
         if !self.trace_on {
@@ -2909,12 +3230,16 @@ impl Engine {
         let mut ids = vec![0i32; n];
         let mut w = vec![0f32; n];
         let mut alts = [0f32; 10];
+        let mut lru = [0u64; 3];
         let cs = self.stream.cu_stream();
         unsafe {
             result::memcpy_dtoh_async(&mut ids, self.tr.ids, cs)?;
             result::memcpy_dtoh_async(&mut w, self.tr.w, cs)?;
             if self.alts_on {
                 result::memcpy_dtoh_async(&mut alts, self.tr.alts, cs)?;
+            }
+            if let Some(lr) = &self.lru {
+                result::memcpy_dtoh_async(&mut lru, lr.stats, cs)?;
             }
         }
         self.stream.synchronize()?;
@@ -2924,6 +3249,7 @@ impl Engine {
             w,
             alt_ids: alts[..n_alt].iter().map(|x| x.to_bits()).collect(),
             alt_p: alts[5..5 + n_alt].to_vec(),
+            lru_bytes: self.lru.as_ref().map(|_| lru[2]),
         })
     }
 
@@ -3052,6 +3378,9 @@ impl Engine {
     }
 
     fn step(&self) -> Result<()> {
+        if let Some(lr) = &self.lru {
+            lr.dirty.set(true);
+        }
         match &self.graph {
             Some(g) => g.launch()?,
             None => self.record()?,

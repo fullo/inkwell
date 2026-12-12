@@ -83,6 +83,8 @@ struct Console {
     tokens: VecDeque<TokenRec>,
     token_seq: u64,
     gpu: Value,
+    /// expert cache: its byte counter at the last token
+    lru_bytes: Option<u64>,
 }
 
 fn console() -> &'static Mutex<Console> {
@@ -106,6 +108,7 @@ fn console() -> &'static Mutex<Console> {
             tokens: VecDeque::new(),
             token_seq: 0,
             gpu: Value::Null,
+            lru_bytes: None,
         })
     })
 }
@@ -232,9 +235,16 @@ pub fn token(fed: u32, pos: usize, tr: Option<&crate::gpu::TokenTrace>, tok: &cr
                     c.hist_dec[i] += 1;
                     c.total_dec[i] += 1;
                 }
-                pcie += c.st.host_experts.get(layer).and_then(|h| h.get(e as usize)).copied().unwrap_or(0);
+                if tr.lru_bytes.is_none() {
+                    pcie += c.st.host_experts.get(layer).and_then(|h| h.get(e as usize)).copied().unwrap_or(0);
+                }
             }
         }
+    }
+    if let Some(b) = tr.lru_bytes {
+        // expert cache: what it brought from RAM for this token
+        pcie = b.saturating_sub(c.lru_bytes.unwrap_or(b)) as usize;
+        c.lru_bytes = Some(b);
     }
     let alts = tr.alt_ids.iter().zip(&tr.alt_p).map(|(&id, &p)| (token_text(tok, id), p)).collect();
     c.token_seq += 1;
@@ -287,6 +297,14 @@ pub fn pace(cancel: &AtomicBool) {
     while Instant::now() < end && !cancel.load(Ordering::Relaxed) {
         std::thread::sleep(Duration::from_millis(20).min(end - Instant::now()));
     }
+}
+
+/// With the expert cache the experts in RAM change during generation: the placement now (from Engine::host_experts_now).
+pub fn placement(host_experts: Vec<Vec<usize>>) {
+    let mut c = lock();
+    let ne = c.st.n_expert.max(1);
+    c.st.host_expert_bytes = host_experts.iter().map(|l| l.iter().sum::<usize>() / ne).collect();
+    c.st.host_experts = host_experts;
 }
 
 pub fn end_request(reason: &str, decode_s: f64, gen_tokens: usize) {

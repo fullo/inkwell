@@ -1,5 +1,27 @@
 # Changelog
 
+## Unreleased
+
+### Expert cache managed by the GPU (CUDA)
+- **With experts in RAM** (precise mode, or any context that does not fit), the VRAM places of the experts are the
+  slots of one LRU cache over all layers. After every router of generation a kernel marks the 8 picks and, for each
+  pick still in RAM, swaps it with the least recently used expert in VRAM of the same format and size, in any layer;
+  a second kernel exchanges the bytes. Both run inside the CUDA graph, with no CPU work per token. The expert that
+  leaves takes the RAM place of the one that enters, so RAM and VRAM use stay the same. The weights only move, so the
+  GPU computes the same numbers; perplexity and needle in a haystack were measured equal to 0.7.2 (greedy text was
+  already not deterministic in 0.7.2, and parts in the same way).
+- **Prompt reading** keeps the bulk copy of 0.7: before a staged chunk, if generation ran since the last one, the
+  copies and the staging tables are rebuilt from the placement on the GPU. The prompt does not move experts.
+- Measured against 0.7.2 in precise mode with 8-bit KV, 3 alternated runs, medians
+  ([docs/measurements/2026-12-12_expert-lru](docs/measurements/2026-12-12_expert-lru/results.md)): writing 45.4 →
+  59.8 tokens/s with `matrix` at 32K (mixed KV 47.2 → 62.1); 62.2 → 66.3 in a 6-turn coding session at 64K, 50.3 →
+  66.9 in one that changes topic (35.4 → 66.3 in its recipe turn). Prompt reading the same (`matrix`) or about 5%
+  faster (sessions); VRAM, RAM and context unchanged. Not measured: Linux, and fast mode at 256K.
+- `INKWELL_NO_EXPERT_LRU=1` keeps the fixed placement of 0.7. The server logs, per request, how many experts the cache
+  brought from RAM; `matrix` prints the counters; the console's PCIe bytes per token come from the cache and its map
+  of the experts in RAM is read again after each request. `INKWELL_LRU_WARM=N` (development) makes `ppl` generate N
+  tokens first, to check prompt reading on a placement the cache has changed.
+
 ## v0.7.3 (2026-12-12)
 
 The Metal engine gets faster and gets the compressed KV cache of the CUDA engine. Measured on a MacBook Pro with an

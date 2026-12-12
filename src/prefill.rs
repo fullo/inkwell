@@ -153,6 +153,20 @@ impl Engine {
         let k = v % 2;
         let cs = st.copy.cu_stream();
         unsafe { sys::cuStreamWaitEvent(cs, st.free[k], 0) }.result()?;
+        if let Some(lr) = &self.lru {
+            // expert cache: the experts of the layer in RAM now (lru_restage), one copy per run of adjacent places
+            let ops = lr.stage_ops.borrow();
+            for (kind, w) in [&l.gate_up, &l.down].into_iter().enumerate() {
+                if w.stage_tab[0] == 0 {
+                    continue;
+                }
+                for &(src, off, n) in ops.get(il).map_or(&[][..], |o| &o[kind][..]) {
+                    unsafe { sys::cuMemcpyHtoDAsync_v2(w.stage_dst[k] + off, src as *const std::ffi::c_void, n, cs) }.result()?;
+                }
+            }
+            unsafe { sys::cuEventRecord(st.copied[k], cs) }.result()?;
+            return Ok(());
+        }
         for w in [&l.gate_up, &l.down] {
             if w.stage_tab[0] != 0 && w.cold_bytes > 0 {
                 unsafe {
@@ -1010,6 +1024,9 @@ impl Engine {
         if let Some(st) = &self.stage {
             st.on.set(t >= STAGE_MIN_TOKENS);
             st.v.set(0);
+            if st.on.get() {
+                self.lru_restage()?;
+            }
         }
         let c = &self.cfg;
         let p = &self.pb;

@@ -215,6 +215,15 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
                 st.decode_s,
                 st.gen_tokens as f64 / st.decode_s
             );
+            if let Some(s) = eng.lru_stats()? {
+                eprintln!(
+                    "expert cache: {} experts brought from RAM over {} picks ({:.2}%, {:.1} MB/token)",
+                    s[0],
+                    s[1],
+                    100.0 * s[0] as f64 / s[1].max(1) as f64,
+                    s[2] as f64 / 1e6 / st.gen_tokens.max(1) as f64
+                );
+            }
             Ok(())
         }
         _ => unreachable!(),
@@ -420,6 +429,18 @@ fn main() -> Result<()> {
         let text = eval::corpus(&tok, &corpus_dir, n + 512)?;
         let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, n + 1024)?;
         if cmd == "ppl" {
+            // check of the expert cache: INKWELL_LRU_WARM=N generates N tokens first (a text far from the expert
+            // profile), so that the prompt reading of ppl runs on a placement the cache has changed
+            if let Some(w) = std::env::var("INKWELL_LRU_WARM").ok().and_then(|v| v.parse::<usize>().ok()) {
+                eng.set_sampling(0.0, 1)?;
+                eng.capture()?;
+                let msg = "Scrivi la ricetta del ragÃ¹ alla bolognese, poi racconta in breve la caduta dell'Impero romano.";
+                let p = tok.encode(&tokenizer::chat_prompt(&[("user".into(), msg.into())], 0.0));
+                eng.generate(&p, w)?;
+                if let Some(s) = eng.lru_stats()? {
+                    eprintln!("warm-up: {w} tokens generated, {} experts moved into VRAM", s[0]);
+                }
+            }
             let save = f.get("save").map(PathBuf::from);
             let reference = f.get("ref").map(PathBuf::from);
             return eval::ppl(&eng, &tok, &text, n, save.as_deref(), reference.as_deref());
@@ -702,11 +723,14 @@ fn main() -> Result<()> {
             }
             let _ = eng.next_token()?;
             let td = t1.elapsed().as_secs_f64();
+            // expert cache: [experts brought into VRAM, picks, bytes] over the prompt and the 128 steps
+            let lru = eng.lru_stats()?;
             println!(
                 "{}",
                 serde_json::json!({"label": args.get(5).cloned().unwrap_or_default(), "kv": args[3], "ctx": toks.len(),
                     "prefill_tok_s": toks.len() as f64 / tp, "decode_tok_s": 128.0 / td,
-                    "vram_gib": eng.vram_used as f64 / 1073741824.0, "host_weights_gib": eng.host_weight_bytes as f64 / 1073741824.0})
+                    "vram_gib": eng.vram_used as f64 / 1073741824.0, "host_weights_gib": eng.host_weight_bytes as f64 / 1073741824.0,
+                    "expert_cache": lru})
             );
             Ok(())
         }
