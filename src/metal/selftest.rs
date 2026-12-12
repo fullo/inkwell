@@ -522,7 +522,7 @@ fn kv_group_cpu(v: &[f32], qmax: f32) -> Vec<f32> {
     v.iter().map(|x| ((x * inv).round_ties_even().clamp(-qmax, qmax) as i32) as f32 * sh).collect()
 }
 
-/// 8. The quantized KV of the full-attention layers: random K and V rows stored by kv_store and read by
+/// Check 8, the quantized KV of the full-attention layers: random K and V rows stored by kv_store and read by
 /// kv_load4 (the code of qkvr_post, attn_decode, attn_b and attn_mma_b), against the same quantization on the
 /// CPU: an 8-bit row for q8, a 4-bit row for q4, and for mix the 8-bit ring of the latest positions with the
 /// older ones from the 4-bit store. The GPU and the CPU round the same way, so every value must match exactly.

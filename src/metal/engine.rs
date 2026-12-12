@@ -97,8 +97,6 @@ struct GSlot {
     kcache: u64,
     vcache: u64,
     cache_len: usize,
-    /// sliding-window layer: its cache is a ring that later tokens overwrite, so a checkpoint keeps all of it
-    ring: bool,
     /// quantized KV of a full-attention layer (INKWELL_KV q8 | q4 | mix): the address of its KVD descriptor
     /// (kernels.metal), 0 for an f16 cache in kcache/vcache
     kvd: u64,
@@ -439,7 +437,6 @@ impl Engine {
                 kcache,
                 vcache,
                 cache_len: cl,
-                ring: swa,
                 kvd: kvdesc,
                 rows,
                 blobs,
