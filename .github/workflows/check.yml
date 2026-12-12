@@ -1,0 +1,37 @@
+name: check
+
+# Builds and runs the unit tests on Linux, Windows and macOS for every pull request and every push to main, so a
+# change that breaks one engine (CUDA on Linux/Windows, Metal on macOS) is seen before it is merged. The hosted
+# runners have no NVIDIA GPU and no Apple GPU for our kernels: the GPU checks (gpu-check, metal-test) stay manual.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x86-64: any CPU with AVX2, instead of the target-cpu=znver2 of .cargo/config.toml (the runners may be Intel)
+          - os: ubuntu-22.04
+            rustflags: -C target-cpu=x86-64-v3
+          - os: windows-latest
+            rustflags: -C target-cpu=x86-64-v3
+          - os: macos-latest
+            rustflags: ""
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Unit tests
+        run: cargo test --release --locked

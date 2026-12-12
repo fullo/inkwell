@@ -995,6 +995,39 @@ impl Models {
     fn base(&self) -> Mode {
         if self.fast_ok || self.ultra.is_none() { Mode::Fast } else { Mode::UltraFast }
     }
+
+    /// The context a client gets per model name (/v1/models).
+    fn contexts(&self) -> ModelContexts {
+        model_contexts(&self.policy, self.fast_ok, self.precise.is_some(), self.ultra.is_some(),
+                       self.ctx_fast, self.ctx_precise, self.ctx_ultra)
+    }
+}
+
+/// The context per model name: a name with a mode gets the context of the mode that runs for it (missing weights
+/// fall back as in `Models::available`), the auto name follows the policy (in auto, the precise mode for short
+/// conversations and the base mode for long ones).
+fn model_contexts(policy: &str, fast_ok: bool, has_precise: bool, has_ultra: bool,
+                  ctx_fast: usize, ctx_precise: usize, ctx_ultra: usize) -> ModelContexts {
+    let base = if fast_ok || !has_ultra { ctx_fast } else { ctx_ultra };
+    let fast = base;
+    let precise = if has_precise { ctx_precise } else { base };
+    let ultra = if has_ultra { ctx_ultra } else { base };
+    let auto = match policy {
+        "fast" => fast,
+        "precise" => precise,
+        "ultra" | "ultra_fast" | "ultra-fast" => ultra,
+        _ => fast.max(precise),
+    };
+    ModelContexts { auto, fast, precise, ultra }
+}
+
+/// Context per model name, for /v1/models.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ModelContexts {
+    auto: usize,
+    fast: usize,
+    precise: usize,
+    ultra: usize,
 }
 
 struct Loaded {
@@ -1198,6 +1231,8 @@ struct Ctx {
     jobs: Mutex<Sender<Job>>,
     default_effort: f32,
     max_ctx: usize,
+    /// context per model name (/v1/models)
+    contexts: ModelContexts,
     /// max_tokens of a request that sets none
     max_tokens_default: usize,
     /// loop guard of a request that does not set inkwell_loop_guard
@@ -2019,10 +2054,10 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
             (Get, "/v1/models") => boxed(json_response(
                 200,
                 &json!({"object": "list", "data": [
-                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx},
-                {"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}]}),
+                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.auto},
+                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.fast},
+                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.precise},
+                {"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.ultra}]}),
             )),
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
             (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?)?,
@@ -2134,6 +2169,7 @@ pub fn serve(
         .max(if models.precise.is_some() { models.ctx_precise } else { 0 })
         .max(if models.ultra.is_some() { models.ctx_ultra } else { 0 });
     let has_precise = models.precise.is_some();
+    let contexts = models.contexts();
     let status = Arc::new(Mutex::new(json!({
         "policy": models.policy,
         "contexts": {"fast": if models.fast_ok { json!(models.ctx_fast) } else { Value::Null },
@@ -2152,6 +2188,7 @@ pub fn serve(
         jobs: Mutex::new(jtx),
         default_effort: effort,
         max_ctx: ctx_len,
+        contexts,
         max_tokens_default: max_tokens_default.min(ctx_len),
         loop_guard,
         status,
@@ -2167,6 +2204,19 @@ pub fn serve(
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn models_report_the_context_of_their_mode() {
+        // a 24 GB Mac: fast 131072 loaded, ultra-fast could take 262144, no precise file
+        let c = model_contexts("auto", true, false, true, 131072, 65536, 262144);
+        assert_eq!(c, ModelContexts { auto: 131072, fast: 131072, precise: 131072, ultra: 262144 });
+        // a 16 GB card: the fast weights do not fit, the ultra-fast ones run for every name but precise
+        let c = model_contexts("auto", false, true, true, 204800, 65536, 74752);
+        assert_eq!(c, ModelContexts { auto: 74752, fast: 74752, precise: 65536, ultra: 74752 });
+        // policy fast: the auto name is the fast one
+        let c = model_contexts("fast", true, true, true, 156672, 65536, 262144);
+        assert_eq!(c.auto, 156672);
+    }
+
     /// A streamed answer reaches the client event by event (not when the stream ends), and the connection stays
     /// usable for a second request.
     #[test]

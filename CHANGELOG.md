@@ -15,6 +15,13 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   tokens/s); ultra-fast keeps the 0.7.0 measurements, the same code.
 - **History, chapter 11** (`docs/storia.md`, `docs/history.md`): the expert cache, why and how it was measured.
 
+- **`/v1/models`** gives each model name the context of the mode that runs for it (issue #64): it used to give the
+  largest context of any mode to every name, for example 262,144 (ultra-fast) on a Mac whose fast mode was loaded with
+  131,072, so a client could take the wrong limit.
+- **CI**: a `check` workflow builds and runs the unit tests on Linux, Windows and macOS for every pull request and
+  every push to main (issue #62). Before, only the release workflow built macOS, which is how PR #48 broke the macOS
+  build unnoticed (fixed in PR #53).
+
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
   of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand

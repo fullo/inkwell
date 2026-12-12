@@ -1,8 +1,7 @@
-//! The Metal engine: one token at a time through Inkling-2-Mini, the same order of kernels as the CUDA engine's
-//! first decode path (gpu.rs `layer`, INKWELL_V1).
+//! The Metal engine for Inkling-2-Mini: the same order of kernels as the CUDA engine's first decode path
+//! (gpu.rs `layer`, INKWELL_V1) for one token at a time, and the prompt read in chunks (engine/prefill.rs).
 //!
-//! Stage 2 of the Mac port: correct first, fast later. The prompt is read one token at a time (no batched
-//! prefill yet), the work of a token is encoded again for every token (no counterpart of the CUDA graph yet),
+//! The work of a token is encoded again for every token (no counterpart of the CUDA graph yet, issue #66),
 //! and the KV cache of the global-attention layers follows INKWELL_KV (f16, or q8 / q4 / mix as the CUDA engine
 //! stores them, see KVD in kernels.metal). The weights are the memory-mapped GGUF file itself (unified memory, no copy).
 
