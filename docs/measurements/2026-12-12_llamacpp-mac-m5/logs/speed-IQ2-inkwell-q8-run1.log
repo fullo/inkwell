@@ -1,0 +1,6 @@
+fast context: 204800 tokens, the largest up to 204800 that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 4.36ms
+Metal: model file mapped in 1 view(s) in 282.38µs
+Metal: weights 7.90 GiB (mapped file), engine memory 2.18 GiB (prompt chunk 2048: 1.14 GiB), context 33792, KV Q8
+UltraFast mode ready in 0.0s (context 33792)
+inkwell listening on http://127.0.0.1:8085  (GUI: /  OpenAI: /v1  Ollama: /api)

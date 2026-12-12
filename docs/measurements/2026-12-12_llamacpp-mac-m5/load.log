@@ -1,0 +1,31 @@
+2026-12-12 10:53:21 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (texts) | 1.97 1.93 1.64
+2026-12-12 10:53:38 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run1) | 1.89 1.92 1.64
+2026-12-12 10:55:49 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ3-llama-f16-run1) | 1.43 1.69 1.58
+2026-12-12 10:58:05 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run1) | 0.94 1.39 1.48
+2026-12-12 11:00:21 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ3-llama-q8_0-run1) | 1.03 1.31 1.43
+2026-12-12 11:17:47 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run1) | 6.02 6.57 5.21
+2026-12-12 11:19:58 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ2-llama-f16-run1) | 1.57 4.58 4.60
+2026-12-12 11:22:10 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run1) | 0.96 3.25 4.05
+2026-12-12 11:24:24 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ2-llama-q8_0-run1) | 1.00 2.45 3.62
+2026-12-12 11:41:42 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ3-llama-f16-run2) | 6.84 6.90 5.96
+2026-12-12 11:43:59 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run2) | 2.28 5.01 5.33
+2026-12-12 11:46:10 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ3-llama-q8_0-run2) | 1.54 3.80 4.80
+2026-12-12 12:52 the run stopped during run 2 (llama.cpp IQ3 q8_0, 32K request) when the session that started it ended; its partial block was removed from speed.jsonl and the runs resumed with FROM=2:IQ3:q8
+2026-12-12 12:51:38 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ3-llama-q8_0-run2) | 1.22 2.06 3.55
+2026-12-12 13:08:15 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run2) | 5.51 5.77 5.24
+2026-12-12 13:10:30 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ2-llama-f16-run2) | 1.08 3.86 4.54
+2026-12-12 13:12:44 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run2) | 1.08 2.75 3.98
+2026-12-12 13:14:53 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ2-llama-q8_0-run2) | 0.69 1.95 3.48
+2026-12-12 13:31:46 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run2) | 5.63 5.73 5.08
+2026-12-12 13:33:59 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run3) | 1.03 3.84 4.41
+2026-12-12 13:36:11 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ3-llama-f16-run3) | 0.26 2.58 3.82
+2026-12-12 13:38:26 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run3) | 0.46 1.89 3.36
+2026-12-12 13:40:42 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ3-llama-q8_0-run3) | 0.20 1.24 2.88
+2026-12-12 13:57:39 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run3) | 6.04 5.86 4.93
+2026-12-12 13:59:50 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (speed-IQ2-llama-f16-run3) | 1.36 4.06 4.33
+2026-12-12 14:02:03 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run3) | 1.21 3.05 3.89
+2026-12-12 14:04:18 llama-server -m Inkling-2-Mini-UD-IQ2_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (speed-IQ2-llama-q8_0-run3) | 0.55 2.13 3.39
+2026-12-12 14:21:33 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (niah-inkwell-q8) | 5.71 5.84 5.23
+2026-12-12 14:28:10 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa on -ctk q8_0 -ctv q8_0 -c 33792 -np 1 -v (niah-llama-q8_0) | 0.64 1.88 3.44
+2026-12-12 15:19:37 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (niah-inkwell-f16) | 7.87 8.08 7.67
+2026-12-12 15:25:58 llama-server -m Inkling-2-Mini-UD-IQ3_XXS.gguf -ngl 999 -fa off -ctk f16 -ctv f16 -c 33792 -np 1 -v (niah-llama-f16) | 1.56 3.38 5.46

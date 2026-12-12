@@ -22,6 +22,21 @@
   of the experts in RAM is read again after each request. `INKWELL_LRU_WARM=N` (development) makes `ppl` generate N
   tokens first, to check prompt reading on a placement the cache has changed.
 
+### macOS
+- **main builds on macOS again** (PR #53): the expert cache API that the server and the console call since PR #48
+  exists in the Metal engine too, as no-ops (on a Mac every expert stays in the memory the GPU may use).
+- **README EN/IT**: the public Mac numbers are those of the M5 Pro with 24 GB (v0.7.3). The M1 Pro with 16 GB stays
+  as the minimum reference setup, the Mac counterpart of a 12 GB card (PR #52).
+- **llama.cpp on the same M5 Pro** (official v1.1.1, build b12977), at the same KV bits, fast model, median of three
+  alternated runs ([docs/measurements/2026-12-12_llamacpp-mac-m5](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md)):
+  - 16 bits (llama.cpp `-fa off`, both engines on the GPU): Inkwell writes 52.2 against 37.5 tokens/s after a short
+    prompt and 29.4 against 26.2 after 32,021 tokens; llama.cpp reads a 2,020-token prompt faster, 447.1 against
+    393.4 tokens/s; at 32,021 tokens both read at about 290.
+  - 8 bits: llama.cpp needs `-fa on`, and on Metal that runs Inkling 2's attention on the CPU: 146.5 / 13.6 tokens/s
+    (prompt / writing) at 2,020 tokens against Inkwell's 392.6 / 43.9.
+  - Needle in a haystack at 32K tokens: 3 of 3 for both engines, with 16 and 8 bits.
+- **History**: chapter 10 of `docs/storia.md` and `docs/history.md`, how Inkwell came to the Mac.
+
 ## v0.7.3 (2026-12-12)
 
 The Metal engine gets faster and gets the compressed KV cache of the CUDA engine. Measured on a MacBook Pro with an
