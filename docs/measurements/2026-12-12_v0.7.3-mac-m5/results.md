@@ -33,7 +33,8 @@ measured on the same Mac the same morning, with the v0.7.2 binary (logs in [v0.7
 | prompt in chunks against one token at a time, 2,000 tokens | KL 1.26e-4, 16 of 16 greedy tokens identical | KL 5.46e-5, 16 of 16 | metal-prefill-2000-*.log |
 | every kernel against the CPU (with check 8, the quantized KV: 0 values differ) | all checks passed | all checks passed | metal-test-*.log |
 
-Perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time, by KV format
+Perplexity of 4,000 tokens of `docs/storia.md` as it is at commit `7eedcb7` (the file changed later, with chapter
+10 and the reading path near its start: with a later copy the values differ, with the v0.7.3 binary too), prompt read in chunks / one token at a time, by KV format
 (`metal-ppl-4000-<model>-<kv>.log`, `mix2048` for `mix:2048`: a file name without `:`, which Windows refuses). With 4,000 tokens the default `mix` (8-bit ring of the latest 8,192 positions)
 stores everything in 8 bits, like `q8`; `mix:2048` keeps only the latest 2,048 in 8 bits and the older ones in 4 bits.
 
