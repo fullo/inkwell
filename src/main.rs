@@ -647,6 +647,60 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("unionbench") => {
+            // unionbench <model> <file|-> [n]: plain greedy generation with the expert trace on; for windows of T
+            // consecutive tokens, how many different experts each layer visit uses (the experts a T-token
+            // verification would read). "-" = a free-text request instead of the copy task.
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let n: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(1500);
+            let user = if args[3] == "-" {
+                "Spiega in italiano come funziona il borrow checker di Rust a chi conosce solo Python, con tre esempi di codice commentati.".to_string()
+            } else {
+                let file = std::fs::read_to_string(&args[3])?;
+                format!("Riscrivi questo file sostituendo ogni commento con la sua traduzione in italiano, senza cambiare il codice. Rispondi solo con il file.\n\n{file}")
+            };
+            let ids = tok.encode(&tokenizer::chat_prompt(&[("user".into(), user)], 0.1));
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 16384)?;
+            eng.set_sampling(0.0, 7)?;
+            eng.set_trace(true, false)?;
+            eng.capture()?;
+            eng.prefill(&ids)?;
+            let k = model::Model::load(g)?.cfg.n_expert_used;
+            let ns = eng.n_slots();
+            let mut tr: Vec<Vec<i32>> = Vec::new();
+            for _ in 0..n {
+                eng.step_next()?;
+                let t = eng.read_trace()?;
+                tr.push(t.ids);
+                if eng.next_token()? == tok.eos {
+                    break;
+                }
+            }
+            println!("prompt {} tokens, generated {} tokens, {} visits x {} experts", ids.len(), tr.len(), ns, k);
+            for &w in &[1usize, 2, 3, 5, 9] {
+                let mut per_win: Vec<f64> = Vec::new();
+                for s in (0..tr.len().saturating_sub(w - 1)).step_by(w) {
+                    let mut tot = 0usize;
+                    for v in 0..ns {
+                        let mut e: Vec<i32> = (s..s + w).flat_map(|i| tr[i][v * k..(v + 1) * k].iter().copied()).collect();
+                        e.sort_unstable();
+                        e.dedup();
+                        tot += e.len();
+                    }
+                    per_win.push(tot as f64 / ns as f64);
+                }
+                per_win.sort_by(|a, b| a.partial_cmp(b).unwrap());
+                let m = per_win.iter().sum::<f64>() / per_win.len().max(1) as f64;
+                let q = |f: f64| per_win[((per_win.len() - 1) as f64 * f) as usize];
+                println!(
+                    "T={w}: windows {} | different experts per visit mean {m:.2} (p10 {:.2}, p50 {:.2}, p90 {:.2}) | vs {} with no sharing | ratio to one token {:.2}",
+                    per_win.len(), q(0.1), q(0.5), q(0.9), w * k, m / k as f64
+                );
+            }
+            Ok(())
+        }
         Some("specbench") => {
             // specbench <model> <file> [temp] [max_draft]: plain vs speculative decoding on a copy-heavy task
             gpu::setup_cuda_path();
