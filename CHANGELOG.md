@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
+
+- **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,
+  so it also counted experts the cache had already moved to VRAM (270 MB per token shown, 2.2 MB measured by the
+  server). With the cache it now shows the bytes the cache brought from RAM, counted per request by the server
+  (`pcie_bytes`, `pcie_tokens`, `expert_cache` in the request of `/v1/inkwell/telemetry`).
+- **Console, token path**: drawn again when the number of experts in RAM per layer changes, so its tooltips follow the
+  cache.
+- **`inkwell <command> --help`** prints the usage; `inkwell serve --help` used to start the server.
+- **`docs/inkwell-profile.example.json`**: fast and precise speeds of 0.7.4 (precise 32K, 8-bit memory: 45.1 → 60.3
+  tokens/s); ultra-fast keeps the 0.7.0 measurements, the same code.
+- **History, chapter 11** (`docs/storia.md`, `docs/history.md`): the expert cache, why and how it was measured.
+
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
   of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand

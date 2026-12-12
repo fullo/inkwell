@@ -957,8 +957,8 @@ Sources: [precise file](docs/measurements/2026-12-12_v0.7.4-release/results.md#p
 and [public book](docs/measurements/2026-12-12_v0.7.4-release/results.md#public-book) (with and without the copy, `INKWELL_NO_STAGE_EXPERTS=1`, mean of two runs; the
 RAM column counts the token-embedding table too, 0.24 GiB). The copy doubles prompt reading and does not change
 generation. What each step gave, version by version, is in
-[the history, chapter 8](docs/history.md#8-v07-the-experts-that-work-most-stay-on-the-card) and in the
-[changelog](CHANGELOG.md).
+[the history, chapters 8](docs/history.md#8-v07-the-experts-that-work-most-stay-on-the-card) and
+[11](docs/history.md#11-v074-the-experts-move-while-the-model-writes) and in the [changelog](CHANGELOG.md).
 
 ## How it works
 

@@ -62,6 +62,11 @@ struct Request {
     decode_s: f64,
     reason: String,
     traced: bool,
+    /// bytes of experts read from RAM over PCIe by the generated tokens, and how many tokens were counted
+    pcie_bytes: u64,
+    pcie_tokens: usize,
+    /// true when `pcie_bytes` comes from the expert cache (experts move between RAM and VRAM)
+    expert_cache: bool,
 }
 
 struct Console {
@@ -185,6 +190,9 @@ pub fn begin_request(prompt_tokens: usize, reused: usize, traced: bool) {
         decode_s: 0.0,
         reason: String::new(),
         traced,
+        pcie_bytes: 0,
+        pcie_tokens: 0,
+        expert_cache: false,
     });
     c.hist_pre.iter_mut().for_each(|x| *x = 0);
     c.hist_dec.iter_mut().for_each(|x| *x = 0);
@@ -245,6 +253,11 @@ pub fn token(fed: u32, pos: usize, tr: Option<&crate::gpu::TokenTrace>, tok: &cr
         // expert cache: what it brought from RAM for this token
         pcie = b.saturating_sub(c.lru_bytes.unwrap_or(b)) as usize;
         c.lru_bytes = Some(b);
+    }
+    if let Some(r) = &mut c.req {
+        r.pcie_bytes += pcie as u64;
+        r.pcie_tokens += 1;
+        r.expert_cache = tr.lru_bytes.is_some();
     }
     let alts = tr.alt_ids.iter().zip(&tr.alt_p).map(|(&id, &p)| (token_text(tok, id), p)).collect();
     c.token_seq += 1;
@@ -343,6 +356,9 @@ fn request_json(r: &Request, live: bool) -> Value {
         "elapsed_s": r.started.elapsed().as_secs_f64(),
         "reason": r.reason,
         "traced": r.traced,
+        "pcie_bytes": r.pcie_bytes,
+        "pcie_tokens": r.pcie_tokens,
+        "expert_cache": r.expert_cache,
     })
 }
 
