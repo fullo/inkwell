@@ -16,9 +16,9 @@ build b13075 di Unsloth ([dati](docs/measurements/2026-12-09_v0.7-release/llamac
 e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#riprodurre-le-misure). I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
-**Su Mac.** Inkwell 0.7.1 aggiunge un motore per i Mac con chip Apple (Metal); il motore CUDA è lo stesso codice
-della 0.7.0, quindi i numeri qui sopra valgono ancora. I numeri del Mac sono stati misurati con **Inkwell v0.7.1** su
-un M1 Pro con 16 GB: [docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md).
+**Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal); il motore CUDA è lo stesso codice
+della 0.7.0, quindi i numeri qui sopra valgono ancora. I numeri del Mac sono stati misurati con **Inkwell v0.7.3** su
+un M5 Pro con 24 GB: [docs/measurements/2026-12-12_v0.7.3-mac-m5](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md).
 Su Mac non è ancora stato misurato nessun altro motore, quindi questo README lì non fa confronti.
 
 ## Perché esiste Inkwell
@@ -186,8 +186,8 @@ sullo stesso PC con gli stessi file. Le richieste sono in [K/requests](docs/meas
   una di queste);
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti che scrivono codice e
   Claude Code;
-- funziona sui **Mac con chip Apple** (M1 e successivi): su un M1 Pro con 16 GB, in modalità ultra-veloce, legge il
-  prompt a 99,2 token/s, scrive 18,7 token/s e tiene 74.752 token di contesto ([macOS](#macos-apple-silicon)).
+- funziona sui **Mac con chip Apple** (M1 e successivi): su un M5 Pro con 24 GB, in modalità veloce, legge il
+  prompt a 395,3 token/s, scrive 52,3 token/s e tiene 262.144 token di contesto ([macOS](#macos-apple-silicon)).
 
 ## Indice
 
@@ -343,10 +343,10 @@ reference CPU del motore CUDA.
 - Un Mac con chip Apple, M1 o successivo (il motore richiede Metal 3). I Mac con processore Intel non sono supportati.
 - Niente da installare: né Xcode né strumenti per sviluppatori. I kernel li compila macOS all'avvio di Inkwell.
 - Memoria: sul Mac la parte grafica divide la memoria con il resto del sistema, e macOS gliene lascia usare solo una
-  parte (sull'M1 Pro con 16 GB: 12,71 GB, il valore che macOS indica come `recommendedMaxWorkingSetSize`). Con 16 GB
-  entra solo il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB). Il modello veloce
-  (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11,7 GB) richiede più memoria: è stato misurato su un M5 Pro con 24 GB, dove Metal
-  può usarne 17,76 GiB. Il modello preciso non è stato provato su Mac.
+  parte (il valore che macOS indica come `recommendedMaxWorkingSetSize`: 17,76 GiB sull'M5 Pro con 24 GB). Con 24 GB
+  entrano sia il modello veloce (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11,7 GB) sia l'ultra-veloce. Con 16 GB entra solo
+  il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB): vedete la [configurazione minima di
+  riferimento](#configurazione-minima-di-riferimento-16-gb). Il modello preciso non è stato provato su Mac.
 
 **1. Scaricate il programma.** Scaricate `inkwell-v<versione>-aarch64-apple-darwin.tar.gz` dalle
 [Release](https://github.com/fullo/inkwell/releases) ed estraetelo. L'eseguibile non è firmato da Apple, quindi macOS
@@ -371,9 +371,8 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-Sull'M5 Pro con 24 GB sono 262.144 token con entrambi i modelli (v0.7.3, KV `mix`); sull'M1 Pro con 16 GB la v0.7.1
-(KV a 16 bit) ne dava 74.752. Su un Mac in cui entra il modello veloce, `./inkwell serve --ctx auto` fa lo stesso per
-quello. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
+Sull'M5 Pro con 24 GB sono 262.144 token con entrambi i modelli (v0.7.3, KV `mix`). Su un Mac in cui
+entra il modello veloce, `./inkwell serve --ctx auto` fa lo stesso per quello. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
 
 ```bash
 curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
@@ -404,16 +403,13 @@ default, `q8`, `q4`, `f16`.
 | perplessità di 4.000 token di `docs/storia.md`, a blocchi / un token alla volta, KV f16 | 3,6823 / 3,6841 | 3,8833 / 3,8867 |
 | idem, KV q8 | 3,6875 / 3,6863 | 3,8927 / 3,8917 |
 
-**Misure su un M1 Pro con 16 GB** (GPU a 14 core, macOS 27.2.1, Inkwell v0.7.1, modello ultra-veloce `UD-IQ2_XXS`;
-[dati grezzi e comandi](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
-
-| cosa | risultato |
-|---|---|
-| lettura del prompt, 2.000 token | 99,2 token/s |
-| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 18,7 token/s |
-| contesto con `--ctx-ultra-fast auto` | 74.752 token |
-| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0032 |
-| perplessità di 4.000 token di `docs/storia.md`, prompt letto a blocchi / un token alla volta | 3,8823 / 3,8796 |
+<a id="configurazione-minima-di-riferimento-16-gb"></a>
+**Configurazione minima di riferimento: 16 GB.** Un Mac con 16 GB è per Inkwell quello che una scheda da 12 GB è su
+PC: entra solo il modello ultra-veloce (`UD-IQ2_XXS`), e non è usato per i numeri pubblici qui sopra. È stato provato
+una volta, con **Inkwell v0.7.1** su un M1 Pro con 16 GB (KV a 16 bit, l'unico formato di quella versione su Mac):
+funziona, passa gli stessi controlli contro la CPU e tiene 74.752 token di contesto. Velocità e il resto:
+[docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md). Non è stato misurato di
+nuovo con la v0.7.3.
 
 I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model F` (ogni kernel contro la CPU),
 `metal-gen --model F --tokens N` (velocità di scrittura; con `INKWELL_METAL_PROFILE=1` il tempo di ogni kernel),
@@ -1057,9 +1053,9 @@ sono state provate, adottate o lasciate da parte è in
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
-  M1 Pro e su un M5 Pro. Gli eseguibili per Linux sono pubblicati, ma su Linux non è stata fatta nessuna misura.
-- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro (i numeri dell'M1 Pro
-  sono della v0.7.1); su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
+  M5 Pro (e, come riferimento minimo, su un M1 Pro con la v0.7.1). Gli eseguibili per Linux sono pubblicati, ma su
+  Linux non è stata fatta nessuna misura.
+- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro; su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 
 ## Ringraziamenti
