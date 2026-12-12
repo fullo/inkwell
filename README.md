@@ -330,8 +330,9 @@ CPU reference as the CUDA one.
 - Nothing to install: no Xcode, no developer tools. macOS compiles the kernels when Inkwell starts.
 - Memory: on a Mac the graphics part shares the memory with the rest of the system, and macOS lets it use only part
   of it (on the M1 Pro with 16 GB: 12.71 GB, the value macOS reports as `recommendedMaxWorkingSetSize`). With 16 GB
-  only the ultra-fast model fits (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8.5 GB). The fast model (11.7 GB) needs a Mac
-  with more memory and **has not been tested on a Mac yet**; the precise model has not been tested either.
+  only the ultra-fast model fits (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8.5 GB). The fast model
+  (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11.7 GB) needs more: it was measured on an M5 Pro with 24 GB, where Metal may use
+  17.76 GiB. The precise model has not been tested on a Mac.
 
 **1. Get the program.** Download `inkwell-v<version>-aarch64-apple-darwin.tar.gz` from
 [Releases](https://github.com/fullo/inkwell/releases) and unpack it. The binary is not signed by Apple, so macOS
@@ -356,7 +357,9 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-On the M1 Pro with 16 GB that is 74,752 tokens. Then open `http://127.0.0.1:8085`, or check it with `curl`:
+On the M5 Pro with 24 GB that is 262,144 tokens with either model (v0.7.3, KV `mix`); on the M1 Pro with 16 GB,
+v0.7.1 (KV in 16 bits) gave 74,752. On a Mac with room for the fast model, `./inkwell serve --ctx auto` does the same
+for it. Then open `http://127.0.0.1:8085`, or check it with `curl`:
 
 ```bash
 curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
@@ -373,6 +376,19 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 The memory of the context (KV cache) has the formats of the CUDA engine, with the same layout: `--kv mix` by
 default, `q8`, `q4`, `f16`.
+
+**Measured on an M5 Pro with 24 GB** (20-core GPU, macOS 27.2.1, Inkwell v0.7.3;
+[raw data and commands](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+
+| what | fast `UD-IQ3_XXS` | ultra-fast `UD-IQ2_XXS` |
+|---|---|---|
+| prompt reading, 2,000 tokens | 395.3 tokens/s (v0.7.2: 327.0) | 398.8 tokens/s (v0.7.2: 329.6) |
+| writing, 128 tokens after a short prompt, median of three runs | 52.3 tokens/s (v0.7.2: 44.4) | 56.4 tokens/s (v0.7.2: 47.6) |
+| context with `--ctx auto` / `--ctx-ultra-fast auto` | 262,144 tokens (v0.7.2: 171,008) | 262,144 tokens |
+| needle in a haystack, KV `q8` and `mix` | found at 32,543 tokens (3 depths) and at 261,918–261,919 tokens | — |
+| same most likely token as the CPU reference | 13 of 13 positions, logits within 0.0034 | 13 of 13, within 0.0036 |
+| perplexity of 4,000 tokens of `docs/storia.md`, chunks / one token at a time, KV f16 | 3.6823 / 3.6841 | 3.8833 / 3.8867 |
+| same, KV q8 | 3.6875 / 3.6863 | 3.8927 / 3.8917 |
 
 **Measured on an M1 Pro with 16 GB** (14-core GPU, macOS 27.2.1, Inkwell v0.7.1, ultra-fast model `UD-IQ2_XXS`;
 [raw data and commands](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
@@ -706,7 +722,9 @@ On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS
 | `INKWELL_NO_STAGE_EXPERTS` | do not copy: prompt reading too reads the experts in host memory over PCIe, as generation does |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
-| `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 512 tokens (default 512) |
+| `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 2,048 tokens (default: the largest of 2,048, 1,024 and 512 that fits next to the context, leaving 1 GiB) |
+| `INKWELL_METAL_GEMV_R`, `INKWELL_METAL_GEMV_TG` | macOS: rows of a matrix-vector product per simdgroup (1, 2 or 4; default 2) and the threadgroups it aims at (default 512); `1` and `256` are the v0.7.2 kernels |
+| `INKWELL_METAL_FLUSH` | macOS: when a token's work is sent to the GPU while it is still being encoded: default after the second layer, `1` after every layer, `0` only at the end (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slow: every kernel is waited for) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
 | other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
@@ -1002,10 +1020,11 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 - Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
 - One request at a time (requests queue).
 - Text only: no images.
-- Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M1 Pro.
+- Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M1 Pro
+  and an M5 Pro.
   Linux binaries are published, but no measurement was taken on Linux.
-- On a Mac: the context memory is kept at 16 bits only; only the ultra-fast mode was tested, on a 16 GB Mac; no other
-  engine was measured on a Mac; the binary is not signed by Apple.
+- On a Mac: the precise mode was not tested; v0.7.3 was measured on an M5 Pro only (the M1 Pro numbers are those
+  of v0.7.1); no other engine was measured on a Mac; the binary is not signed by Apple.
 - The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 
 ## Acknowledgements

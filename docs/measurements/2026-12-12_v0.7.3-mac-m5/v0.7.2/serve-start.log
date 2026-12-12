@@ -1,0 +1,23 @@
+== inkwell 0.7.2 serve 
+Metal: KV cache in f16 (--kv mix is not available on Mac yet)
+Metal: Apple M5 Pro kernels compiled in 1.95ms
+Metal: model file mapped in 1 view(s) in 328.62µs
+Metal: weights 10.86 GiB (mapped file), engine memory 6.78 GiB (prompt chunk 512: 0.29 GiB), context 204800
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 204800)
+== inkwell 0.7.2 serve --ctx auto
+Metal: KV cache in f16 (--kv mix is not available on Mac yet)
+fast context: 171008 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 1.98ms
+Metal: model file mapped in 1 view(s) in 322.38µs
+Metal: weights 10.86 GiB (mapped file), engine memory 5.75 GiB (prompt chunk 512: 0.29 GiB), context 171008
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 171008)
+== inkwell 0.7.2 serve --kv q8 --ctx auto
+Metal: KV cache in f16 (--kv q8 is not available on Mac yet)
+fast context: 171008 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.06ms
+Metal: model file mapped in 1 view(s) in 343.42µs
+Metal: weights 10.86 GiB (mapped file), engine memory 5.75 GiB (prompt chunk 512: 0.29 GiB), context 171008
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 171008)

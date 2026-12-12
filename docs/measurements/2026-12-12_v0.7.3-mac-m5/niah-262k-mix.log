@@ -1,0 +1,6 @@
+Metal: Apple M5 Pro kernels compiled in 38.88ms
+Metal: model file mapped in 1 view(s) in 332.79µs
+Metal: weights 10.86 GiB (mapped file), engine memory 4.02 GiB (prompt chunk 2048: 1.14 GiB), context 263168, KV Mix(8192)
+43090
+ctx 261918 depth 0.50: OK (atteso 43090, risposta "43090") prefill 2694.3s
+recall 1/1

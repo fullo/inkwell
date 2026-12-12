@@ -1,0 +1,12 @@
+Metal: Apple M5 Pro kernels compiled in 40.35ms
+Metal: model file mapped in 1 view(s) in 384.29µs
+Metal: weights 7.90 GiB (mapped file), engine memory 1.63 GiB (prompt chunk 2048: 1.14 GiB), context 278, KV Q8
+generation: 128 tokens after a prompt of 22 in 2.30 s = 55.68 tok/s (per token: median 18.0 ms, fastest 17.6, slowest 18.6)
+Metal: Apple M5 Pro kernels compiled in 33.63ms
+Metal: model file mapped in 1 view(s) in 383.00µs
+Metal: weights 7.90 GiB (mapped file), engine memory 1.63 GiB (prompt chunk 2048: 1.14 GiB), context 278, KV Q8
+generation: 128 tokens after a prompt of 22 in 2.30 s = 55.60 tok/s (per token: median 18.0 ms, fastest 17.7, slowest 18.5)
+Metal: Apple M5 Pro kernels compiled in 33.53ms
+Metal: model file mapped in 1 view(s) in 412.38µs
+Metal: weights 7.90 GiB (mapped file), engine memory 1.63 GiB (prompt chunk 2048: 1.14 GiB), context 278, KV Q8
+generation: 128 tokens after a prompt of 22 in 2.31 s = 55.52 tok/s (per token: median 18.0 ms, fastest 17.7, slowest 18.6)
