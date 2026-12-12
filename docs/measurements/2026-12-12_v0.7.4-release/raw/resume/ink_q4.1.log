@@ -1,0 +1,9 @@
+kernels compiled in 779.44ms
+uploaded 10.61 GiB of weights in 4.56s
+KV cache of the global-attention layers: Q4
+prefill chunk: 2048 tokens
+VRAM: 0.65 GiB free of 15.90 GiB
+disk KV cache: F:\GitHub\Inference\docs\measurements\2026-12-12_v0.7.4-release\raw\resume\kvcache_q4 (0 usable files)
+Fast mode ready in 5.5s (context 140000)
+inkwell listening on http://127.0.0.1:8095  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 130676 tokens, 3 checkpoints, 7.7s

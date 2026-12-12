@@ -1,0 +1,4 @@
+{"kv":"q8","step":"first","r":{"seconds": 124.3, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"kv":"q8","step":"after_restart","start_s":7.24,"cache_bytes":3041807274,"r":{"seconds": 2.9, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"kv":"q4","step":"first","r":{"seconds": 98.99, "prompt_tokens": 130676, "cached": 0, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}
+{"kv":"q4","step":"after_restart","start_s":7.21,"cache_bytes":2726284186,"r":{"seconds": 2.9, "prompt_tokens": 130672, "cached": 130657, "llama_prompt_n": null, "llama_cache_n": null, "answer": ""}}

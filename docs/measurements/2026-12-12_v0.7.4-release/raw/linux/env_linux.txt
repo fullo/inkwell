@@ -1,0 +1,8 @@
+6.18.58.1-microsoft-standard-WSL2
+PRETTY_NAME="Ubuntu 24.04.3 LTS"
+ldd (Ubuntu GLIBC 2.39-0ubuntu8.7) 2.39
+               total        used        free      shared  buff/cache   available
+Mem:              23           1          19           0           2          22
+nvidia-cuda-nvrtc 13.5.79 6aa9dc4ff34175ec50027965859672e10adeab03aecf8b1cf67ca37b2764b313
+260df619559c404fc0db7951ab1edc37b38ba7c88d3ac03750f63b98ede09b9a  /home/fullo/rel/inkwell/target/release/inkwell
+a03ef48 Expert cache managed by the GPU: LRU over the VRAM places of the experts (CUDA) (#48)

@@ -1,0 +1,26 @@
+[2026-12-12 14:30:50] === run start
+[2026-12-12 14:30:51] win nvfp4 q8 run 1 vram_before=657
+{"ctx":32768,"decode_tok_s":59.85645206959528,"expert_cache":[378,49152,1693052928],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1247.0348813443914,"vram_gib":15.33944320678711}
+[2026-12-12 14:32:32] linux nvfp4 q8 run 1 vram_before=657
+{"ctx":32768,"decode_tok_s":59.330670230774984,"expert_cache":[356,49152,1594515456],"host_weights_gib":2.106001853942871,"kv":"q8","label":"linux_nvfp4","prefill_tok_s":1177.392321460919,"vram_gib":15.349540710449219}
+[2026-12-12 14:34:41] win iq3 q8 run 1 vram_before=682
+{"ctx":32768,"decode_tok_s":68.02492241837315,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1889.3299824018093,"vram_gib":14.53969955444336}
+[2026-12-12 14:35:45] linux iq3 q8 run 1 vram_before=682
+{"ctx":32768,"decode_tok_s":66.83259086092923,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"linux_iq3","prefill_tok_s":1816.978178316151,"vram_gib":14.702323913574219}
+[2026-12-12 14:36:33] linux nvfp4 q8 run 2 vram_before=682
+{"ctx":32768,"decode_tok_s":59.390938676323806,"expert_cache":[366,49152,1639305216],"host_weights_gib":2.106001853942871,"kv":"q8","label":"linux_nvfp4","prefill_tok_s":1163.468673094829,"vram_gib":15.368034362792969}
+[2026-12-12 14:37:47] win nvfp4 q8 run 2 vram_before=682
+{"ctx":32768,"decode_tok_s":60.066491729266424,"expert_cache":[362,49152,1621389312],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1251.6727677565184,"vram_gib":15.33944320678711}
+[2026-12-12 14:39:27] linux iq3 q8 run 2 vram_before=681
+{"ctx":32768,"decode_tok_s":66.99354698947091,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"linux_iq3","prefill_tok_s":1817.9625734529293,"vram_gib":14.702323913574219}
+[2026-12-12 14:40:16] win iq3 q8 run 2 vram_before=681
+{"ctx":32768,"decode_tok_s":68.01621102624613,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1887.3682362906698,"vram_gib":14.66884994506836}
+[2026-12-12 14:41:19] win nvfp4 q8 run 3 vram_before=670
+{"ctx":32768,"decode_tok_s":60.10426117142172,"expert_cache":[355,49152,1590036480],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"win_nvfp4","prefill_tok_s":1267.2299995416888,"vram_gib":15.33944320678711}
+[2026-12-12 14:42:26] linux nvfp4 q8 run 3 vram_before=657
+{"ctx":32768,"decode_tok_s":58.988142763928956,"expert_cache":[365,49152,1634826240],"host_weights_gib":2.106001853942871,"kv":"q8","label":"linux_nvfp4","prefill_tok_s":1176.2536111514437,"vram_gib":15.427848815917969}
+[2026-12-12 14:43:42] win iq3 q8 run 3 vram_before=657
+{"ctx":32768,"decode_tok_s":67.99479988519504,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"win_iq3","prefill_tok_s":1889.4533479564539,"vram_gib":14.62044906616211}
+[2026-12-12 14:44:46] linux iq3 q8 run 3 vram_before=657
+{"ctx":32768,"decode_tok_s":66.82981833697993,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"linux_iq3","prefill_tok_s":1816.942466909251,"vram_gib":14.702323913574219}
+[2026-12-12 14:45:33] === run done

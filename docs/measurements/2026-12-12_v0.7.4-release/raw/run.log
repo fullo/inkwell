@@ -1,0 +1,364 @@
+[2026-12-12 11:06:15] === p1 start
+inkwell 0.7.3
+version: 1.1.1-dev (build 13171, commit 88405c1af)
+built with Clang 22.1.8 for Windows x86_64
+version: 1.1.1-dev (build 13146, commit 963971fd8)
+built with MSVC 19.44.35230.0 for Windows AMD64 (Compiled by the Unsloth team)
+[2026-12-12 11:06:25] llama lo lo_ncmoe1.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1009.957425708274, "gen_n": 128, "gen_tok_s": 48.75750894431547}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1009.957425708274, "gen_n": 128, "gen_tok_s": 48.75750894431547}
+[2026-12-12 11:07:25] llama lo lo_ncmoe2.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 979.304599294726, "gen_n": 128, "gen_tok_s": 47.07232384572731}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 979.304599294726, "gen_n": 128, "gen_tok_s": 47.07232384572731}
+[2026-12-12 11:08:20] llama lo lo_ncmoe3.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 929.2431058544244, "gen_n": 128, "gen_tok_s": 43.70596280106353}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 929.2431058544244, "gen_n": 128, "gen_tok_s": 43.70596280106353}
+[2026-12-12 11:09:18] scan lo: best -ncmoe 1
+[2026-12-12 11:09:18] llama lu lu_ncmoe1.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1397.9059396327152, "gen_n": 128, "gen_tok_s": 53.51304728151612}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1397.9059396327152, "gen_n": 128, "gen_tok_s": 53.51304728151612}
+[2026-12-12 11:10:05] llama lu lu_ncmoe2.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1233.0433027438148, "gen_n": 128, "gen_tok_s": 49.20041576288344}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1233.0433027438148, "gen_n": 128, "gen_tok_s": 49.20041576288344}
+[2026-12-12 11:10:54] llama lu lu_ncmoe3.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1086.7475468004043, "gen_n": 128, "gen_tok_s": 45.30759576491708}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1086.7475468004043, "gen_n": 128, "gen_tok_s": 45.30759576491708}
+[2026-12-12 11:11:48] scan lu: best -ncmoe 1
+[2026-12-12 11:11:50] matrix ink_1.json vram_before=672
+{"ctx":32768,"decode_tok_s":59.89625033562958,"expert_cache":[366,49152,1639305216],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_1","prefill_tok_s":1266.220161248315,"vram_gib":15.351860046386719}
+[2026-12-12 11:12:34] llama lo lo_1.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1145.9524374483183, "gen_n": 128, "gen_tok_s": 50.88546723076078}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1145.9524374483183, "gen_n": 128, "gen_tok_s": 50.88546723076078}
+[2026-12-12 11:13:24] llama lu lu_1.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1407.1184183246942, "gen_n": 128, "gen_tok_s": 53.729322672081906}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1407.1184183246942, "gen_n": 128, "gen_tok_s": 53.729322672081906}
+[2026-12-12 11:14:10] llama lo lo_2.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1149.8188161631374, "gen_n": 128, "gen_tok_s": 50.90721058549305}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1149.8188161631374, "gen_n": 128, "gen_tok_s": 50.90721058549305}
+[2026-12-12 11:15:00] llama lu lu_2.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1408.7962230090714, "gen_n": 128, "gen_tok_s": 53.95553554055375}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1408.7962230090714, "gen_n": 128, "gen_tok_s": 53.95553554055375}
+[2026-12-12 11:15:46] matrix ink_2.json vram_before=628
+{"ctx":32768,"decode_tok_s":59.63637651239947,"expert_cache":[392,49152,1755758592],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_2","prefill_tok_s":1268.1297016494998,"vram_gib":15.351860046386719}
+[2026-12-12 11:16:31] llama lu lu_3.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1402.8788128138046, "gen_n": 128, "gen_tok_s": 53.06130293491676}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1402.8788128138046, "gen_n": 128, "gen_tok_s": 53.06130293491676}
+[2026-12-12 11:17:17] matrix ink_3.json vram_before=628
+{"ctx":32768,"decode_tok_s":59.77445696423559,"expert_cache":[381,49152,1706489856],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_3","prefill_tok_s":1268.067480059254,"vram_gib":15.351860046386719}
+[2026-12-12 11:18:01] llama lo lo_3.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1145.6006790816525, "gen_n": 128, "gen_tok_s": 50.895153579131545}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1145.6006790816525, "gen_n": 128, "gen_tok_s": 50.895153579131545}
+[2026-12-12 11:18:52] B ink round 1
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1354.8, "gen_tok_s": 68.7, "seconds": 10.97}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1433.4, "gen_tok_s": 68.9, "seconds": 10.45}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1423.1, "gen_tok_s": 69.1, "seconds": 8.8}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1217.5, "gen_tok_s": 69.5, "seconds": 9.1}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1092.8, "gen_tok_s": 67.8, "seconds": 11.09}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1324.9, "gen_tok_s": 67.9, "seconds": 10.83}
+[2026-12-12 11:20:17] B lo round 1
+{"label": "llama-lo", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1358.2, "gen_tok_s": 56.7, "seconds": 12.54}
+{"label": "llama-lo", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1385.0, "gen_tok_s": 56.6, "seconds": 12.21}
+{"label": "llama-lo", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1306.2, "gen_tok_s": 57.2, "seconds": 10.48}
+{"label": "llama-lo", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1324.5, "gen_tok_s": 57.1, "seconds": 10.62}
+{"label": "llama-lo", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1256.6, "gen_tok_s": 56.6, "seconds": 12.17}
+{"label": "llama-lo", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1355.1, "gen_tok_s": 56.6, "seconds": 12.32}
+[2026-12-12 11:21:48] B lu round 1
+{"label": "llama-lu", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1391.9, "gen_tok_s": 61.7, "seconds": 11.71}
+{"label": "llama-lu", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1410.9, "gen_tok_s": 61.6, "seconds": 11.43}
+{"label": "llama-lu", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1372.2, "gen_tok_s": 62.1, "seconds": 9.7}
+{"label": "llama-lu", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1369.8, "gen_tok_s": 62.3, "seconds": 9.78}
+{"label": "llama-lu", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1282.8, "gen_tok_s": 58.1, "seconds": 11.86}
+{"label": "llama-lu", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1443.9, "gen_tok_s": 61.6, "seconds": 11.37}
+[2026-12-12 11:23:15] B lo round 2
+{"label": "llama-lo", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1357.3, "gen_tok_s": 56.5, "seconds": 12.58}
+{"label": "llama-lo", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1400.3, "gen_tok_s": 56.9, "seconds": 12.12}
+{"label": "llama-lo", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1311.7, "gen_tok_s": 57.2, "seconds": 10.47}
+{"label": "llama-lo", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1317.9, "gen_tok_s": 56.9, "seconds": 10.65}
+{"label": "llama-lo", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1253.3, "gen_tok_s": 56.8, "seconds": 12.12}
+{"label": "llama-lo", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1353.2, "gen_tok_s": 56.5, "seconds": 12.34}
+[2026-12-12 11:24:46] B lu round 2
+{"label": "llama-lu", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1399.6, "gen_tok_s": 61.5, "seconds": 11.71}
+{"label": "llama-lu", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1457.4, "gen_tok_s": 61.6, "seconds": 11.33}
+{"label": "llama-lu", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1314.5, "gen_tok_s": 61.9, "seconds": 9.79}
+{"label": "llama-lu", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1397.4, "gen_tok_s": 62.0, "seconds": 9.79}
+{"label": "llama-lu", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1308.4, "gen_tok_s": 58.1, "seconds": 11.79}
+{"label": "llama-lu", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1444.1, "gen_tok_s": 61.5, "seconds": 11.39}
+[2026-12-12 11:26:12] B ink round 2
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1352.4, "gen_tok_s": 68.8, "seconds": 10.97}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1415.5, "gen_tok_s": 68.9, "seconds": 10.49}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1419.3, "gen_tok_s": 68.0, "seconds": 8.91}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1353.2, "gen_tok_s": 69.4, "seconds": 8.94}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1160.7, "gen_tok_s": 69.0, "seconds": 10.75}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1425.2, "gen_tok_s": 68.9, "seconds": 10.49}
+[2026-12-12 11:27:34] B lu round 3
+{"label": "llama-lu", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1396.1, "gen_tok_s": 61.4, "seconds": 11.74}
+{"label": "llama-lu", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1455.4, "gen_tok_s": 61.4, "seconds": 11.34}
+{"label": "llama-lu", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1337.8, "gen_tok_s": 62.1, "seconds": 9.74}
+{"label": "llama-lu", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1390.5, "gen_tok_s": 62.2, "seconds": 9.77}
+{"label": "llama-lu", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1300.1, "gen_tok_s": 58.2, "seconds": 11.79}
+{"label": "llama-lu", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1447.4, "gen_tok_s": 61.4, "seconds": 11.38}
+[2026-12-12 11:29:01] B ink round 3
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1353.5, "gen_tok_s": 68.8, "seconds": 10.97}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1439.3, "gen_tok_s": 68.2, "seconds": 10.52}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1454.3, "gen_tok_s": 68.3, "seconds": 8.84}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1367.4, "gen_tok_s": 68.9, "seconds": 8.98}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1153.8, "gen_tok_s": 67.9, "seconds": 10.9}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1352.2, "gen_tok_s": 68.0, "seconds": 10.75}
+[2026-12-12 11:30:25] B lo round 3
+{"label": "llama-lo", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1358.3, "gen_tok_s": 56.6, "seconds": 12.54}
+{"label": "llama-lo", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1409.5, "gen_tok_s": 56.6, "seconds": 12.15}
+{"label": "llama-lo", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1320.2, "gen_tok_s": 57.1, "seconds": 10.48}
+{"label": "llama-lo", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1328.0, "gen_tok_s": 57.1, "seconds": 10.58}
+{"label": "llama-lo", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1254.0, "gen_tok_s": 56.5, "seconds": 12.16}
+{"label": "llama-lo", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1358.3, "gen_tok_s": 56.6, "seconds": 12.3}
+[2026-12-12 11:31:57] matrix ink_q8_262144_1.json vram_before=628
+{"ctx":262144,"decode_tok_s":37.77312106019708,"expert_cache":[610,49152,2006664192],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_1","prefill_tok_s":787.6811466670215,"vram_gib":15.351860046386719}
+[2026-12-12 11:38:21] llama lo lo_q8_0_262144_1.json
+Traceback (most recent call last):
+  File "F:\claude\v06doc\ll_speed.py", line 33, in <module>
+    res = post("/completion", {"prompt": toks, "n_predict": 128, "cache_prompt": False, "temperature": 0, "ignore_eos": True})
+  File "F:\claude\v06doc\ll_speed.py", line 10, in post
+    with urllib.request.urlopen(req, timeout=7200) as r:
+         ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 189, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 489, in open
+    response = self._open(req, data)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 506, in _open
+    result = self._call_chain(self.handle_open, protocol, protocol +
+                              '_open', req)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 466, in _call_chain
+    result = func(*args)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1347, in http_open
+    return self.do_open(http.client.HTTPConnection, req)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1322, in do_open
+    r = h.getresponse()
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 1478, in getresponse
+    response.begin()
+    ~~~~~~~~~~~~~~^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 343, in begin
+    version, status, reason = self._read_status()
+                              ~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 304, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\socket.py", line 723, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+[2026-12-12 11:53:52] llama lu lu_q8_0_262144_1.json
+[2026-12-12 11:53:52] PAUSE file: stopping
+[2026-12-12 11:58:07] === p1 start
+inkwell 0.7.3
+version: 1.1.1-dev (build 13171, commit 88405c1af)
+built with Clang 22.1.8 for Windows x86_64
+version: 1.1.1-dev (build 13146, commit 963971fd8)
+built with MSVC 19.44.35230.0 for Windows AMD64 (Compiled by the Unsloth team)
+[2026-12-12 11:58:08] scan lo: best -ncmoe 1
+[2026-12-12 11:58:08] scan lu: best -ncmoe 1
+[2026-12-12 11:58:08] llama lo lo_q8_0_262144_1.json
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.7129531632433, "gen_n": 128, "gen_tok_s": 19.626136017158498}
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.7129531632433, "gen_n": 128, "gen_tok_s": 19.626136017158498}
+[2026-12-12 12:13:30] llama lu lu_q8_0_262144_1.json
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 715.3540821783414, "gen_n": 128, "gen_tok_s": 29.493257075072414}
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 715.3540821783414, "gen_n": 128, "gen_tok_s": 29.493257075072414}
+[2026-12-12 12:19:59] llama lo lo_q8_0_262144_2.json
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.3612582844243, "gen_n": 128, "gen_tok_s": 19.449982073855104}
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.3612582844243, "gen_n": 128, "gen_tok_s": 19.449982073855104}
+[2026-12-12 12:35:23] llama lu lu_q8_0_262144_2.json
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 714.7834545931754, "gen_n": 128, "gen_tok_s": 29.444373087564784}
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 714.7834545931754, "gen_n": 128, "gen_tok_s": 29.444373087564784}
+[2026-12-12 12:41:53] matrix ink_q8_262144_2.json vram_before=582
+{"ctx":262144,"decode_tok_s":37.804539191020666,"expert_cache":[613,49152,2018898432],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_2","prefill_tok_s":788.0695083535311,"vram_gib":15.38320541381836}
+[2026-12-12 12:47:43] llama lu lu_q8_0_262144_3.json
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 714.6215791220475, "gen_n": 128, "gen_tok_s": 29.418264248284586}
+{"engine": "llama.cpp", "label": "lu_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 714.6215791220475, "gen_n": 128, "gen_tok_s": 29.418264248284586}
+[2026-12-12 12:54:13] matrix ink_q8_262144_3.json vram_before=582
+{"ctx":262144,"decode_tok_s":37.816430831487885,"expert_cache":[607,49152,1997415936],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_3","prefill_tok_s":787.8157173200168,"vram_gib":15.38320541381836}
+[2026-12-12 13:00:02] llama lo lo_q8_0_262144_3.json
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.05224532028376, "gen_n": 128, "gen_tok_s": 19.634750354198527}
+{"engine": "llama.cpp", "label": "lo_q8_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 291.05224532028376, "gen_n": 128, "gen_tok_s": 19.634750354198527}
+[2026-12-12 13:15:28] ppl nvfp4_f16.log vram_before=582
+vs reference: top-1 agreement 0.9725  mean dNLL +0.00186  agreement per segment: 0.9729 0.9753 0.9805 0.9812 0.9910 0.9087 0.9839 0.9866
+[2026-12-12 13:16:21] ppl nvfp4_q8.log vram_before=582
+vs reference: top-1 agreement 0.9725  mean dNLL +0.00076  agreement per segment: 0.9709 0.9780 0.9795 0.9790 0.9905 0.9114 0.9827 0.9878
+[2026-12-12 13:17:03] ppl nvfp4_mix.log vram_before=582
+vs reference: top-1 agreement 0.9720  mean dNLL +0.00124  agreement per segment: 0.9724 0.9763 0.9792 0.9802 0.9905 0.9116 0.9783 0.9878
+[2026-12-12 13:17:45] ppl nvfp4_q4.log vram_before=582
+vs reference: top-1 agreement 0.9697  mean dNLL +0.00181  agreement per segment: 0.9675 0.9724 0.9785 0.9768 0.9907 0.9114 0.9785 0.9817
+[2026-12-12 13:18:26] ppl iq3_f16.log vram_before=582
+vs reference: top-1 agreement 0.9592  mean dNLL +0.00611  agreement per segment: 0.9446 0.9553 0.9673 0.9695 0.9829 0.9036 0.9729 0.9778
+[2026-12-12 13:18:57] ppl iq3_q8.log vram_before=582
+vs reference: top-1 agreement 0.9597  mean dNLL +0.00609  agreement per segment: 0.9475 0.9578 0.9651 0.9695 0.9834 0.9041 0.9727 0.9778
+[2026-12-12 13:19:28] ppl iq3_mix.log vram_before=582
+vs reference: top-1 agreement 0.9592  mean dNLL +0.00623  agreement per segment: 0.9448 0.9556 0.9670 0.9692 0.9829 0.9058 0.9707 0.9778
+[2026-12-12 13:20:00] ppl iq3_q4.log vram_before=582
+vs reference: top-1 agreement 0.9590  mean dNLL +0.00649  agreement per segment: 0.9480 0.9536 0.9651 0.9702 0.9817 0.9031 0.9736 0.9771
+[2026-12-12 13:20:31] ppl iq2_f16.log vram_before=582
+vs reference: top-1 agreement 0.9221  mean dNLL +0.02632  agreement per segment: 0.8991 0.9255 0.9316 0.9578 0.9668 0.7764 0.9521 0.9673
+[2026-12-12 13:21:20] ppl iq2_q8.log vram_before=582
+vs reference: top-1 agreement 0.9228  mean dNLL +0.02568  agreement per segment: 0.9009 0.9265 0.9314 0.9583 0.9661 0.7756 0.9558 0.9683
+[2026-12-12 13:21:51] ppl iq2_mix.log vram_before=582
+vs reference: top-1 agreement 0.9226  mean dNLL +0.02609  agreement per segment: 0.9018 0.9248 0.9307 0.9568 0.9661 0.7756 0.9583 0.9666
+[2026-12-12 13:22:22] ppl iq2_q4.log vram_before=582
+vs reference: top-1 agreement 0.9207  mean dNLL +0.02735  agreement per segment: 0.9006 0.9255 0.9241 0.9551 0.9668 0.7742 0.9534 0.9661
+[2026-12-12 13:22:53] ppl nvfp4_q8_warm600.log vram_before=582
+vs reference: top-1 agreement 0.9727  mean dNLL +0.00142  agreement per segment: 0.9700 0.9778 0.9792 0.9807 0.9919 0.9136 0.9805 0.9883
+[2026-12-12 13:24:23] ppl nvfp4_mix_warm600.log vram_before=582
+vs reference: top-1 agreement 0.9732  mean dNLL +0.00156  agreement per segment: 0.9770 0.9783 0.9780 0.9817 0.9910 0.9121 0.9810 0.9866
+[2026-12-12 13:25:11] ppl nvfp4_f16_nosplitk.log vram_before=582
+vs reference: top-1 agreement 0.9732  mean dNLL +0.00125  agreement per segment: 0.9731 0.9775 0.9802 0.9795 0.9910 0.9133 0.9834 0.9873
+[2026-12-12 13:25:58] ppl nvfp4_f16_nosplitk2.log vram_before=582
+vs reference: top-1 agreement 0.9732  mean dNLL +0.00125  agreement per segment: 0.9731 0.9775 0.9802 0.9795 0.9910 0.9133 0.9834 0.9873
+[2026-12-12 14:16:04] === p1 done
+[2026-12-12 14:16:04] rel.sh finished: p1
+[2026-12-12 15:25:40] rel.sh finished: 
+[2026-12-12 15:25:41] === p2r start
+[2026-12-12 15:25:42] matrix nvfp4_q8_32768_1.json vram_before=632
+{"ctx":32768,"decode_tok_s":59.71217890067359,"expert_cache":[390,49152,1746800640],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_1","prefill_tok_s":1268.222871236068,"vram_gib":15.40169906616211}
+[2026-12-12 15:26:49] matrix nvfp4_q8_32768_2.json vram_before=632
+{"ctx":32768,"decode_tok_s":60.250037656273534,"expert_cache":[351,49152,1572120576],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_2","prefill_tok_s":1267.6478707875633,"vram_gib":15.40169906616211}
+[2026-12-12 15:27:31] matrix nvfp4_q8_32768_3.json vram_before=632
+{"ctx":32768,"decode_tok_s":60.302731016464726,"expert_cache":[347,49152,1554204672],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_3","prefill_tok_s":1270.0210871250279,"vram_gib":15.40169906616211}
+[2026-12-12 15:28:13] matrix nvfp4_mix_32768_1.json vram_before=632
+{"ctx":32768,"decode_tok_s":62.15042510162445,"expert_cache":[345,49152,1545246720],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_1","prefill_tok_s":1309.5468974129224,"vram_gib":15.40169906616211}
+[2026-12-12 15:28:55] matrix nvfp4_mix_32768_2.json vram_before=632
+{"ctx":32768,"decode_tok_s":62.11057156865296,"expert_cache":[349,49152,1563162624],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_2","prefill_tok_s":1308.501216359458,"vram_gib":15.40169906616211}
+[2026-12-12 15:29:37] matrix nvfp4_mix_32768_3.json vram_before=632
+{"ctx":32768,"decode_tok_s":62.37999769778821,"expert_cache":[329,49152,1473583104],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_3","prefill_tok_s":1309.5931108432367,"vram_gib":15.40169906616211}
+[2026-12-12 15:30:18] matrix nvfp4_q8_131072_1.json vram_before=632
+{"ctx":131072,"decode_tok_s":42.740319634816025,"expert_cache":[1017,49152,4555118592],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_1","prefill_tok_s":724.490899136375,"vram_gib":15.40169906616211}
+[2026-12-12 15:33:39] matrix nvfp4_q8_131072_2.json vram_before=659
+{"ctx":131072,"decode_tok_s":42.6199551957721,"expert_cache":[1035,49152,4635740160],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_2","prefill_tok_s":724.3197009625956,"vram_gib":15.38320541381836}
+[2026-12-12 15:36:59] matrix nvfp4_q8_131072_3.json vram_before=659
+{"ctx":131072,"decode_tok_s":42.63153827912467,"expert_cache":[1033,49152,4626782208],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_3","prefill_tok_s":723.9443874882464,"vram_gib":15.38320541381836}
+[2026-12-12 15:40:20] matrix nvfp4_mix_131072_1.json vram_before=659
+{"ctx":131072,"decode_tok_s":49.31498594965965,"expert_cache":[714,49152,3197988864],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_1","prefill_tok_s":913.2059291737082,"vram_gib":15.38320541381836}
+[2026-12-12 15:43:03] matrix nvfp4_mix_131072_2.json vram_before=659
+{"ctx":131072,"decode_tok_s":49.16433120089448,"expert_cache":[729,49152,3265173504],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_2","prefill_tok_s":913.6928075762243,"vram_gib":15.38320541381836}
+[2026-12-12 15:45:46] matrix nvfp4_mix_131072_3.json vram_before=659
+{"ctx":131072,"decode_tok_s":49.46743284506143,"expert_cache":[696,49152,3117367296],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_3","prefill_tok_s":913.215611086442,"vram_gib":15.38320541381836}
+{"id": "public-long", "label": "copy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 846.591928288279, "gen_tok_s": 49.31899284721445, "total_s": 127.73, "finish": "length"}
+{"id": "public-long", "label": "nocopy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 412.7901586392283, "gen_tok_s": 50.094051581844916, "total_s": 250.75, "finish": "length"}
+{"id": "public-long", "label": "nocopy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 416.10228936639214, "gen_tok_s": 50.38362703740514, "total_s": 248.79, "finish": "length"}
+{"id": "public-long", "label": "copy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 843.592444590283, "gen_tok_s": 50.0461675896014, "total_s": 128.0, "finish": "length"}
+[2026-12-12 16:02:28] matrix ink_q4_393216_1.json vram_before=659
+{"ctx":393216,"decode_tok_s":41.382124150898626,"expert_cache":[348,49152,1137328128],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_1","prefill_tok_s":767.1563225313301,"vram_gib":15.38320541381836}
+[2026-12-12 16:11:18] matrix ink_q4_393216_2.json vram_before=659
+{"ctx":393216,"decode_tok_s":41.36885133631409,"expert_cache":[350,49152,1146369024],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_2","prefill_tok_s":766.9449551683015,"vram_gib":15.38320541381836}
+[2026-12-12 16:20:09] matrix ink_q4_393216_3.json vram_before=659
+{"ctx":393216,"decode_tok_s":41.355044559414345,"expert_cache":[354,49152,1158478848],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_3","prefill_tok_s":767.1972485533319,"vram_gib":15.38320541381836}
+[2026-12-12 16:33:36] ppl noise_nvfp4_q8_1.log vram_before=353
+vs reference: top-1 agreement 0.9732  mean dNLL +0.00133  agreement per segment: 0.9734 0.9790 0.9810 0.9805 0.9912 0.9124 0.9812 0.9873
+[2026-12-12 16:34:17] ppl noise_nvfp4_q8_2.log vram_before=364
+vs reference: top-1 agreement 0.9726  mean dNLL +0.00162  agreement per segment: 0.9724 0.9778 0.9792 0.9805 0.9919 0.9094 0.9829 0.9868
+[2026-12-12 16:56:44] matrix ink_q8_32768_1.json vram_before=368
+{"ctx":32768,"decode_tok_s":67.99342737284711,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8_32768_1","prefill_tok_s":1884.9399367812266,"vram_gib":14.60195541381836}
+[2026-12-12 16:57:28] llama lo lo_q8_0_32768_1.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.9220440218323, "gen_n": 128, "gen_tok_s": 60.24942312363371}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.9220440218323, "gen_n": 128, "gen_tok_s": 60.24942312363371}
+[2026-12-12 16:58:35] llama lu lu_q8_0_32768_1.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1381.3150913858724, "gen_n": 128, "gen_tok_s": 62.217449496087646}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1381.3150913858724, "gen_n": 128, "gen_tok_s": 62.217449496087646}
+[2026-12-12 16:59:19] llama lu lu_q8_0_32768_2.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1392.9673090110166, "gen_n": 128, "gen_tok_s": 61.63863645629286}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1392.9673090110166, "gen_n": 128, "gen_tok_s": 61.63863645629286}
+[2026-12-12 17:00:05] llama lo lo_q8_0_32768_2.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1134.6105596758825, "gen_n": 128, "gen_tok_s": 59.9118211212285}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1134.6105596758825, "gen_n": 128, "gen_tok_s": 59.9118211212285}
+[2026-12-12 17:00:53] llama lo lo_q8_0_32768_3.json
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1137.118485955608, "gen_n": 128, "gen_tok_s": 60.37662654394205}
+{"engine": "llama.cpp", "label": "lo_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1137.118485955608, "gen_n": 128, "gen_tok_s": 60.37662654394205}
+[2026-12-12 17:01:40] llama lu lu_q8_0_32768_3.json
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1393.539264822983, "gen_n": 128, "gen_tok_s": 63.31420446699161}
+{"engine": "llama.cpp", "label": "lu_q8_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1393.539264822983, "gen_n": 128, "gen_tok_s": 63.31420446699161}
+[2026-12-12 17:02:25] matrix ink_q4_32768_1.json vram_before=368
+{"ctx":32768,"decode_tok_s":71.13130845097183,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_32768_1","prefill_tok_s":1895.53928723257,"vram_gib":14.35195541381836}
+[2026-12-12 17:03:09] llama lo lo_q4_0_32768_1.json
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1133.4344412567368, "gen_n": 128, "gen_tok_s": 59.593497270195506}
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1133.4344412567368, "gen_n": 128, "gen_tok_s": 59.593497270195506}
+[2026-12-12 17:04:15] llama lu lu_q4_0_32768_1.json
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1400.9765706250082, "gen_n": 128, "gen_tok_s": 62.923806702029516}
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1400.9765706250082, "gen_n": 128, "gen_tok_s": 62.923806702029516}
+[2026-12-12 17:04:59] llama lu lu_q4_0_32768_2.json
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1400.6634942288244, "gen_n": 128, "gen_tok_s": 62.24437533848442}
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1400.6634942288244, "gen_n": 128, "gen_tok_s": 62.24437533848442}
+[2026-12-12 17:05:43] llama lo lo_q4_0_32768_2.json
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.7873498841666, "gen_n": 128, "gen_tok_s": 59.694926025295615}
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.7873498841666, "gen_n": 128, "gen_tok_s": 59.694926025295615}
+[2026-12-12 17:06:31] llama lo lo_q4_0_32768_3.json
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.3726013053597, "gen_n": 128, "gen_tok_s": 59.31389238778583}
+{"engine": "llama.cpp", "label": "lo_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1135.3726013053597, "gen_n": 128, "gen_tok_s": 59.31389238778583}
+[2026-12-12 17:07:19] llama lu lu_q4_0_32768_3.json
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1402.9753369968766, "gen_n": 128, "gen_tok_s": 62.62809170725164}
+{"engine": "llama.cpp", "label": "lu_q4_0_32768", "ctx": 32768, "run": 1, "prompt_n": 32768, "prompt_tok_s": 1402.9753369968766, "gen_n": 128, "gen_tok_s": 62.62809170725164}
+[2026-12-12 17:08:03] matrix ink_mix_32768_1.json vram_before=368
+{"ctx":32768,"decode_tok_s":70.29960372992123,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_32768_1","prefill_tok_s":1890.9067197214654,"vram_gib":14.47695541381836}
+[2026-12-12 17:08:33] matrix ink_q8_131072_1.json vram_before=368
+{"ctx":131072,"decode_tok_s":52.51049820237694,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8_131072_1","prefill_tok_s":1335.6046751107747,"vram_gib":15.35195541381836}
+[2026-12-12 17:10:42] llama lo lo_q8_0_131072_1.json
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.2206140931802, "gen_n": 128, "gen_tok_s": 43.28917269618943}
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.2206140931802, "gen_n": 128, "gen_tok_s": 43.28917269618943}
+[2026-12-12 17:14:50] llama lu lu_q8_0_131072_1.json
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.3098553961502, "gen_n": 128, "gen_tok_s": 45.24952977900058}
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.3098553961502, "gen_n": 128, "gen_tok_s": 45.24952977900058}
+[2026-12-12 17:17:15] llama lu lu_q8_0_131072_2.json
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.711335331112, "gen_n": 128, "gen_tok_s": 45.649265550044895}
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.711335331112, "gen_n": 128, "gen_tok_s": 45.649265550044895}
+[2026-12-12 17:19:42] llama lo lo_q8_0_131072_2.json
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.7685506804302, "gen_n": 128, "gen_tok_s": 43.40259978155164}
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.7685506804302, "gen_n": 128, "gen_tok_s": 43.40259978155164}
+[2026-12-12 17:23:32] llama lo lo_q8_0_131072_3.json
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.4271817490933, "gen_n": 128, "gen_tok_s": 43.62832378262377}
+{"engine": "llama.cpp", "label": "lo_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.4271817490933, "gen_n": 128, "gen_tok_s": 43.62832378262377}
+[2026-12-12 17:27:23] llama lu lu_q8_0_131072_3.json
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.1759362095556, "gen_n": 128, "gen_tok_s": 45.5922359653097}
+{"engine": "llama.cpp", "label": "lu_q8_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1060.1759362095556, "gen_n": 128, "gen_tok_s": 45.5922359653097}
+[2026-12-12 17:29:50] matrix ink_q4_131072_1.json vram_before=368
+{"ctx":131072,"decode_tok_s":59.953782191375375,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_131072_1","prefill_tok_s":1476.1546171322732,"vram_gib":15.19234848022461}
+[2026-12-12 17:31:49] llama lo lo_q4_0_131072_1.json
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.3053579066022, "gen_n": 128, "gen_tok_s": 43.33845318576874}
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 622.3053579066022, "gen_n": 128, "gen_tok_s": 43.33845318576874}
+[2026-12-12 17:35:58] llama lu lu_q4_0_131072_1.json
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1065.0305602715503, "gen_n": 128, "gen_tok_s": 44.7677119751162}
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1065.0305602715503, "gen_n": 128, "gen_tok_s": 44.7677119751162}
+[2026-12-12 17:38:23] llama lu lu_q4_0_131072_2.json
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1065.041542243078, "gen_n": 128, "gen_tok_s": 44.94601523492964}
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1065.041542243078, "gen_n": 128, "gen_tok_s": 44.94601523492964}
+[2026-12-12 17:40:48] llama lo lo_q4_0_131072_2.json
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 621.796016845078, "gen_n": 128, "gen_tok_s": 42.82017012082706}
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 621.796016845078, "gen_n": 128, "gen_tok_s": 42.82017012082706}
+[2026-12-12 17:44:39] llama lo lo_q4_0_131072_3.json
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 608.8264167567506, "gen_n": 128, "gen_tok_s": 43.242919312458014}
+{"engine": "llama.cpp", "label": "lo_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 608.8264167567506, "gen_n": 128, "gen_tok_s": 43.242919312458014}
+[2026-12-12 17:48:35] llama lu lu_q4_0_131072_3.json
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1039.0694455791738, "gen_n": 128, "gen_tok_s": 45.18659573438536}
+{"engine": "llama.cpp", "label": "lu_q4_0_131072", "ctx": 131072, "run": 1, "prompt_n": 131072, "prompt_tok_s": 1039.0694455791738, "gen_n": 128, "gen_tok_s": 45.18659573438536}
+[2026-12-12 17:51:04] matrix ink_mix_131072_1.json vram_before=370
+{"ctx":131072,"decode_tok_s":58.68155564437254,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_131072_1","prefill_tok_s":1472.8630312848954,"vram_gib":15.31734848022461}
+[2026-12-12 17:52:48] matrix ink_q4_262144_1.json vram_before=370
+{"ctx":262144,"decode_tok_s":50.504675864935976,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_262144_1","prefill_tok_s":931.2729967459248,"vram_gib":15.03609848022461}
+[2026-12-12 17:58:00] llama lo lo_q4_0_262144_1.json
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 381.99127778907894, "gen_n": 128, "gen_tok_s": 30.970314587676597}
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 381.99127778907894, "gen_n": 128, "gen_tok_s": 30.970314587676597}
+[2026-12-12 18:10:09] llama lu lu_q4_0_262144_1.json
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.871254140548, "gen_n": 128, "gen_tok_s": 32.18235383256357}
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.871254140548, "gen_n": 128, "gen_tok_s": 32.18235383256357}
+[2026-12-12 18:16:05] llama lu lu_q4_0_262144_2.json
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.0014980501152, "gen_n": 128, "gen_tok_s": 32.23072120679941}
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.0014980501152, "gen_n": 128, "gen_tok_s": 32.23072120679941}
+[2026-12-12 18:22:03] llama lo lo_q4_0_262144_2.json
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 382.25335544579013, "gen_n": 128, "gen_tok_s": 31.21546635415151}
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 382.25335544579013, "gen_n": 128, "gen_tok_s": 31.21546635415151}
+[2026-12-12 18:33:51] llama lo lo_q4_0_262144_3.json
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 382.2635370851911, "gen_n": 128, "gen_tok_s": 30.982705551344566}
+{"engine": "llama.cpp", "label": "lo_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 382.2635370851911, "gen_n": 128, "gen_tok_s": 30.982705551344566}
+[2026-12-12 18:45:39] llama lu lu_q4_0_262144_3.json
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.0901325813833, "gen_n": 128, "gen_tok_s": 32.180461949264334}
+{"engine": "llama.cpp", "label": "lu_q4_0_262144", "ctx": 262144, "run": 1, "prompt_n": 262144, "prompt_tok_s": 785.0901325813833, "gen_n": 128, "gen_tok_s": 32.180461949264334}
+[2026-12-12 18:51:37] matrix ink_mix_262144_1.json vram_before=368
+{"ctx":262144,"decode_tok_s":48.75193893697768,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_262144_1","prefill_tok_s":928.8157957277654,"vram_gib":15.19234848022461}
+[2026-12-12 20:05:53] === p2r done
+[2026-12-12 20:05:53] rel_p2.sh finished: p2r

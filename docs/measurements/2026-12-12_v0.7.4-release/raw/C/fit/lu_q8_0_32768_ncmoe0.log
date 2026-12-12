@@ -1,0 +1,10 @@
+0.00.382.080 I srv  llama_server: initializing ...
+0.00.382.106 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.383.000 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.397.685 I srv    load_model: loading model 'F:\GitHub\Inference\models\Inkling-2-Mini-UD-IQ3_XXS.gguf'
+0.10.321.740 I cmn          init: llama threadpool init, n_threads = 6
+0.11.398.310 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 33792, kv_unified = 'false'
+0.11.451.015 I srv    load_model: device argmax attached and parked on 1 slot(s), scheduler reserve 51.2 ms
+0.11.472.774 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.11.473.256 I srv  server_run_i: model loaded
+0.11.473.391 I srv  server_on_li: listening on http://127.0.0.1:8096

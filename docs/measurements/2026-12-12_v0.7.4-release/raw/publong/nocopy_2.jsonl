@@ -1,0 +1,1 @@
+{"id": "public-long", "label": "nocopy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 416.10228936639214, "gen_tok_s": 50.38362703740514, "total_s": 248.79, "finish": "length"}

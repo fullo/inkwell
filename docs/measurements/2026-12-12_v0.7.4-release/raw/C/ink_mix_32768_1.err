@@ -1,0 +1,7 @@
+kernels compiled in 834.12ms
+uploaded 10.61 GiB of weights in 4.80s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 1.43 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+{"vram_before_mib":368}

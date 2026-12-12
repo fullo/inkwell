@@ -1,0 +1,19 @@
+0.00.198.434 I srv  llama_server: initializing ...
+0.00.198.453 I cmn  common_param: common_params_print_info: verbosity = 3 (adjust with the `-lv N` CLI arg)
+0.00.199.690 W srv  server_setup: security: no API key is set and CORS allows all origins (see https://github.com/ggml-org/llama.cpp/pull/25655)
+0.00.204.257 I srv    load_model: loading model 'F:\GitHub\Inference\models\Inkling-2-Mini-UD-IQ3_XXS.gguf'
+0.01.226.269 W load: special_eos_id is not in special_eog_ids - the tokenizer config may be incorrect
+0.06.863.994 I cmn          init: llama threadpool init, n_threads = 6
+0.07.253.054 I srv    load_model: initializing, n_slots = 1, n_ctx_slot = 140032, kv_unified = 'false'
+0.07.259.876 W srv          init: chat template supports preserving reasoning, it is enabled by default (may use more tokens, disable via --no-reasoning-preserve)
+0.07.259.910 I srv  server_run_i: model loaded
+0.07.260.015 I srv  server_on_li: listening on http://127.0.0.1:8096
+0.09.957.220 I slot load_slot_ch: id  0 | task -1 | restored 4 context checkpoint(s) from 'F:/GitHub/Inference/docs/measurements/2026-12-12_v0.7.4-release/raw/resume_llama/slots_q4_0/\hay.bin'
+0.10.496.662 I slot       select: id  0 | task -1 | selected slot by LCP similarity, f_sim_best = 1.000 (> 0.100 thold), f_keep = 0.999
+0.10.496.797 I slot launch_slot_: id  0 | task 1 | processing task, is_child = 0
+0.12.403.504 I slot print_timing: id  0 | task 1 | prompt eval time =     431.57 ms /    15 tokens (   28.77 ms per token,    34.76 tokens per second)
+0.12.403.513 I slot print_timing: id  0 | task 1 |        eval time =    1475.08 ms /    64 tokens (   23.41 ms per token,    42.71 tokens per second)
+0.12.403.514 I slot print_timing: id  0 | task 1 |       total time =    1906.65 ms /    79 tokens
+0.12.403.516 I slot print_timing: id  0 | task 1 |    graphs reused =         62
+0.12.403.517 I slot print_timing: id  0 | task 1 |   graph reallocs =          2    /     3        (same size) / (changed size)
+0.12.407.966 I slot      release: id  0 | task 1 | stop processing: n_tokens = 130735, truncated = 0
