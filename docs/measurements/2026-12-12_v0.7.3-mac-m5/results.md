@@ -34,7 +34,7 @@ measured on the same Mac the same morning, with the v0.7.2 binary (logs in [v0.7
 | every kernel against the CPU (with check 8, the quantized KV: 0 values differ) | all checks passed | all checks passed | metal-test-*.log |
 
 Perplexity of 4,000 tokens of `docs/storia.md`, prompt read in chunks / one token at a time, by KV format
-(`metal-ppl-4000-<model>-<kv>.log`). With 4,000 tokens the default `mix` (8-bit ring of the latest 8,192 positions)
+(`metal-ppl-4000-<model>-<kv>.log`, `mix2048` for `mix:2048`: a file name without `:`, which Windows refuses). With 4,000 tokens the default `mix` (8-bit ring of the latest 8,192 positions)
 stores everything in 8 bits, like `q8`; `mix:2048` keeps only the latest 2,048 in 8 bits and the older ones in 4 bits.
 
 | KV | UD-IQ3_XXS | UD-IQ2_XXS |
