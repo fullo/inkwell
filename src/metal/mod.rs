@@ -138,4 +138,6 @@ pub struct TokenTrace {
     pub w: Vec<f32>,
     pub alt_ids: Vec<u32>,
     pub alt_p: Vec<f32>,
+    /// the expert cache of the CUDA engine: none on Metal
+    pub lru_bytes: Option<u64>,
 }
