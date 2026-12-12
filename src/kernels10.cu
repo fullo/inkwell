@@ -30,49 +30,78 @@ __device__ void gemvt_impl(const u8* __restrict__ W, long long mat_stride, int r
     }
     if (cnt <= 0) return;
     const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
-    int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
-    int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
-    for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
-        const u8* rowp = Wm + (long long)r * row_bytes;
-    // the activation rows in groups of GT_MAXN: a small GT_MAXN keeps few registers when most experts have one or
-    // two tokens; the row is read again from L1 for the next group
-    for (int g0 = 0; g0 < cnt; g0 += GT_MAXN) {
-        const int gc = min(GT_MAXN, cnt - g0);
-        int xr[GT_MAXN], ar[GT_MAXN];
-        #pragma unroll
-        for (int i = 0; i < GT_MAXN; ++i) {
-            int a = i < gc ? (alist ? alist[base + g0 + i] : g0 + i) : 0;
-            ar[i] = a;
-            xr[i] = a / x_div;
-        }
-        float acc[GT_MAXN];
-        #pragma unroll
-        for (int i = 0; i < GT_MAXN; ++i) acc[i] = 0.0f;
-        if constexpr (T == T_F32 || T == T_BF16) {
-            for (int c = lane; c < cols; c += 32) {
-                float w = T == T_BF16 ? bf2f(((const u16*)rowp)[c]) : ((const float*)rowp)[c];
-                #pragma unroll
-                for (int i = 0; i < GT_MAXN; ++i)
-                    if (i < gc) acc[i] += w * X[(long long)xr[i] * cols + c];
+    const int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
+    const int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
+    // fewer rows per CTA than warps (small matrices: router, sinks, gates, controller): several warps share a row,
+    // each one a slice of its columns, and the partial sums are added in shared memory in a fixed order
+    const int wpr = rpc < nw ? nw / rpc : 1;  // warps per row
+    const int rpp = nw / wpr;                 // rows per pass
+    const int rl = warp / wpr, sub = warp % wpr;
+    __shared__ float red[8][GT_MAXN];
+    for (int r0 = blockIdx.x * rpc; r0 < r_end; r0 += rpp) {
+        const int r = r0 + rl;
+        const bool act = rl < rpp && r < r_end;
+        const u8* rowp = Wm + (long long)(act ? r : 0) * row_bytes;
+        // the activation rows in groups of GT_MAXN: a small GT_MAXN keeps few registers when most experts have one
+        // or two tokens; the row is read again from L1 for the next group
+        for (int g0 = 0; g0 < cnt; g0 += GT_MAXN) {
+            const int gc = min(GT_MAXN, cnt - g0);
+            int xr[GT_MAXN], ar[GT_MAXN];
+            #pragma unroll
+            for (int i = 0; i < GT_MAXN; ++i) {
+                int a = i < gc ? (alist ? alist[base + g0 + i] : g0 + i) : 0;
+                ar[i] = a;
+                xr[i] = a / x_div;
             }
-        } else {
-            int U = any_units<T>(cols);
-            for (int u = lane; u < U; u += 32) {
-                #pragma unroll
-                for (int i = 0; i < GT_MAXN; ++i)
-                    if (i < gc)
-                        acc[i] += any_unit<T>(rowp, u, (const int*)(xq + (long long)xr[i] * cols),
-                                              xd + (long long)xr[i] * (cols / 32), xs + (long long)xr[i] * (cols / 32));
+            float acc[GT_MAXN];
+            #pragma unroll
+            for (int i = 0; i < GT_MAXN; ++i) acc[i] = 0.0f;
+            if (act) {
+                if constexpr (T == T_F32 || T == T_BF16) {
+                    for (int c = lane + 32 * sub; c < cols; c += 32 * wpr) {
+                        float w = T == T_BF16 ? bf2f(((const u16*)rowp)[c]) : ((const float*)rowp)[c];
+                        #pragma unroll
+                        for (int i = 0; i < GT_MAXN; ++i)
+                            if (i < gc) acc[i] += w * X[(long long)xr[i] * cols + c];
+                    }
+                } else {
+                    int U = any_units<T>(cols);
+                    for (int u = lane + 32 * sub; u < U; u += 32 * wpr) {
+                        #pragma unroll
+                        for (int i = 0; i < GT_MAXN; ++i)
+                            if (i < gc)
+                                acc[i] += any_unit<T>(rowp, u, (const int*)(xq + (long long)xr[i] * cols),
+                                                      xd + (long long)xr[i] * (cols / 32), xs + (long long)xr[i] * (cols / 32));
+                    }
+                }
+            }
+            #pragma unroll
+            for (int i = 0; i < GT_MAXN; ++i) acc[i] = warp_sum(acc[i]);
+            if (wpr == 1) {
+                if (act && lane == 0) {
+                    #pragma unroll
+                    for (int i = 0; i < GT_MAXN; ++i)
+                        if (i < gc) Y[(long long)ar[i] * rows + r] = acc[i];
+                }
+            } else {
+                if (lane == 0) {
+                    #pragma unroll
+                    for (int i = 0; i < GT_MAXN; ++i) red[warp][i] = acc[i];
+                }
+                __syncthreads();
+                if (act && sub == 0 && lane == 0) {
+                    #pragma unroll
+                    for (int i = 0; i < GT_MAXN; ++i) {
+                        if (i < gc) {
+                            float v = 0.0f;
+                            for (int s2 = 0; s2 < wpr; ++s2) v += red[warp + s2][i];
+                            Y[(long long)ar[i] * rows + r] = v;
+                        }
+                    }
+                }
+                __syncthreads();
             }
         }
-        #pragma unroll
-        for (int i = 0; i < GT_MAXN; ++i) {
-            if (i < gc) {
-                float v = warp_sum(acc[i]);
-                if (lane == 0) Y[(long long)ar[i] * rows + r] = v;
-            }
-        }
-    }
     }
 }
 
