@@ -983,8 +983,8 @@ Fonti: [file preciso](docs/measurements/2026-12-12_v0.7.4-release/results.md#pre
 e [libro pubblico](docs/measurements/2026-12-12_v0.7.4-release/results.md#public-book) (con e senza la copia, `INKWELL_NO_STAGE_EXPERTS=1`, media di due prove; la
 colonna della RAM conta anche la tabella degli embedding dei token, 0,24 GiB). La copia raddoppia la velocità di
 lettura del prompt e non cambia la generazione. Che cosa ha dato ogni passo, versione per versione, è nel
-[capitolo 8 della storia](docs/storia.md#8-la-07-gli-esperti-che-servono-di-più-restano-sulla-scheda) e nel
-[changelog](CHANGELOG.md).
+[capitoli 8](docs/storia.md#8-la-07-gli-esperti-che-servono-di-più-restano-sulla-scheda) e
+[11](docs/storia.md#11-la-074-gli-esperti-si-spostano-mentre-il-modello-scrive) della storia e nel [changelog](CHANGELOG.md).
 
 ## Come funziona
 

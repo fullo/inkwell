@@ -244,6 +244,11 @@ fn server_effort(s: &str) -> f32 {
 
 fn main() -> Result<()> {
     let args: Vec<String> = std::env::args().collect();
+    // `inkwell <command> --help` prints the usage instead of running the command (no command takes -h/--help)
+    if args.len() > 2 && args[2..].iter().any(|a| a == "--help" || a == "-h") {
+        println!("inkwell {}\n{USAGE}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     #[cfg(target_os = "macos")]
     if args.get(1).map(String::as_str) == Some("metal-test") {
         let (f, _) = parse_flags(&args[2..]);

@@ -162,7 +162,7 @@
   <h2>Dove sta la memoria</h2>
   <details class="why"><summary>Cosa stai guardando</summary>
     <p>La VRAM contiene i pesi, la <b>cache KV</b> (le chiavi e i valori dell'attenzione per ogni token già letto: è ciò che permette di non rileggere il contesto) e i buffer di lavoro.
-    Se i pesi non ci stanno, Inkwell lascia in RAM gli esperti scelti più di rado (un profilo misurato dice quali). In generazione la GPU li legge sul bus PCIe solo quando il router li sceglie; mentre legge un prompt li copia prima nella VRAM in blocco, così ogni peso passa sul bus una volta sola per passaggio.</p>
+    Se i pesi non ci stanno, Inkwell lascia in RAM gli esperti scelti più di rado (un profilo misurato dice quali). In generazione la cache degli esperti porta nella VRAM, sul bus PCIe, quelli che il router sceglie, al posto di quelli usati meno di recente; mentre legge un prompt li copia prima nella VRAM in blocco, così ogni peso passa sul bus una volta sola per passaggio.</p>
     <p>La KV cresce a ogni token: comprimerla (q8, q4, mista) lascia spazio a contesti più lunghi con poca perdita di qualità.</p>
   </details>
   <div class="muted">VRAM della scheda</div>
@@ -226,7 +226,8 @@ $("lognorm").onchange = () => drawMap();
 function visitLabel(v) { return `layer ${v.layer}` + (v.layer >= 6 && v.layer < 18 ? `, ripetizione ${v.pass + 1} di 3` : ""); }
 
 function buildPath() {
-  const m = T.model, key = m.name + m.mode + m.visits.length;
+  // the experts in RAM change with the expert cache: rebuild when their count per layer changes
+  const m = T.model, key = m.name + m.mode + m.visits.length + "|" + (m.expert_bytes || []).map((_, l) => coldCount(m, l)).join(",");
   if (key === pathBuilt) return;
   pathBuilt = key;
   const groups = [["Layer 0-5", v => v.layer < 6], ["Loop, 1ª volta (6-17)", v => v.layer >= 6 && v.layer < 18 && v.pass === 0],
@@ -354,8 +355,11 @@ function coldTotals(m) {
   for (let l = 0; l < (m.expert_bytes || []).length; l++) { const c = coldCount(m, l); n += c; bytes += c * m.expert_bytes[l]; }
   return { n, bytes };
 }
-// average PCIe traffic per generated token, from the routing of the last request: picks on experts in RAM × their size
-function decodePcie(m, h) {
+// average PCIe traffic per generated token of the last request. With the expert cache the server counts the bytes it
+// brought from RAM (the routing × the map would also count experts the cache had already moved to VRAM); otherwise
+// picks on experts in RAM × their size.
+function decodePcie(m, h, r) {
+  if (r && r.expert_cache && r.pcie_tokens > 0) return { bytes: r.pcie_bytes / r.pcie_tokens, cache: true };
   if (!h || !h.length) return null;
   let picks = 0, cold = 0, bytes = 0;
   h.forEach((row, v) => { const l = m.visits[v].layer; row.forEach((c, e) => { picks += c; if (isCold(m, l, e)) { cold += c; bytes += c * m.expert_bytes[l]; } }); });
@@ -366,7 +370,8 @@ function decodePcie(m, h) {
 function renderMem() {
   const mem = T.memory, gpu = T.gpu || {};
   const coldExperts = coldTotals(T.model), otherHost = Math.max(0, (mem.host_weight_bytes || 0) - coldExperts.bytes);
-  const decPcie = decodePcie(T.model, T.routing && T.routing.request_decode);
+  const lastReq = T.state.request || (T.requests && T.requests[0]);
+  const decPcie = decodePcie(T.model, T.routing && T.routing.request_decode, lastReq);
   const total = gpu.vram_total || 16 * GB;
   const kvr = mem.kv_reserved, ours = mem.vram_used;
   const weights = Math.max(0, ours - kvr);
@@ -380,7 +385,9 @@ function renderMem() {
     ["Cache KV", `${mem.kv_type} · ${fmtB(mem.kv_per_token)} per token · in uso ${fmtB(mem.kv_used)}`],
     ["Esperti in RAM", coldExperts.n ? `${fmtN(coldExperts.n)} esperti, ${fmtB(coldExperts.bytes)}` : "nessuno: tutti in VRAM"],
     ["Altri pesi in RAM", otherHost > 0 ? `${fmtB(otherHost)} (la tabella degli embedding dei token, letta una riga per token)` : "–"],
-    ["PCIe in generazione", decPcie ? `${fmtB(decPcie.bytes)} per token in media nell'ultima richiesta: ${fmtN(decPcie.share * 100, 2)} % delle scelte cade su esperti in RAM` : "–"],
+    ["PCIe in generazione", !decPcie ? "–" : decPcie.cache ?
+      `${fmtB(decPcie.bytes)} per token in media nell'ultima richiesta: gli esperti che la cache ha portato dalla RAM alla VRAM` :
+      `${fmtB(decPcie.bytes)} per token in media nell'ultima richiesta: ${fmtN(decPcie.share * 100, 2)} % delle scelte cade su esperti in RAM`],
   ]);
 }
 

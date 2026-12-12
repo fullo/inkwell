@@ -36,6 +36,8 @@ they appear and collected in the [glossary](#glossary).
 6. [Chapter 9](#9-how-we-check-that-faster-did-not-become-worse) and [Try it yourself](#try-it-yourself): how to
    measure, on your own PC.
 7. [Chapter 10](#10-v071v073-inkwell-on-a-mac): the second engine, for Macs with Apple chips.
+8. [Chapter 11](#11-v074-the-experts-move-while-the-model-writes): v0.7.4, the expert cache that follows the
+   conversation.
 
 All numbers, except those of chapter 10 (measured on a Mac, as it says), come from measurements on one machine:
 AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, with the model file UD-IQ3_XXS unless stated
@@ -63,6 +65,8 @@ timeline
                         : block copy to the card while reading the prompt
     v0.7.1 (2026-12-11) : a second engine for Macs with Apple chips (Metal)
     v0.7.3 (2026-12-12) : faster Mac, compressed KV on Metal too
+    v0.7.4 (2026-12-12) : expert cache managed by the card (CUDA)
+                        : comparison with llama.cpp on the Mac
 ```
 
 ![Inkwell's speed by version, and llama.cpp](history_speed.png)
@@ -1005,6 +1009,130 @@ on a Mac?</summary>
 
 Because on a Mac the "RAM" and the GPU's memory are the same memory: there is no second place, larger and slower, to
 park the weights in. The limit is the part of the memory that macOS leaves to the GPU.
+</details>
+
+## 11. v0.7.4: the experts move while the model writes
+
+This chapter tells the CUDA part of version 0.7.4. Like chapter 8, it is about precise mode and every setup in which
+some experts do not fit on the card. The measurements behind the choices are in
+[measurements/2026-12-12_expert-lru](measurements/2026-12-12_expert-lru/results.md) (the cache against 0.7.2); the
+measurements of the released version, also against llama.cpp, are in
+[measurements/2026-12-12_v0.7.4-release](measurements/2026-12-12_v0.7.4-release/results.md).
+
+### The problem: a fixed profile does not know the conversation
+
+In 0.7 the experts in RAM are chosen once, at startup, from a profile built on 48 requests (chapter 8). As long as the
+conversation looks like those requests, the model rarely picks the experts left in RAM. When it changes topic, it picks
+them more often, and every pick goes over the PCIe bus.
+
+We saw it in two six-turn sessions with 0.7.2, in precise mode with a 64K context and 515 experts in RAM
+([sessions](measurements/2026-12-12_expert-lru/results.md#chat-sessions-at-64k-3-runs-each-scriptssession2py-rawsessions)).
+Session A stays on the same project (source files of Inkwell) and writes at 62.2 tokens/s. Session B spends three
+turns on the same project and then changes topic: a ragù recipe, the fall of Rome, a trains problem in Python. In the
+ragù turn writing drops to 35.4 tokens/s, and the whole session runs at 50.3.
+
+### The idea: keep on the card the experts used recently
+
+[Unsloth's release notes](https://github.com/unslothai/unsloth/releases) (v0.1.926) announced an LRU expert cache for
+Inkling 2 (*least recently used*), with no further detail. The idea is simple: the conversation happening now says
+which experts are needed better than a profile made before.
+
+A comparison, with the library of chapter 8: the counter has a fixed number of places. When a reader asks for a book
+that is in the storeroom, the librarian brings it to the counter and, to make room, takes back to the storeroom the
+book nobody has asked for in the longest time. If today's readers talk about cooking, after a few requests the
+cookbooks are on the counter.
+
+Before writing the code we simulated the cache on the picks recorded during those same sessions. The simulation
+predicted that 0.42% of the picks would come from RAM in session A and 0.44% in B, instead of 1.5% and 4.5% with the
+fixed placement, and estimated +9% and +34% in writing.
+
+### How it works
+
+- The VRAM places of the experts become the places of one cache, shared by all layers.
+- After every router, during generation, a kernel marks the 8 picked experts. For each pick that is in RAM it chooses
+  the expert in VRAM used least recently, of the same format and size, in any layer. A second kernel swaps the bytes
+  of the two experts. Then the expert kernel reads everything from VRAM.
+- The swap is in place: the expert that leaves takes the RAM place of the one that enters. So the memory in use, on
+  the card and in the PC, does not change, and neither does the context that fits on the card.
+- Everything happens inside the token's CUDA graph, with no work on the processor. The router's picks are on the
+  card: deciding on the processor would mean stopping the graph at every layer, copying them back and waiting.
+- While a prompt is read the cache moves nothing. The bulk copy of 0.7 stays: if the model generated in the meantime,
+  the tables of the copy are rebuilt from the current placement.
+- `INKWELL_NO_EXPERT_LRU=1` goes back to the fixed placement of 0.7.
+
+The weights move but do not change, so the card computes the same numbers. It is the rule of chapter 8 ("move the
+weights, do not change them"), applied while the model writes.
+
+### An alternative set aside with a measurement
+
+Instead of copying the expert before the computation, one could read it from RAM as 0.7 does and meanwhile copy it for
+the next token. But then the expert crosses the bus twice, and the copy has to be waited for before the next layer.
+We measured what the swap costs
+([measurement](measurements/2026-12-12_expert-lru/results.md#copy-before-the-gemv-or-read-from-ram-now-and-copy-for-the-next-token)):
+about 0.1 ms per token, under 1%. That is the most the alternative could save, so we did not build it.
+
+### What we measured
+
+Against 0.7.2, precise mode, writing in tokens per second, median of 3 runs
+([measurements](measurements/2026-12-12_expert-lru/results.md#2-speed)):
+
+| test | 0.7.2 | 0.7.4 |
+|---|---|---|
+| 32K tokens of source code, 8-bit KV | 45.4 | 59.8 |
+| 32K tokens of source code, mixed KV | 47.2 | 62.1 |
+| session A, 64K, same project | 62.2 | 66.3 |
+| session B, 64K, changes topic | 50.3 | 66.9 |
+| session B, the ragù turn | 35.4 | 66.3 |
+
+- **How much comes from RAM:** with the cache 0.22-0.60% of the picks in each turn of the two sessions. The
+  simulation had estimated +9% and +34%; the measurements give +7% and +33%.
+- **Prompt reading** stays the same (1,268 tokens/s at 32K) or gets about 5% faster in the sessions.
+- **Quality:** perplexity stays within the differences between three runs of 0.7.2; the needle in a haystack at 32K
+  and 64K finds 6 of 6 with both versions; with the sums in a fixed order the numbers are those of 0.6, digit for digit
+  (97.32% and +0.00125 with 16-bit memory).
+
+The measurements of the released version, against 0.7.0 in the previous README and against llama.cpp on the same day
+([release](measurements/2026-12-12_v0.7.4-release/results.md)):
+
+- precise mode, 8-bit KV: writing from 45.1 to 59.8 tokens/s at 32K, from 28.3 to 42.6 at 128K, from 33.4 to 49.7 on a
+  99,206-token book;
+- fast mode at 262,144 tokens with 8-bit KV, where 1.93 GiB of experts are in RAM: from 31.0 to 37.8;
+- on 32K tokens of source code Inkwell writes at 59.8 tokens/s, Unsloth's llama.cpp build at 53.7 and the official
+  one at 50.9; but Unsloth's build reads the prompt faster, 1,407 tokens/s against 1,268.
+
+### What we did not do, and why
+
+- **Computing part of the missing experts on the processor**, as Unsloth added to its llama.cpp build: its own
+  measurement says that on the RTX 5060 Ti connected as PCIe 4.0 x8 it is 13% slower, which is why it only turns it on
+  by itself with PCIe 3.0 ([PR 22522](https://github.com/unslothai/unsloth/pull/22522)). The card of these
+  measurements is connected as PCIe 4.0 x8 ([setup](measurements/2026-12-12_expert-lru/results.md#setup)).
+- **Moving experts while a prompt is read:** a prompt chunk uses almost every expert of every layer, so there is no
+  "recent" group to keep; the bulk copy of 0.7 stays.
+- **Linux:** measured only with the released version, under WSL on the same PC: it reads prompts 4-6% and writes 1-2%
+  more slowly than on Windows ([measurement](measurements/2026-12-12_v0.7.4-release/results.md#windows-against-linux)).
+
+<details><summary><b>Question 11.1</b> The cache moves experts between RAM and VRAM while the model writes. Why does
+the quality not change?</summary>
+
+Because it moves bytes, it does not change them: the expert kernel does the same computations on the same weights,
+only read from another memory. Indeed, with the sums in a fixed order, the quality numbers are those of 0.6, digit for
+digit.
+</details>
+
+<details><summary><b>Question 11.2</b> In 0.7.2 the ragù turn wrote at 35.4 tokens/s, the others at about 62. Why do
+all turns run at 66-68 with the cache?</summary>
+
+Because the fixed placement was chosen on requests about code and technical text, and the recipe uses experts the
+profile had left in RAM. With the cache, after a few tokens those experts are on the card, and the speed no longer
+depends on the topic.
+</details>
+
+<details><summary><b>Question 11.3</b> Why does the cache free a place in any layer, and not in the layer of the expert
+that enters?</summary>
+
+Because every layer has experts that are used more or less in that conversation: one place per layer would keep on
+the card experts nobody has picked for a long time only because they are in the "right" layer. The only constraint is
+that the two experts have the same format and size, so the swap happens in place.
 </details>
 
 ## Try it yourself
