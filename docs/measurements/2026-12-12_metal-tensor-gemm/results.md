@@ -58,3 +58,16 @@ four, slightly worse at IQ3 f16); plain half moves every cell away from the one-
 `metal-test` (check 7, every weight type against the CPU): split within 1.7e-6 of the largest output of the f64
 reference (the f32 GEMM: 3.9e-7); half within 9.6e-7 of a reference with both operands rounded to half first.
 `gpu-check` gives the same lines in every build.
+
+## Tried after, not kept
+
+Same prompt of 2,000 tokens, IQ3, two runs each, against 545 tokens/s of the split build:
+
+- Tiles of 64 activation rows (each weight tile dequantized once for twice the rows, four slices of 16, moe_sort
+  tiles of 64): the same KL digits (8.81e-5), 450 / 443 tokens/s. More threadgroup memory a threadgroup (24 KB
+  against 12 KB plus the grids) and half as many threadgroups.
+- One matmul over the 32 rows of a full tile instead of two over 16: the same KL digits, 512 / 526 tokens/s.
+- Without the tensor kernels (`INKWELL_METAL_NO_TENSOR=1`) the build gives the same lines as v0.7.4 (7536051) in
+  `metal-prefill` (2,000 tokens, both models: KL, logits, 16 tokens) and the same chunked perplexity (IQ3 f16 3.7181).
+
+The global attention of long prompts: [attention-attempts.md](attention-attempts.md).
