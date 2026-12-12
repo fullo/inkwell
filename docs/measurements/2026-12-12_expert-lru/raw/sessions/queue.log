@@ -1,0 +1,151 @@
+[2026-12-12 01:06:48] guard: VRAM used 1286 MiB, other engines: none
+[2026-12-12 01:06:48] matrix q8 run 1: v072
+{"ctx":32768,"decode_tok_s":45.389069787184134,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"v072_q8","prefill_tok_s":1268.3628844892887,"vram_gib":15.442924499511719}
+[2026-12-12 01:07:32] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:07:32] matrix q8 run 1: lru
+{"ctx":32768,"decode_tok_s":58.86102897264006,"expert_cache":[455,49152,2037934080],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"lru_q8","prefill_tok_s":1268.4626877140324,"vram_gib":15.411491394042969}
+[2026-12-12 01:08:16] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:08:16] matrix q8 run 1: off
+{"ctx":32768,"decode_tok_s":45.23226804981288,"expert_cache":null,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"off_q8","prefill_tok_s":1267.7711439247057,"vram_gib":15.411491394042969}
+[2026-12-12 01:08:59] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:08:59] matrix mix run 1: v072
+{"ctx":32768,"decode_tok_s":50.85717382552907,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"v072_mix","prefill_tok_s":1308.1922481449064,"vram_gib":15.411491394042969}
+[2026-12-12 01:09:42] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:09:42] matrix mix run 1: lru
+{"ctx":32768,"decode_tok_s":62.08386229915749,"expert_cache":[351,49152,1572120576],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"lru_mix","prefill_tok_s":1308.2728599162524,"vram_gib":15.411491394042969}
+[2026-12-12 01:10:24] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:10:24] matrix mix run 1: off
+{"ctx":32768,"decode_tok_s":51.683238277898354,"expert_cache":null,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"off_mix","prefill_tok_s":1308.3226087186222,"vram_gib":15.411491394042969}
+[2026-12-12 01:11:06] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:11:07] matrix q8 run 2: off
+{"ctx":32768,"decode_tok_s":44.8786233089612,"expert_cache":null,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"off_q8","prefill_tok_s":1266.3350086019036,"vram_gib":15.411491394042969}
+[2026-12-12 01:11:50] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:11:50] matrix q8 run 2: lru
+{"ctx":32768,"decode_tok_s":60.32658172055558,"expert_cache":[344,49152,1540767744],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"lru_q8","prefill_tok_s":1266.7990826345783,"vram_gib":15.411491394042969}
+[2026-12-12 01:12:32] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:12:32] matrix q8 run 2: v072
+{"ctx":32768,"decode_tok_s":49.30523720614801,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"v072_q8","prefill_tok_s":1266.942568207418,"vram_gib":15.411491394042969}
+[2026-12-12 01:13:15] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:13:15] matrix mix run 2: off
+{"ctx":32768,"decode_tok_s":47.20829854026409,"expert_cache":null,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"off_mix","prefill_tok_s":1308.5500680615355,"vram_gib":15.411491394042969}
+[2026-12-12 01:13:57] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:13:57] matrix mix run 2: lru
+{"ctx":32768,"decode_tok_s":62.06020285734871,"expert_cache":[349,49152,1563162624],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"lru_mix","prefill_tok_s":1307.2701245993433,"vram_gib":15.411491394042969}
+[2026-12-12 01:14:39] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:14:39] matrix mix run 2: v072
+{"ctx":32768,"decode_tok_s":47.186208945694204,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"v072_mix","prefill_tok_s":1309.3750570788707,"vram_gib":15.411491394042969}
+[2026-12-12 01:15:22] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:15:22] matrix q8 run 3: v072
+{"ctx":32768,"decode_tok_s":44.938829300664395,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"v072_q8","prefill_tok_s":1267.4265297676345,"vram_gib":15.411491394042969}
+[2026-12-12 01:16:05] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:16:05] matrix q8 run 3: lru
+{"ctx":32768,"decode_tok_s":59.75423456786204,"expert_cache":[387,49152,1733363712],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"lru_q8","prefill_tok_s":1268.9259838044957,"vram_gib":15.411491394042969}
+[2026-12-12 01:16:48] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:16:48] matrix q8 run 3: off
+{"ctx":32768,"decode_tok_s":45.05043061348515,"expert_cache":null,"host_weights_gib":2.0934877395629883,"kv":"q8","label":"off_q8","prefill_tok_s":1266.7038941333665,"vram_gib":15.411491394042969}
+[2026-12-12 01:17:32] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:17:32] matrix mix run 3: v072
+{"ctx":32768,"decode_tok_s":46.522470753176265,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"v072_mix","prefill_tok_s":1308.356939896858,"vram_gib":15.411491394042969}
+[2026-12-12 01:18:14] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:18:14] matrix mix run 3: lru
+{"ctx":32768,"decode_tok_s":62.208383017014235,"expert_cache":[339,49152,1518372864],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"lru_mix","prefill_tok_s":1306.7036529305772,"vram_gib":15.411491394042969}
+[2026-12-12 01:18:56] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:18:56] matrix mix run 3: off
+{"ctx":32768,"decode_tok_s":47.181295417756274,"expert_cache":null,"host_weights_gib":1.9683465957641602,"kv":"mix","label":"off_mix","prefill_tok_s":1307.5392382078799,"vram_gib":15.411491394042969}
+[2026-12-12 01:19:38] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:19:38] session A run 1: v072
+v072 A 1 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 64.32712441257542, 'prompt_per_second': 1160.323093102846}
+v072 A 1 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 60.9737759987015, 'prompt_per_second': 1067.2371589503757}
+v072 A 1 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 64.03519260345143, 'prompt_per_second': 798.1106161075177}
+v072 A 1 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10044, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 10944} {'predicted_per_second': 63.17213617455865, 'prompt_per_second': 946.4749063384207}
+v072 A 1 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10100, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 11000} {'predicted_per_second': 55.430225420746055, 'prompt_per_second': 791.9198830492717}
+v072 A 1 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10135, 'prompt_tokens_details': {'cached_tokens': 10048}, 'total_tokens': 11035} {'predicted_per_second': 62.564037768435874, 'prompt_per_second': 107.22861362276677}
+[2026-12-12 01:21:42] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:21:42] session A run 1: lru
+lru A 1 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.272229086307, 'prompt_per_second': 1149.8444204838722}
+lru A 1 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 66.8037033300978, 'prompt_per_second': 1189.2146554529202}
+lru A 1 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 67.71356553859829, 'prompt_per_second': 854.576194277298}
+lru A 1 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10044, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 10944} {'predicted_per_second': 66.62525487583787, 'prompt_per_second': 1081.1519243537828}
+lru A 1 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10100, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 11000} {'predicted_per_second': 65.58983319106169, 'prompt_per_second': 801.4711162633237}
+lru A 1 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10135, 'prompt_tokens_details': {'cached_tokens': 10048}, 'total_tokens': 11035} {'predicted_per_second': 66.60186601112078, 'prompt_per_second': 87.72273002815596}
+[2026-12-12 01:23:37] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:23:37] session B run 1: v072
+v072 B 1 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 62.031734498000745, 'prompt_per_second': 1152.5918627014494}
+v072 B 1 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 62.004488546262195, 'prompt_per_second': 1078.6103251532536}
+v072 B 1 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 64.51052563412826, 'prompt_per_second': 814.5070256843611}
+v072 B 1 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8387, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9287} {'predicted_per_second': 36.91740035214277, 'prompt_per_second': 786.7694486171125}
+v072 B 1 5 {'completion_tokens': 706, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 9014, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 9720} {'predicted_per_second': 41.20705190637538, 'prompt_per_second': 517.6269113607569}
+v072 B 1 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9731, 'prompt_tokens_details': {'cached_tokens': 8983}, 'total_tokens': 10631} {'predicted_per_second': 49.24490839519593, 'prompt_per_second': 581.9869438854103}
+[2026-12-12 01:25:53] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:25:53] session B run 1: lru
+lru B 1 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.58088484102097, 'prompt_per_second': 1151.0402085075482}
+lru B 1 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 67.26007591061847, 'prompt_per_second': 1191.9589275474696}
+lru B 1 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 67.03821979262472, 'prompt_per_second': 859.6220591530865}
+lru B 1 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8387, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9287} {'predicted_per_second': 66.55417187542416, 'prompt_per_second': 809.038465155303}
+lru B 1 5 {'completion_tokens': 745, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 9244, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 9989} {'predicted_per_second': 67.78537650331928, 'prompt_per_second': 682.2253733810311}
+lru B 1 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9939, 'prompt_tokens_details': {'cached_tokens': 9213}, 'total_tokens': 10839} {'predicted_per_second': 66.3732878844457, 'prompt_per_second': 575.4814008929474}
+[2026-12-12 01:27:44] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:27:44] session A run 2: lru
+lru A 2 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.35125247204492, 'prompt_per_second': 1149.0973732757093}
+lru A 2 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 66.02535069750171, 'prompt_per_second': 1206.6240723962694}
+lru A 2 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 66.3378544915279, 'prompt_per_second': 844.5617602082446}
+lru A 2 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10546, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 11446} {'predicted_per_second': 66.07823994000096, 'prompt_per_second': 1115.8501796026915}
+lru A 2 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10602, 'prompt_tokens_details': {'cached_tokens': 8852}, 'total_tokens': 11502} {'predicted_per_second': 66.72037607518219, 'prompt_per_second': 828.877092731122}
+lru A 2 6 {'completion_tokens': 623, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 10637, 'prompt_tokens_details': {'cached_tokens': 10550}, 'total_tokens': 11260} {'predicted_per_second': 66.35805802621269, 'prompt_per_second': 90.38206994263231}
+[2026-12-12 01:29:36] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:29:36] session A run 2: v072
+v072 A 2 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 62.044356585958816, 'prompt_per_second': 1151.761314405256}
+v072 A 2 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 63.610561778938056, 'prompt_per_second': 1076.8673555034738}
+v072 A 2 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 63.242811858895756, 'prompt_per_second': 818.5535310770346}
+v072 A 2 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10044, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 10944} {'predicted_per_second': 62.41032719494711, 'prompt_per_second': 966.0217181069518}
+v072 A 2 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10988, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 11888} {'predicted_per_second': 60.34827027005026, 'prompt_per_second': 889.3729007402866}
+v072 A 2 6 {'completion_tokens': 614, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 11103, 'prompt_tokens_details': {'cached_tokens': 10936}, 'total_tokens': 11717} {'predicted_per_second': 61.595812471890014, 'prompt_per_second': 206.6252978899598}
+[2026-12-12 01:31:34] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:31:34] session B run 2: lru
+lru B 2 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.81531837684804, 'prompt_per_second': 1149.5469142193406}
+lru B 2 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 66.95279514008406, 'prompt_per_second': 1197.8716671162028}
+lru B 2 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 66.95232296812681, 'prompt_per_second': 879.1255230833209}
+lru B 2 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8831, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9731} {'predicted_per_second': 66.05718394261422, 'prompt_per_second': 873.5439562089122}
+lru B 2 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9266, 'prompt_tokens_details': {'cached_tokens': 8794}, 'total_tokens': 10166} {'predicted_per_second': 67.57840446486013, 'prompt_per_second': 490.51309228286766}
+lru B 2 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9986, 'prompt_tokens_details': {'cached_tokens': 9235}, 'total_tokens': 10886} {'predicted_per_second': 65.75141092299843, 'prompt_per_second': 583.1777674930034}
+[2026-12-12 01:33:27] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:33:27] session B run 2: v072
+v072 B 2 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 62.29105762450228, 'prompt_per_second': 1156.2751778344316}
+v072 B 2 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 62.890825865764015, 'prompt_per_second': 1079.329042294195}
+v072 B 2 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 64.13190490583847, 'prompt_per_second': 825.5326790569686}
+v072 B 2 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8387, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9287} {'predicted_per_second': 35.41856250261581, 'prompt_per_second': 781.2752776633355}
+v072 B 2 5 {'completion_tokens': 882, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 9029, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 9911} {'predicted_per_second': 42.7235536952069, 'prompt_per_second': 530.3739456572138}
+v072 B 2 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9802, 'prompt_tokens_details': {'cached_tokens': 8998}, 'total_tokens': 10702} {'predicted_per_second': 47.793433974480834, 'prompt_per_second': 614.7091175812388}
+[2026-12-12 01:35:49] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:35:49] session A run 3: v072
+v072 A 3 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 62.58913649259464, 'prompt_per_second': 1156.818844578978}
+v072 A 3 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 61.13420663321086, 'prompt_per_second': 1080.5032461954268}
+v072 A 3 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 62.74638107284139, 'prompt_per_second': 823.0093076726836}
+v072 A 3 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10044, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 10944} {'predicted_per_second': 62.488285616179105, 'prompt_per_second': 954.4439078984747}
+v072 A 3 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10100, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 11000} {'predicted_per_second': 62.48357549791842, 'prompt_per_second': 794.8147918030343}
+v072 A 3 6 {'completion_tokens': 704, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 10135, 'prompt_tokens_details': {'cached_tokens': 10048}, 'total_tokens': 10839} {'predicted_per_second': 62.48766168249751, 'prompt_per_second': 112.0641285043226}
+[2026-12-12 01:37:48] guard: VRAM used 1318 MiB, other engines: none
+[2026-12-12 01:37:48] session A run 3: lru
+lru A 3 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.4552871660331, 'prompt_per_second': 1151.4633841963944}
+lru A 3 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 66.8250856797836, 'prompt_per_second': 1258.6298592123298}
+lru A 3 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 67.79513578488127, 'prompt_per_second': 823.7193389320819}
+lru A 3 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10044, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 10944} {'predicted_per_second': 64.83005147765407, 'prompt_per_second': 1014.8832868124842}
+lru A 3 5 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10100, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 11000} {'predicted_per_second': 65.07745638167216, 'prompt_per_second': 802.2353669633151}
+lru A 3 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 10203, 'prompt_tokens_details': {'cached_tokens': 10048}, 'total_tokens': 11103} {'predicted_per_second': 65.73312242739274, 'prompt_per_second': 186.88237635289275}
+[2026-12-12 01:39:44] guard: VRAM used 1311 MiB, other engines: none
+[2026-12-12 01:39:44] session B run 3: v072
+v072 B 3 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 63.28800287935098, 'prompt_per_second': 1156.2765090736887}
+v072 B 3 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 63.423802925049415, 'prompt_per_second': 1076.178486265223}
+v072 B 3 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 63.75290710600032, 'prompt_per_second': 816.3354575305979}
+v072 B 3 4 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8387, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9287} {'predicted_per_second': 35.09332793717527, 'prompt_per_second': 761.9940108364722}
+v072 B 3 5 {'completion_tokens': 891, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 8978, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 9869} {'predicted_per_second': 43.1512059761989, 'prompt_per_second': 489.19105870915877}
+v072 B 3 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9760, 'prompt_tokens_details': {'cached_tokens': 8947}, 'total_tokens': 10660} {'predicted_per_second': 48.90500498385472, 'prompt_per_second': 625.5916862327584}
+[2026-12-12 01:42:05] guard: VRAM used 1307 MiB, other engines: none
+[2026-12-12 01:42:05] session B run 3: lru
+lru B 3 1 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6528, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7428} {'predicted_per_second': 66.79909265159584, 'prompt_per_second': 1155.8289758392084}
+lru B 3 2 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 6572, 'prompt_tokens_details': {'cached_tokens': 0}, 'total_tokens': 7472} {'predicted_per_second': 67.2732385629309, 'prompt_per_second': 1216.7302858127582}
+lru B 3 3 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 8346, 'prompt_tokens_details': {'cached_tokens': 6532}, 'total_tokens': 9246} {'predicted_per_second': 67.565121121778, 'prompt_per_second': 862.2328694197278}
+lru B 3 4 {'completion_tokens': 781, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 8387, 'prompt_tokens_details': {'cached_tokens': 6576}, 'total_tokens': 9168} {'predicted_per_second': 66.34045679490261, 'prompt_per_second': 799.5436729208552}
+lru B 3 5 {'completion_tokens': 828, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'stop', 'prompt_tokens': 9134, 'prompt_tokens_details': {'cached_tokens': 8350}, 'total_tokens': 9962} {'predicted_per_second': 68.11112652751437, 'prompt_per_second': 628.6843488951152}
+lru B 3 6 {'completion_tokens': 900, 'inkwell_checkpoints': [], 'inkwell_stop_reason': 'length', 'prompt_tokens': 9881, 'prompt_tokens_details': {'cached_tokens': 9103}, 'total_tokens': 10781} {'predicted_per_second': 66.60323226818262, 'prompt_per_second': 616.2111205830909}
+[2026-12-12 01:43:56] queue done

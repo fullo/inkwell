@@ -1,0 +1,22 @@
+[
+ {
+  "request": 1,
+  "gen_tok_s": 67.03292338790428,
+  "tokens_traced": 200,
+  "pcie_mb_per_token": 14.19835392,
+  "tokens_with_pcie": 162,
+  "experts_in_ram": 515,
+  "changed_vs_load": 338,
+  "host_weight_bytes": 2798779392
+ },
+ {
+  "request": 2,
+  "gen_tok_s": 69.27337048856741,
+  "tokens_traced": 256,
+  "pcie_mb_per_token": 9.587808,
+  "tokens_with_pcie": 178,
+  "experts_in_ram": 515,
+  "changed_vs_load": 365,
+  "host_weight_bytes": 2798779392
+ }
+]

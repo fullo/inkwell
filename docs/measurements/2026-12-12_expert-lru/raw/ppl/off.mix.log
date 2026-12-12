@@ -1,0 +1,11 @@
+kernels compiled in 857.01ms
+weights in RAM (PCIe): 362 least used experts (41 in the looped layers; profile: built-in, prefill weight 4), 1.51 GiB (free VRAM 14.81 GiB, KV+buffers 2.02 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.54 GiB of weights in 8.75s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.56 GiB free of 15.90 GiB
+tokens 32767  ppl 2.7248  mean nll 1.00241  (1237 tok/s)
+ppl per segment: [0k-4k] 5.488 [4k-8k] 3.738 [8k-12k] 3.330 [12k-16k] 1.861 [16k-20k] 1.637 [20k-24k] 4.809 [24k-28k] 1.969 [28k-32k] 1.538 [32k-32k] 13.326
+vs reference: top-1 agreement 0.9727  mean dNLL +0.00151  agreement per segment: 0.9748 0.9775 0.9795 0.9795 0.9905 0.9136 0.9785 0.9875
+VRAM released: 14.81 GiB free

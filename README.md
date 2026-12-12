@@ -595,8 +595,9 @@ chunk) × 4 KB).
 
 Both quantized formats use 32-value groups with an f16 scale. The token-embedding table (one row read per token)
 lives in pinned host memory, and when weights + KV + buffers exceed the VRAM, the least used experts move to pinned
-host memory one by one ([why these](#which-experts-go-to-system-memory)); generation reads them over PCIe, prompt
-reading copies them to VRAM once per layer. `INKWELL_HOST_GB` forces the amount.
+host memory one by one ([why these](#which-experts-go-to-system-memory)); during generation the GPU swaps a picked
+expert in RAM with the least recently used one in VRAM, prompt reading copies them to VRAM once per layer.
+`INKWELL_HOST_GB` forces the amount.
 
 **Disk KV cache.** After every long prompt the server saves its state: the KV rows of the global-attention layers
 (shared) and checkpoints at message boundaries (the sliding-window rings, the 8-bit ring of the mixed KV and the
@@ -904,8 +905,15 @@ therefore adds `INKWELL_EXPERT_PREFILL_WEIGHT` (4 by default, the best of 0, 1 a
 block size. With weight 4, 35 of the experts in RAM are in the looped layers, instead of 101
 ([measurement H2](docs/measurements/2026-12-08_v0.7-hot-experts/results.md)).
 
-**How they are read.** While generating, a token needs only a few experts per layer, so the card reads them directly
-from RAM over PCIe. While reading a prompt it needs almost all of them, many times, so Inkwell copies the experts in
+**How they are read.** While generating, a token needs only a few experts per layer. The VRAM places of the experts
+work as a cache, managed by the GPU inside the CUDA graph: after the router of every layer a small kernel marks the 8
+picked experts as used and, for each one still in RAM, swaps it with the expert in VRAM of the same format and size
+used least recently, in any layer. The expert that leaves takes the RAM place of the one that enters, so RAM and VRAM
+use do not change, and the weights only move: the GPU computes the same numbers (perplexity and needle in a haystack
+measured unchanged). The three passes of the loop then find the expert in VRAM. In precise mode at 64K with 8-bit
+memory, 0.22-0.60% of the picks came from RAM in each turn of a coding session and of one that changes topic, and
+writing ran at 65.6-67.8 tokens/s (median of 3 runs) in every turn of both ([measurement](docs/measurements/2026-12-12_expert-lru/results.md)).
+`INKWELL_NO_EXPERT_LRU=1` keeps the experts where the profile put them at load. While reading a prompt it needs almost all of them, many times, so Inkwell copies the experts in
 RAM of each layer to VRAM once per block, with one bulk transfer (DMA) on a second queue of the card, while the card
 computes the previous layer. Two VRAM buffers of 128 MB take turns: one is read while the other fills. The idea comes
 from llama.cpp, which copies weights kept in RAM to the card before processing a batch of 32 tokens or more

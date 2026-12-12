@@ -1,0 +1,9 @@
+[2mThe user asks in Italian for the recipe of ragù alla bolognese, with quantities for four people and cooking times. Need answer in Italian. Need provide recipe. Ensure no unsafe content. Need include ingredients, quantities, steps, times. Mention classic Bolognese: soffritto (onion, carrot, celery), beef/pork, milk/wine optional, tomato, simmer 2-3 hours. For four people: ~400g meat (300 beef +100 pork), 1 onion, 1 carrot, 1 celery, 2 tbsp olive oil, 400g crushed tomatoes or passata, 100ml milk/wine, salt pepper, nutmeg, parmesan. Cooking: soffritto 8-10 min, brown meat 5-7, add tomatoes simmer 2-3h (or 1.5-2 with pressure). Serve with pasta. Need concise but useful. Mention low heat. No need citations. Ensure quantities for 4. Provide timing.[0m
+Ricetta ragù alla bolognese per 4 persone
+
+Ingredienti:
+- 300 g carne di manzo macinata
+- 100 g carne di maiale macinata (o pancetta/salsiccia magra)
+- 1 cipolla media
+- 1 carota
+- 1 costa di
