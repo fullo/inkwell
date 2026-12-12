@@ -344,8 +344,9 @@ reference CPU del motore CUDA.
 - Niente da installare: né Xcode né strumenti per sviluppatori. I kernel li compila macOS all'avvio di Inkwell.
 - Memoria: sul Mac la parte grafica divide la memoria con il resto del sistema, e macOS gliene lascia usare solo una
   parte (sull'M1 Pro con 16 GB: 12,71 GB, il valore che macOS indica come `recommendedMaxWorkingSetSize`). Con 16 GB
-  entra solo il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB). Il modello veloce (11,7 GB) richiede
-  un Mac con più memoria e **non è ancora stato provato su Mac**; non è stato provato nemmeno il modello preciso.
+  entra solo il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB). Il modello veloce
+  (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11,7 GB) richiede più memoria: è stato misurato su un M5 Pro con 24 GB, dove Metal
+  può usarne 17,76 GiB. Il modello preciso non è stato provato su Mac.
 
 **1. Scaricate il programma.** Scaricate `inkwell-v<versione>-aarch64-apple-darwin.tar.gz` dalle
 [Release](https://github.com/fullo/inkwell/releases) ed estraetelo. L'eseguibile non è firmato da Apple, quindi macOS
@@ -370,7 +371,9 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-Sull'M1 Pro con 16 GB sono 74.752 token. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
+Sull'M5 Pro con 24 GB sono 262.144 token con entrambi i modelli (v0.7.3, KV `mix`); sull'M1 Pro con 16 GB la v0.7.1
+(KV a 16 bit) ne dava 74.752. Su un Mac in cui entra il modello veloce, `./inkwell serve --ctx auto` fa lo stesso per
+quello. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
 
 ```bash
 curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/json' \
@@ -387,6 +390,19 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 La memoria del contesto (cache KV) ha i formati del motore CUDA, con la stessa disposizione: `--kv mix` di
 default, `q8`, `q4`, `f16`.
+
+**Misure su un M5 Pro con 24 GB** (GPU a 20 core, macOS 27.2.1, Inkwell v0.7.3;
+[dati grezzi e comandi](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+
+| cosa | veloce `UD-IQ3_XXS` | ultra-veloce `UD-IQ2_XXS` |
+|---|---|---|
+| lettura del prompt, 2.000 token | 395,3 token/s (v0.7.2: 327,0) | 398,8 token/s (v0.7.2: 329,6) |
+| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 52,3 token/s (v0.7.2: 44,4) | 56,4 token/s (v0.7.2: 47,6) |
+| contesto con `--ctx auto` / `--ctx-ultra-fast auto` | 262.144 token (v0.7.2: 171.008) | 262.144 token |
+| ago nel pagliaio, KV `q8` e `mix` | trovato a 32.543 token (3 profondità) e a 261.918–261.919 token | — |
+| stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0034 | 13 su 13, entro 0,0036 |
+| perplessità di 4.000 token di `docs/storia.md`, a blocchi / un token alla volta, KV f16 | 3,6823 / 3,6841 | 3,8833 / 3,8867 |
+| idem, KV q8 | 3,6875 / 3,6863 | 3,8927 / 3,8917 |
 
 **Misure su un M1 Pro con 16 GB** (GPU a 14 core, macOS 27.2.1, Inkwell v0.7.1, modello ultra-veloce `UD-IQ2_XXS`;
 [dati grezzi e comandi](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):
@@ -727,7 +743,9 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_NO_STAGE_EXPERTS` | niente copia: anche la lettura del prompt legge gli esperti in RAM via PCIe, come la generazione |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
-| `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 512 token (predefinito 512) |
+| `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 2.048 token (se non indicato: il più grande tra 2.048, 1.024 e 512 che entra accanto al contesto, lasciando 1 GiB) |
+| `INKWELL_METAL_GEMV_R`, `INKWELL_METAL_GEMV_TG` | macOS: righe di un prodotto matrice-vettore per simdgroup (1, 2 o 4; 2 se non indicato) e i threadgroup a cui punta (512 se non indicato); `1` e `256` sono i kernel della v0.7.2 |
+| `INKWELL_METAL_FLUSH` | macOS: quando il lavoro di un token parte verso la GPU mentre lo si sta ancora preparando: se non indicato dopo il secondo strato, `1` dopo ogni strato, `0` solo alla fine (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (lento: si aspetta ogni kernel) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
 | altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
@@ -1030,9 +1048,9 @@ sono state provate, adottate o lasciate da parte è in
 - Una richiesta alla volta (le richieste fanno la coda).
 - Solo testo: niente immagini.
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
-  M1 Pro. Gli eseguibili per Linux sono pubblicati, ma su Linux non è stata fatta nessuna misura.
-- Su Mac: la memoria del contesto resta a 16 bit; è stata provata solo la modalità ultra-veloce, su un Mac da 16 GB;
-  su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
+  M1 Pro e su un M5 Pro. Gli eseguibili per Linux sono pubblicati, ma su Linux non è stata fatta nessuna misura.
+- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro (i numeri dell'M1 Pro
+  sono della v0.7.1); su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 
 ## Ringraziamenti

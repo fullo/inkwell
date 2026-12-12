@@ -1,0 +1,3 @@
+# size of the disk cache file of the 12,375-token prompt (ls -l), context 32768
+q8  722624224 bytes
+mix 763854544 bytes

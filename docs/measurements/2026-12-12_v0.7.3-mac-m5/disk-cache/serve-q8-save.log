@@ -1,0 +1,7 @@
+Metal: Apple M5 Pro kernels compiled in 2.22ms
+Metal: model file mapped in 1 view(s) in 578.33µs
+Metal: weights 10.86 GiB (mapped file), engine memory 2.16 GiB (prompt chunk 2048: 1.14 GiB), context 32768, KV Q8
+disk KV cache: <cache dir q8> (0 usable files)
+Fast mode ready in 0.0s (context 32768)
+inkwell listening on http://127.0.0.1:8099  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 12375 tokens, 1 checkpoints, 0.2s

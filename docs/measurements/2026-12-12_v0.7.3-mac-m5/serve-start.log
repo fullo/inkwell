@@ -1,0 +1,37 @@
+== inkwell serve 
+fast context: 204800 tokens, the largest up to 204800 that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.33ms
+Metal: model file mapped in 1 view(s) in 346.25µs
+Metal: weights 10.86 GiB (mapped file), engine memory 3.52 GiB (prompt chunk 2048: 1.14 GiB), context 204800, KV Mix(8192)
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 204800)
+== inkwell serve --ctx auto
+fast context: 262144 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.23ms
+Metal: model file mapped in 1 view(s) in 358.08µs
+Metal: weights 10.86 GiB (mapped file), engine memory 4.01 GiB (prompt chunk 2048: 1.14 GiB), context 262144, KV Mix(8192)
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 262144)
+== inkwell serve --kv q8 --ctx auto
+fast context: 262144 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.23ms
+Metal: model file mapped in 1 view(s) in 364.75µs
+Metal: weights 10.86 GiB (mapped file), engine memory 5.88 GiB (prompt chunk 2048: 1.14 GiB), context 262144, KV Q8
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 262144)
+== inkwell serve --ctx-ultra-fast auto
+ultra_fast context: 262144 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+fast context: 204800 tokens, the largest up to 204800 that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.23ms
+Metal: model file mapped in 1 view(s) in 344.67µs
+Metal: weights 10.86 GiB (mapped file), engine memory 3.52 GiB (prompt chunk 2048: 1.14 GiB), context 204800, KV Mix(8192)
+disk KV cache: kvcache (0 usable files)
+Fast mode ready in 0.0s (context 204800)
+== inkwell serve --mode ultra_fast --ctx-ultra-fast auto
+ultra_fast context: 262144 tokens, the largest that keeps every weight in VRAM (17.76 GiB free)
+fast context: 204800 tokens, the largest up to 204800 that keeps every weight in VRAM (17.76 GiB free)
+Metal: Apple M5 Pro kernels compiled in 2.32ms
+Metal: model file mapped in 1 view(s) in 268.46µs
+Metal: weights 7.90 GiB (mapped file), engine memory 4.01 GiB (prompt chunk 2048: 1.14 GiB), context 262144, KV Mix(8192)
+disk KV cache: kvcache (0 usable files)
+UltraFast mode ready in 0.0s (context 262144)

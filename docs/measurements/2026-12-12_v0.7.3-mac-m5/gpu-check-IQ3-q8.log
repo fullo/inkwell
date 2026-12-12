@@ -1,0 +1,16 @@
+Metal: Apple M5 Pro kernels compiled in 31.91ms
+Metal: model file mapped in 1 view(s) in 662.17µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.69 GiB (prompt chunk 2048: 1.14 GiB), context 4096, KV Q8
+pos   0 tok    371: max|dlogit| 0.0164  KL 0.00000  p_top cpu 0.1560 gpu 0.1560  argmax gpu 220 cpu 220
+pos   1 tok 151451: max|dlogit| 0.3840  KL 0.00033  p_top cpu 0.2856 gpu 0.2822  argmax gpu 149879 cpu 149879
+pos   2 tok 149879: max|dlogit| 0.0281  KL 0.00001  p_top cpu 0.2456 gpu 0.2456  argmax gpu 149876 cpu 149876
+pos   3 tok 151194: max|dlogit| 0.0689  KL 0.00003  p_top cpu 0.4814 gpu 0.4829  argmax gpu 149884 cpu 149884
+pos   4 tok 149884: max|dlogit| 0.9624  KL 0.00238  p_top cpu 0.2207 gpu 0.2205  argmax gpu 152717 cpu 152717
+pos   5 tok 152717: max|dlogit| 0.7951  KL 0.00031  p_top cpu 0.7423 gpu 0.7450  argmax gpu 13 cpu 13
+pos   6 tok     13: max|dlogit| 0.5199  KL 0.00170  p_top cpu 0.1789 gpu 0.1864  argmax gpu 68014 cpu 68014
+pos   7 tok  68014: max|dlogit| 0.3052  KL 0.00080  p_top cpu 0.1445 gpu 0.1442  argmax gpu 32 cpu 371
+pos   8 tok    371: max|dlogit| 0.3367  KL 0.00034  p_top cpu 0.6013 gpu 0.5964  argmax gpu 151451 cpu 151451
+pos   9 tok 151451: max|dlogit| 0.3147  KL 0.00010  p_top cpu 0.8420 gpu 0.8430  argmax gpu 149879 cpu 149879
+pos  10 tok 149879: max|dlogit| 0.7602  KL 0.00074  p_top cpu 0.4614 gpu 0.4673  argmax gpu 151194 cpu 151194
+pos  11 tok 151194: max|dlogit| 0.8040  KL 0.00040  p_top cpu 0.9029 gpu 0.9054  argmax gpu 149884 cpu 149884
+pos  12 tok 149884: max|dlogit| 0.6308  KL 0.00039  p_top cpu 0.8893 gpu 0.8828  argmax gpu 152717 cpu 152717

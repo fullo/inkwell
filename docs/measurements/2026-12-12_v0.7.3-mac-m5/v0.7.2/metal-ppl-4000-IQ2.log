@@ -1,0 +1,34 @@
+Metal: Apple M5 Pro kernels compiled in 29.77ms
+Metal: model file mapped in 1 view(s) in 259.38µs
+Metal: weights 7.90 GiB (mapped file), engine memory 0.66 GiB (prompt chunk 512: 0.29 GiB), context 4064
+docs/storia.md: 4000 tokens, chunk 512
+  in chunks:           ppl 3.8833  (19.3 s)
+  one token at a time: ppl 3.8867  (101.1 s)
+  mean |dNLL| 3.53e-2, top token the same at 3923 of 3999 positions (98.10%)
+  by row inside the chunk (dNLL = chunks - one token):
+    rows    0..  31: n   256  mean dNLL +1.172e-4  mean |dNLL| 3.046e-2  top differs 5
+    rows   32..  63: n   256  mean dNLL -2.868e-3  mean |dNLL| 2.411e-2  top differs 3
+    rows   64..  95: n   256  mean dNLL -1.113e-3  mean |dNLL| 2.802e-2  top differs 3
+    rows   96.. 127: n   256  mean dNLL -4.007e-3  mean |dNLL| 4.297e-2  top differs 4
+    rows  128.. 159: n   256  mean dNLL -3.763e-3  mean |dNLL| 2.736e-2  top differs 3
+    rows  160.. 191: n   256  mean dNLL -1.159e-4  mean |dNLL| 3.375e-2  top differs 7
+    rows  192.. 223: n   256  mean dNLL -4.436e-5  mean |dNLL| 3.697e-2  top differs 7
+    rows  224.. 255: n   256  mean dNLL -6.257e-3  mean |dNLL| 3.984e-2  top differs 7
+    rows  256.. 287: n   256  mean dNLL +7.657e-5  mean |dNLL| 4.353e-2  top differs 7
+    rows  288.. 319: n   256  mean dNLL +6.082e-3  mean |dNLL| 2.600e-2  top differs 5
+    rows  320.. 351: n   256  mean dNLL +2.520e-3  mean |dNLL| 3.478e-2  top differs 6
+    rows  352.. 383: n   256  mean dNLL +4.791e-3  mean |dNLL| 5.134e-2  top differs 2
+    rows  384.. 415: n   255  mean dNLL -3.542e-3  mean |dNLL| 3.926e-2  top differs 4
+    rows  416.. 447: n   224  mean dNLL -3.804e-3  mean |dNLL| 3.630e-2  top differs 3
+    rows  448.. 479: n   224  mean dNLL +1.478e-3  mean |dNLL| 3.614e-2  top differs 5
+    rows  480.. 511: n   224  mean dNLL -4.239e-3  mean |dNLL| 3.457e-2  top differs 5
+    last row of a chunk: n     7  mean dNLL -1.760e-3  mean |dNLL| 3.979e-2  top differs 0
+  by chunk:
+    chunk   0: n   512  mean dNLL -2.778e-3  mean |dNLL| 3.801e-2  top differs 17
+    chunk   1: n   512  mean dNLL -4.572e-4  mean |dNLL| 3.900e-2  top differs 6
+    chunk   2: n   512  mean dNLL -6.769e-3  mean |dNLL| 3.760e-2  top differs 15
+    chunk   3: n   512  mean dNLL +4.515e-3  mean |dNLL| 3.052e-2  top differs 8
+    chunk   4: n   512  mean dNLL -1.855e-3  mean |dNLL| 3.730e-2  top differs 8
+    chunk   5: n   512  mean dNLL +2.038e-4  mean |dNLL| 3.645e-2  top differs 9
+    chunk   6: n   512  mean dNLL -3.946e-3  mean |dNLL| 3.088e-2  top differs 10
+    chunk   7: n   415  mean dNLL +5.130e-3  mean |dNLL| 3.229e-2  top differs 3

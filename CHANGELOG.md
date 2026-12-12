@@ -1,5 +1,53 @@
 # Changelog
 
+## v0.7.3 (2026-12-12)
+
+The Metal engine gets faster and gets the compressed KV cache of the CUDA engine. Measured on a MacBook Pro with an
+M5 Pro (20-core GPU, 24 GB), against v0.7.2 on the same Mac the same morning
+([docs/measurements/2026-12-12_v0.7.3-mac-m5](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+
+- **Writing:** fast model `UD-IQ3_XXS` 44.4 → 52.3 tokens/s, ultra-fast `UD-IQ2_XXS` 47.6 → 56.4.
+- **Prompt reading** at 2,000 tokens: 327.0 → 395.3 and 329.6 → 398.8.
+- **Context** with `--ctx auto`: 171,008 → 262,144 tokens.
+
+The CUDA engine does not change. No other engine was measured.
+
+### Metal engine
+- **Matrix-vector products with 2 rows per simdgroup** (PR #44): each lane reuses its slice of the input for both
+  rows, which keep the same sum order, so the results are the same bits. The threadgroups aimed at go from 256 to
+  512. `INKWELL_METAL_GEMV_R` (1, 2, 4) and `INKWELL_METAL_GEMV_TG` set them.
+- **Depth attention (`mix`) in one pass** over the pool instead of three (PR #44).
+- **Independent work side by side** (PR #45). These are kernels without a barrier between them:
+  - the three loop controllers of a layer;
+  - the three sliding-window input norms;
+  - the messages of every core layer of a pass, computed at once.
+
+  The first part of a token's work goes to the GPU while the rest is still being encoded (`INKWELL_METAL_FLUSH`).
+- **Prompt chunk up to 2,048 tokens** when memory allows (PR #46): the largest of 2,048, 1,024 and 512 that fits
+  next to the context, leaving 1 GiB (`INKWELL_METAL_PT`, now 16 to 2,048). The sliding-window rings grow with it.
+- **KV cache q8, q4 and mix** (PR #49), with the CUDA engine's layout, rounding and meaning. `--kv` is no longer
+  replaced by `f16` on a Mac, and the default is `mix` as on CUDA.
+  - The disk cache and the checkpoints save the compressed formats too.
+  - With f16 the results are the same bits as v0.7.2, and its disk-cache files still load.
+  - Perplexity of 4,000 tokens with q8: 3.6875 against 3.6823 in f16 (IQ3, prompt in chunks).
+  - Needle in a haystack found at 32K and at 262K tokens with q8 and with mix.
+  - Disk cache: a 12,375-token prompt is resumed in 0.09 s.
+- Every change above was checked against v0.7.2: per-position log-probabilities identical (f16), `metal-test`,
+  `gpu-check` (13 of 13) and `cargo test`. `metal-test` checks the compressed KV rows against the CPU (0 values
+  differ).
+
+### serve
+- **On a Mac, without `--ctx`, the fast context is the largest one up to 204,800 tokens that fits** (PR #47). Before,
+  it was 204,800 whatever the memory: on the 24 GB M5 Pro with f16 that took 17.64 of the 17.76 GiB Metal may use.
+  With mix, v0.7.3 keeps 204,800 tokens in 3.52 GiB.
+- A `--ctx` that does not fit on a Mac now prints a line that says so.
+
+### Documentation
+- README EN/IT, macOS section:
+  - the M5 Pro measurements;
+  - what still differs from the CUDA engine;
+  - the new `INKWELL_METAL_*` variables.
+
 ## v0.7.2 (2026-12-11)
 
 Small fixes found by trying the v0.7.1 Mac release as a user would. The engine does not change: the measurements in
