@@ -29,7 +29,7 @@ for m in IQ2 IQ3; do
   # perplexity of 4,000 tokens of docs/storia.md, in chunks and one token at a time, with each KV format
   for kv in f16 q8 q4 mix:2048; do
     L metal-ppl $m $kv
-    INKWELL_KV=$kv $C $B metal-ppl --model $M --file docs/storia.md --tokens 4000 > $D/metal-ppl-4000-$m-$kv.log 2>&1
+    INKWELL_KV=$kv $C $B metal-ppl --model $M --file docs/storia.md --tokens 4000 > $D/metal-ppl-4000-$m-$(echo $kv | tr -d :).log 2>&1
   done
 done
 
