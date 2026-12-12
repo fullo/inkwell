@@ -17,6 +17,8 @@ ogni capitolo finisce con qualche domanda, e le risposte sono nascoste in blocch
   generazione circa 1,35 volte più veloce a 128K token;
 - come la 0.6 ha superato llama.cpp anche nella lettura del prompt, quali modifiche non hanno funzionato e perché
   due obiettivi sono stati mancati;
+- come la 0.7.4 sposta gli esperti tra la RAM e la scheda mentre il modello scrive, e perché da allora la velocità
+  di scrittura non dipende più dall'argomento;
 - come si verifica che un motore più veloce non sia diventato peggiore.
 
 **Cosa serve sapere prima:** che cos'è uno strato (*layer*) di una rete neurale, cioè dei pesi moltiplicati per dei
@@ -802,7 +804,8 @@ benchmark: il repository è privato e altri non possono ripeterlo. Il racconto c
 
 - **Un profilo per ogni compito.** La misura F ha mostrato che un profilo unico, costruito su almeno 16 richieste di
   codice e di testo, funziona quasi come quello dello stesso compito (1,01% contro 0,55% delle scelte sugli esperti in
-  RAM). Non serve.
+  RAM). Non serve. Dalla 0.7.4 il profilo decide solo la disposizione di partenza: durante la scrittura gli
+  esperti si spostano da soli ([capitolo 11](#11-la-074-gli-esperti-si-spostano-mentre-il-modello-scrive)).
 - **Il file ibrido** (alcuni layer a 3 bit, così tutto sta nella scheda): più veloce (1.447 token/s in lettura, 66,8
   in generazione), ma cambia i pesi e peggiora la qualità oltre il limite fissato prima della misura (ΔNLL +0,0039
   contro +0,0035, misura G).
@@ -840,7 +843,7 @@ uso, e come lo verifichi?</summary>
 
 Quello della prova più simile al tuo lavoro. Si verifica guardando nella console quale parte delle scelte cade sugli
 esperti in RAM con le tue richieste: nelle misure era l'1-2% per le richieste in chat e il 3,5-6,5% per il codice
-sorgente grezzo.
+sorgente grezzo. Questo vale per la 0.7: dalla 0.7.4 la scrittura dipende molto meno dal testo (domanda 11.4).
 </details>
 
 ## 9. Come si controlla che "più veloce" non voglia dire "peggiore"
@@ -1112,6 +1115,20 @@ Abbiamo misurato quanto costa lo scambio
 circa 0,1 ms per token, meno dell'1%. È il massimo che l'alternativa potrebbe far risparmiare, quindi non l'abbiamo
 costruita.
 
+### Il conto semplice
+
+Uno scambio costa più di una lettura diretta dalla RAM: circa il 20% in più per ogni byte (11,2 GB/s contro 13,5,
+calcolati dalle rette della [misura](measurements/2026-12-12_expert-lru/results.md#copy-before-the-gemv-or-read-from-ram-now-and-copy-for-the-next-token)). Ma lo si paga una volta: dopo,
+l'esperto viene letto dalla VRAM, circa trenta volte più veloce del bus. La 0.7 invece attraversava il bus ogni volta
+che sceglieva un esperto rimasto in RAM.
+
+Sulle 36 risposte delle sessioni con la cache il tempo per token segue una retta (`scripts/fit_lru.py`, r = 0,82):
+
+> **ms per token = 14,34 + 0,0892 × MB portati dalla RAM**
+
+Con la cache arrivano dalla RAM da 3,8 a 10,4 MB per token. Con 7 MB: 14,34 + 0,62 ≈ 15,0 ms, cioè circa 67 token/s
+(calcolato); nelle sessioni la scrittura misurata va da 66 a 68 token/s.
+
 ### Cosa abbiamo misurato
 
 Contro la 0.7.2, modalità precisa, scrittura in token al secondo, mediana di 3 prove
@@ -1141,6 +1158,18 @@ Le misure della versione pubblicata, contro la 0.7.0 del README precedente e con
 - a 32K di codice sorgente Inkwell scrive a 59,8 token/s, la build di llama.cpp di Unsloth a 53,7 e quella ufficiale
   a 50,9; ma la build di Unsloth legge il prompt più in fretta, 1.407 token/s contro 1.268.
 
+### Cosa cambia per chi usa Inkwell da un harness
+
+La domanda 8.4 chiedeva quale prova descrive il proprio uso, perché nella 0.7 la scrittura dipendeva molto dalle
+richieste. Con la 0.7.4 dipende poco dal testo. Il guadagno resta diverso da un uso all'altro: è piccolo (+7%) in una
+sessione che resta su testi simili a quelli del profilo, ed è grande quando il testo se ne allontana, perché cambia
+argomento (+33% nella sessione B) o perché il materiale è un altro (+32% sui 32K token di sorgenti di llama.cpp, che
+non sono tra le richieste del profilo).
+
+La lettura del prompt non cambia. In un harness ogni giro porta migliaia di token nuovi da leggere (capitolo 8), e
+quella lettura usa la disposizione che la cache ha raggiunto in quel momento, con la copia in blocco della 0.7. Per
+chi lavora da un agente, quindi, il guadagno della 0.7.4 è nella scrittura.
+
 ### Cosa non abbiamo fatto, e perché
 
 - **Calcolare sul processore una parte degli esperti mancanti**, come Unsloth ha aggiunto alla sua build di
@@ -1151,6 +1180,10 @@ Le misure della versione pubblicata, contro la 0.7.0 del README precedente e con
   layer, quindi non c'è un gruppo "recente" da tenere; resta la copia in blocco della 0.7.
 - **Linux:** misurato solo con la versione pubblicata, sotto WSL sullo stesso PC: legge il prompt dal 4 al 6% e scrive
   dall'1 al 2% più lentamente che su Windows ([misura](measurements/2026-12-12_v0.7.4-release/results.md#windows-against-linux)).
+- **Un profilo costruito su altre richieste.** La disposizione di partenza viene ancora dalle 48 richieste del
+  capitolo 8, e le 36 pubbliche sono prese dai sorgenti e dalla documentazione di Inkwell e di Inkpen. Conta soprattutto
+  per il primo prompt, letto prima che la cache abbia spostato qualcosa. La lettura del prompt con richieste lontane da
+  quelle (altri linguaggi, testi non tecnici) non è stata misurata.
 
 <details><summary><b>Domanda 11.1</b> La cache sposta gli esperti tra RAM e VRAM mentre il modello scrive. Perché la
 qualità non cambia?</summary>
@@ -1174,6 +1207,15 @@ stesso layer dell'esperto che entra?</summary>
 Perché ogni layer ha esperti più o meno usati in quella conversazione: un posto per layer lascerebbe nella scheda
 esperti che nessuno sceglie da tempo solo perché stanno nel layer "giusto". L'unico vincolo è che i due esperti
 abbiano lo stesso formato e la stessa dimensione, così lo scambio avviene sul posto.
+</details>
+
+<details><summary><b>Domanda 11.4</b> Nella sessione A la cache dà +7%, nella B +33%. Quale numero descrive il tuo uso,
+e come lo verifichi?</summary>
+
+Dipende da quanto i tuoi testi sono lontani dalle 48 richieste del profilo. Lo si verifica nel log del server, che per
+ogni richiesta dice quanti esperti la cache ha portato dalla RAM, o nella console, che mostra i MB per token
+attraverso il bus. Nelle sessioni di prova con la cache dalla RAM arrivava dallo 0,22 allo 0,60% delle scelte, da 3,8 a
+10,4 MB per token.
 </details>
 
 ## Prova tu
@@ -1230,6 +1272,8 @@ abbiano lo stesso formato e la stessa dimensione, così lo scambio avviene sul p
 - **Stesso token top-1**: quanto spesso il modello compresso sceglierebbe lo stesso token successivo del riferimento.
 - **NVFP4**: un formato in virgola mobile a 4 bit con una scala ogni 16 valori, il formato in cui sono stati pubblicati
   gli esperti del modello.
+- **Cache LRU** (*least recently used*, "usato meno di recente"): una memoria piccola che, quando deve fare posto,
+  toglie l'elemento usato meno di recente. Nella 0.7.4 le sue caselle sono i posti degli esperti nella VRAM.
 
 ## Appendice: la pagina dei benchmark prima della 0.6
 
