@@ -225,6 +225,18 @@ fn gemv_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
     Ok(())
 }
 
+/// f32 rounded to the nearest half (ties to even), as the GPU converts it: 10 mantissa bits for normal values,
+/// steps of 2^-24 below 2^-14 (subnormal halves). The test values stay far below the half range.
+fn round_half(v: f32) -> f32 {
+    let a = v.abs();
+    if a < 2f32.powi(-14) {
+        return (v * 2f32.powi(24)).round_ties_even() / 2f32.powi(24);
+    }
+    let e = ((a.to_bits() >> 23) & 255) as i32 - 127;
+    let q = 2f32.powi(e - 10);
+    (v / q).round_ties_even() * q
+}
+
 /// 7. GEMM of every weight type (the prompt kernels): 40 activation rows (one whole tile of 32 and a partial
 /// one) times the first rows of one tensor per type, against the CPU dequantization.
 pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
@@ -247,35 +259,46 @@ pub fn gemm_checks(dev: &Dev, g: &'static Gguf, w: &Weights) -> Result<()> {
         let (xb, xa) = dev.alloc(4 * n * cols)?;
         let (yb, ya) = dev.alloc(4 * n * rows)?;
         write_f32(&xb, &x);
-        let name = gemv_name(t.ty).unwrap().replacen("gemv_", "gemm_", 1);
-        dev.run(
-            &name,
-            (rows.div_ceil(64) as u32, n.div_ceil(32) as u32, 1),
-            128,
-            0,
-            &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0), A::P(0)],
-        )?;
-        let y = read_f32(&yb, n * rows);
-        let data = g.data(t);
-        let mut row = vec![0f32; cols];
-        let (mut worst, mut scale) = (0f32, 0f32);
-        for k in 0..rows {
-            crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
-            for a in 0..n {
-                let c: f64 = row.iter().zip(&x[a * cols..(a + 1) * cols]).map(|(p, q)| (*p as f64) * (*q as f64)).sum();
-                worst = worst.max((y[a * rows + k] - c as f32).abs());
-                scale = scale.max((c as f32).abs());
+        // gemm_ (f32), then on the Metal 4 matrix units gemmt_ (half operands, f32 sums), whose reference rounds
+        // both operands to half first
+        let kinds: &[&str] = if dev.has_tensor() { &["gemm_", "gemmt_", "gemmt_half_"] } else { &["gemm_"] };
+        for &kind in kinds {
+            let half = kind == "gemmt_half_";
+            let name = if half { gemv_name(t.ty).unwrap().replacen("gemv_", "gemmt_", 1) + "_half" } else { gemv_name(t.ty).unwrap().replacen("gemv_", kind, 1) };
+            dev.run(
+                &name,
+                (rows.div_ceil(64) as u32, n.div_ceil(32) as u32, 1),
+                128,
+                0,
+                &[A::P(w.addr(t)), A::L(0), A::I(rb as i32), A::I(rows as i32), A::I(cols as i32), A::P(xa), A::I(1), A::P(ya), A::I(n as i32), A::P(0), A::P(0), A::P(0)],
+            )?;
+            let y = read_f32(&yb, n * rows);
+            let data = g.data(t);
+            let mut row = vec![0f32; cols];
+            let xr: Vec<f32> = if half { x.iter().map(|&v| round_half(v)).collect() } else { x.clone() };
+            let (mut worst, mut scale) = (0f32, 0f32);
+            for k in 0..rows {
+                crate::quant::dequant(t.ty, &data[k * rb..(k + 1) * rb], &mut row);
+                if half {
+                    row.iter_mut().for_each(|v| *v = round_half(*v));
+                }
+                for a in 0..n {
+                    let c: f64 = row.iter().zip(&xr[a * cols..(a + 1) * cols]).map(|(p, q)| (*p as f64) * (*q as f64)).sum();
+                    worst = worst.max((y[a * rows + k] - c as f32).abs());
+                    scale = scale.max((c as f32).abs());
+                }
             }
-        }
-        let rel = worst / scale.max(1e-6);
-        let ok = rel < 1e-4;
-        println!(
-            "   {ty:>8} {:<34} {n} x {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output){}",
-            t.name,
-            if ok { "" } else { "  <-- WRONG" }
-        );
-        if !ok {
-            failed.push(ty);
+            let rel = worst / scale.max(1e-6);
+            let ok = rel < 1e-4;
+            println!(
+                "   {:>6} {ty:>8} {:<34} {n} x {rows} rows x {cols}: largest difference {worst:.2e} ({rel:.2e} of the largest output){}",
+                kind.trim_end_matches('_'),
+                t.name,
+                if ok { "" } else { "  <-- WRONG" }
+            );
+            if !ok {
+                failed.push(format!("{kind}{ty}"));
+            }
         }
     }
     if !failed.is_empty() {
