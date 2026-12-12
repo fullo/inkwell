@@ -253,7 +253,7 @@ impl Engine {
                 _ => "",
             };
             if grouped && !staged.is_empty() && !env_flag("INKWELL_NO_GEMVTS") {
-                let rpc: usize = std::env::var("INKWELL_GEMVTS_RPC").ok().and_then(|v| v.parse().ok()).unwrap_or(4);
+                let rpc: usize = std::env::var("INKWELL_GEMVTS_RPC").ok().and_then(|v| v.parse().ok()).unwrap_or(8);
                 let snm = std::env::var("INKWELL_GEMVT_GNM").ok().and_then(|v| v.parse::<usize>().ok()).filter(|m| [1, 2, 4].contains(m)).unwrap_or(2);
                 return self.launch3s(
                     &format!("{staged}_{snm}"),

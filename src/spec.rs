@@ -41,11 +41,17 @@ impl Lookup {
         }
     }
 
-    /// Drafted continuation of the longest recent n-gram match (longest n first).
+    /// Drafted continuation of the longest recent n-gram match (longest n first). Matches shorter than
+    /// INKWELL_SPEC_MIN_NGRAM tokens (2..=4, default 2) are not used: a short match proposes more drafts that the
+    /// model rejects, and a rejected verification costs several decode steps.
     pub fn draft(&self) -> Vec<u32> {
         let n = self.hist.len();
+        let min_g: usize = std::env::var("INKWELL_SPEC_MIN_NGRAM").ok().and_then(|v| v.parse().ok()).unwrap_or(2).clamp(2, 4);
         for k in (0..3).rev() {
             let g = k + 2;
+            if g < min_g {
+                continue;
+            }
             if n < g {
                 continue;
             }
@@ -84,6 +90,8 @@ pub fn decode(
     let mut st = SpecStats { steps: 0, verifies: 0, drafted: 0, accepted: 0 };
     let mut cur = first;
     let mut n = 0;
+    let adapt = std::env::var("INKWELL_SPEC_ADAPT").map_or(true, |v| v != "0");
+    let mut cur_k = max_draft.min(std::env::var("INKWELL_SPEC_K0").ok().and_then(|v| v.parse().ok()).unwrap_or(3)).max(1);
     loop {
         n += 1;
         let go = emit(cur);
@@ -94,7 +102,12 @@ pub fn decode(
             break;
         }
         let room = eng.max_ctx.saturating_sub(eng.pos()? + 17);
-        let drafts = if max_draft > 0 && room > 0 { lk.draft() } else { Vec::new() };
+        let mut drafts = if max_draft > 0 && room > 0 { lk.draft() } else { Vec::new() };
+        // adaptive length (INKWELL_SPEC_ADAPT=0 turns it off): one more draft after a fully accepted verification,
+        // back to the accepted length + 1 after a rejection, between 1 and max_draft
+        if adapt {
+            drafts.truncate(cur_k);
+        }
         if drafts.is_empty() {
             eng.step_next()?;
             cur = eng.next_token()?;
@@ -106,6 +119,7 @@ pub fn decode(
         st.verifies += 1;
         st.drafted += k;
         st.accepted += acc.len() - 1;
+        cur_k = if acc.len() - 1 == k { (k + 1).min(max_draft) } else { (acc.len()).clamp(1, max_draft) };
         let (accepted, next) = acc.split_at(acc.len() - 1);
         let mut stop = false;
         for &t in accepted {
