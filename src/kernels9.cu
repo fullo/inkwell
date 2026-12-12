@@ -182,7 +182,12 @@ extern "C" __global__ void lsamp3(const float* logits, int n, const float* temp_
 __device__ __forceinline__ u32 pack_h2(float a, float b) { return (u32)f2h(a) | ((u32)f2h(b) << 16); }
 
 // key splits of one attn_tc_b launch: one per 8K keys of the last query, at most maxs (the grid's z size)
-__device__ __forceinline__ int attn_tc_splits(int p0, int T, int maxs) { return max(1, min(maxs, (p0 + T + 8191) / 8192)); }
+// With a few query rows (T <= 16, verification of drafted tokens) one split per 512 keys, so that the launch
+// fills the GPU; splits past the keys of a sliding window stay empty and the merge gives them no weight.
+__device__ __forceinline__ int attn_tc_splits(int p0, int T, int maxs) {
+    if (T <= 16) return max(1, min(maxs, (p0 + T + 511) / 512));
+    return max(1, min(maxs, (p0 + T + 8191) / 8192));
+}
 
 extern "C" __global__ void __launch_bounds__(384, 1) attn_tc_b(
     const float* q, const float* r, const float* sinks, const float* gate, const u16* kcache, const u16* vcache,

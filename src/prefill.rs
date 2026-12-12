@@ -241,7 +241,13 @@ impl Engine {
             let (gz, alist, off) = if grouped { (n.min(self.cfg.n_expert) as u32, p.alist, p.off) } else { (1, 0, 0) };
             // enough CTAs for the small matrices (router, sinks, controller)
             let rpc = (w.rows / 128).clamp(1, 32);
-            let nm = [1usize, 2, 4, 8, 16].into_iter().find(|&m| m >= tokens).unwrap_or(16);
+            // rows per group: dense = the tokens (each weight row read once); experts = 2 by default, because over a
+            // short block most experts are picked by one or two tokens (measured 12/12: 9 tokens use 3.9-4.3 times the
+            // experts of one) and the 16-row kernel is several times slower per expert. INKWELL_GEMVT_GNM /
+            // INKWELL_GEMVT_DNM override (1, 2, 4, 8, 16).
+            let env_nm = |k: &str| std::env::var(k).ok().and_then(|v| v.parse::<usize>().ok()).filter(|m| [1, 2, 4, 8, 16].contains(m));
+            let fit = [1usize, 2, 4, 8, 16].into_iter().find(|&m| m >= tokens).unwrap_or(16);
+            let nm = if grouped { env_nm("INKWELL_GEMVT_GNM").unwrap_or(2).min(fit) } else { env_nm("INKWELL_GEMVT_DNM").unwrap_or(fit).min(fit) };
             let name = format!("{name}_{nm}");
             return self.launch3(
                 &name,
@@ -733,7 +739,9 @@ impl Engine {
         if flash && tc {
             // full layers: up to ATTN_SPLITS key slices (8 kv heads x 8 query tiles x 9 = 576 CTAs = 16 waves of
             // 36 SMs); the kernel picks how many it uses from the position, and attn_tc_merge combines them
-            let zs = if l.swa { 1 } else { std::env::var("INKWELL_ATTN_SPLITS").ok().and_then(|v| v.parse().ok()).unwrap_or(ATTN_SPLITS).clamp(1, ATTN_SPLITS) };
+            // a few query rows (verification of drafted tokens): the key splits also for the sliding-window layers,
+            // otherwise 8 CTAs read the whole window (attn_tc_splits gives one split per 512 keys when T <= 16)
+            let zs = if l.swa && (t > 16 || env_flag("INKWELL_ATTN_SWA_NOSPLIT")) { 1 } else { std::env::var("INKWELL_ATTN_SPLITS").ok().and_then(|v| v.parse().ok()).unwrap_or(ATTN_SPLITS).clamp(1, ATTN_SPLITS) };
             self.launch3(
                 "attn_tc_b",
                 (c.n_head_kv as u32, t.div_ceil(64) as u32, zs as u32),

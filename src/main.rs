@@ -647,6 +647,71 @@ fn main() -> Result<()> {
             }
             Ok(())
         }
+        Some("speccheck") => {
+            // speccheck <model> <file|-> [n] [k]: does the verification pick the same greedy token as a normal decode
+            // step? Plain greedy generation of n tokens, then the same text fed back as drafts of k tokens: at
+            // temperature 0 a draft is accepted only when the verification's argmax equals the token the plain
+            // decode chose, so accepted / drafted is the top-1 agreement of the two paths. Twice, for repeatability.
+            gpu::setup_cuda_path();
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));
+            let tok = tokenizer::Tokenizer::load(g)?;
+            let n: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(600);
+            let k: usize = args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let user = if args[3] == "-" {
+                "Spiega in italiano come funziona il borrow checker di Rust a chi conosce solo Python, con tre esempi di codice commentati.".to_string()
+            } else {
+                let file = std::fs::read_to_string(&args[3])?;
+                format!("Riscrivi questo file sostituendo ogni commento con la sua traduzione in italiano, senza cambiare il codice. Rispondi solo con il file.\n\n{file}")
+            };
+            let ids = tok.encode(&tokenizer::chat_prompt(&[("user".into(), user)], 0.1));
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 16384)?;
+            eng.set_sampling(0.0, 7)?;
+            eng.capture()?;
+            let mut u01 = || 0.5f32;
+            let mut plains: Vec<Vec<u32>> = Vec::new();
+            for run in 0..2 {
+                eng.reset()?;
+                eng.set_sampling_now(0.0, 7)?;
+                eng.prefill(&ids)?;
+                let mut seq = vec![eng.next_token()?];
+                let tp = std::time::Instant::now();
+                while seq.len() < n && *seq.last().unwrap() != tok.eos {
+                    eng.step_next()?;
+                    seq.push(eng.next_token()?);
+                }
+                let step_ms = 1e3 * tp.elapsed().as_secs_f64() / (seq.len() - 1).max(1) as f64;
+                eng.reset()?;
+                eng.set_sampling_now(0.0, 7)?;
+                eng.prefill(&ids)?;
+                let (mut i, mut drafted, mut accepted, mut misses) = (0usize, 0usize, 0usize, 0usize);
+                let mut first_miss = None;
+                let t0 = std::time::Instant::now();
+                let mut verifies = 0usize;
+                while i + 1 < seq.len() {
+                    let d = &seq[i + 1..(i + 1 + k).min(seq.len())];
+                    let acc = eng.spec_verify(seq[i], d, &mut u01)?;
+                    verifies += 1;
+                    let a = acc.len() - 1;
+                    drafted += d.len();
+                    accepted += a;
+                    // the token after the accepted drafts: verification's own pick against the plain one
+                    if a < d.len() {
+                        misses += 1;
+                        first_miss.get_or_insert(i + 1 + a);
+                    }
+                    i += a + 1;
+                }
+                let dt = t0.elapsed().as_secs_f64();
+                println!(
+                    "run {run}: plain {} tokens, {step_ms:.2} ms per step | verify of {k} drafts: {verifies} verifies in {dt:.2}s ({:.1} ms each = {:.2} steps) | accepted {accepted} / {drafted} = {:.2}% top-1 agreement | {misses} disagreements, first at token {:?}",
+                    seq.len(), 1e3 * dt / verifies.max(1) as f64, 1e3 * dt / verifies.max(1) as f64 / step_ms, 100.0 * accepted as f64 / drafted.max(1) as f64, first_miss
+                );
+                plains.push(seq);
+            }
+            let same = plains[0].iter().zip(&plains[1]).take_while(|(a, b)| a == b).count();
+            println!("plain run 0 vs run 1: identical prefix {same} / {}", plains[0].len().min(plains[1].len()));
+            Ok(())
+        }
         Some("unionbench") => {
             // unionbench <model> <file|-> [n]: plain greedy generation with the expert trace on; for windows of T
             // consecutive tokens, how many different experts each layer visit uses (the experts a T-token

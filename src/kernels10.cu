@@ -29,19 +29,22 @@ __device__ void gemvt_impl(const u8* __restrict__ W, long long mat_stride, int r
         cnt = off[e + 1] - base;
     }
     if (cnt <= 0) return;
-    cnt = min(cnt, GT_MAXN);
-    int xr[GT_MAXN], ar[GT_MAXN];
-    #pragma unroll
-    for (int i = 0; i < GT_MAXN; ++i) {
-        int a = i < cnt ? (alist ? alist[base + i] : i) : 0;
-        ar[i] = a;
-        xr[i] = a / x_div;
-    }
     const u8* Wm = expert_w(W, mat_stride, alist ? e : 0);
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
     for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
         const u8* rowp = Wm + (long long)r * row_bytes;
+    // the activation rows in groups of GT_MAXN: a small GT_MAXN keeps few registers when most experts have one or
+    // two tokens; the row is read again from L1 for the next group
+    for (int g0 = 0; g0 < cnt; g0 += GT_MAXN) {
+        const int gc = min(GT_MAXN, cnt - g0);
+        int xr[GT_MAXN], ar[GT_MAXN];
+        #pragma unroll
+        for (int i = 0; i < GT_MAXN; ++i) {
+            int a = i < gc ? (alist ? alist[base + g0 + i] : g0 + i) : 0;
+            ar[i] = a;
+            xr[i] = a / x_div;
+        }
         float acc[GT_MAXN];
         #pragma unroll
         for (int i = 0; i < GT_MAXN; ++i) acc[i] = 0.0f;
@@ -50,25 +53,26 @@ __device__ void gemvt_impl(const u8* __restrict__ W, long long mat_stride, int r
                 float w = T == T_BF16 ? bf2f(((const u16*)rowp)[c]) : ((const float*)rowp)[c];
                 #pragma unroll
                 for (int i = 0; i < GT_MAXN; ++i)
-                    if (i < cnt) acc[i] += w * X[(long long)xr[i] * cols + c];
+                    if (i < gc) acc[i] += w * X[(long long)xr[i] * cols + c];
             }
         } else {
             int U = any_units<T>(cols);
             for (int u = lane; u < U; u += 32) {
                 #pragma unroll
                 for (int i = 0; i < GT_MAXN; ++i)
-                    if (i < cnt)
+                    if (i < gc)
                         acc[i] += any_unit<T>(rowp, u, (const int*)(xq + (long long)xr[i] * cols),
                                               xd + (long long)xr[i] * (cols / 32), xs + (long long)xr[i] * (cols / 32));
             }
         }
         #pragma unroll
         for (int i = 0; i < GT_MAXN; ++i) {
-            if (i < cnt) {
+            if (i < gc) {
                 float v = warp_sum(acc[i]);
                 if (lane == 0) Y[(long long)ar[i] * rows + r] = v;
             }
         }
+    }
     }
 }
 
