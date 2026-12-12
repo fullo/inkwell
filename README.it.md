@@ -379,9 +379,14 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 
 **Cosa cambia rispetto al motore CUDA**
 
-- La memoria del contesto (cache KV) resta a 16 bit: `--kv q8`, `q4` e `mix` sono accettate e sostituite da `f16`,
-  con un messaggio. Quindi un Mac tiene meno token di quanti ne terrebbe la stessa memoria con la compressione.
-- Il prompt si legge a blocchi di 512 token (`INKWELL_METAL_PT` lo cambia, da 16 a 512).
+- Tutti i pesi restano nella memoria che la GPU può usare: non c'è una RAM in cui spostare gli esperti meno usati.
+  Senza `--ctx` il contesto veloce è il più grande, fino a 204.800 token, che ci sta; un `--ctx` che non ci sta parte
+  comunque, con un messaggio.
+- Il prompt si legge a blocchi di 2.048, 1.024 o 512 token, il più grande che ci sta accanto al contesto
+  (`INKWELL_METAL_PT` lo fissa, da 16 a 2048).
+
+La memoria del contesto (cache KV) ha i formati del motore CUDA, con la stessa disposizione: `--kv mix` di
+default, `q8`, `q4`, `f16`.
 
 **Misure su un M1 Pro con 16 GB** (GPU a 14 core, macOS 27.2.1, Inkwell v0.7.1, modello ultra-veloce `UD-IQ2_XXS`;
 [dati grezzi e comandi](docs/measurements/2026-12-11_v0.7.1-mac/results.md)):

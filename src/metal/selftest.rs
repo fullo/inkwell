@@ -144,6 +144,7 @@ pub fn run(g: Option<&'static Gguf>) -> Result<()> {
     } else {
         println!("5. no model given (--model FILE): file mapping not checked");
     }
+    kv_checks(&dev)?;
     let i = dev.info();
     println!("memory allocated on the GPU by this test: {:.2} GB", gb(i.allocated as f64));
     println!("all checks passed in {:.1} s", t0.elapsed().as_secs_f64());
@@ -472,6 +473,145 @@ pub fn gen_check(g: &'static Gguf, n: usize) -> Result<()> {
         for (k, cnt, t) in v.iter().take(30) {
             println!("  {:>6.1}%  {:>7.3} ms/token  {:>5}x/token  {k}", 100.0 * t / total, 1e3 * t / m as f64, cnt / m);
         }
+    }
+    Ok(())
+}
+
+/// f32 to f16 bits, rounding to nearest even (the GPU's `half(f)`).
+fn f32_to_f16(f: f32) -> u16 {
+    let x = f.to_bits();
+    let sign = ((x >> 16) & 0x8000) as u16;
+    let e = ((x >> 23) & 0xff) as i32;
+    let m = x & 0x7f_ffff;
+    if e == 0xff {
+        return sign | 0x7c00 | if m != 0 { 0x200 } else { 0 };
+    }
+    let e16 = e - 127 + 15;
+    if e16 >= 31 {
+        return sign | 0x7c00;
+    }
+    if e16 <= 0 {
+        if e16 < -10 {
+            return sign;
+        }
+        let m = m | 0x80_0000;
+        let shift = (14 - e16) as u32;
+        let half = 1u32 << (shift - 1);
+        let rem = m & ((1u32 << shift) - 1);
+        let mut r = m >> shift;
+        if rem > half || (rem == half && r & 1 == 1) {
+            r += 1;
+        }
+        return sign | r as u16;
+    }
+    let mut r = ((e16 as u32) << 10) | (m >> 13);
+    let rem = m & 0x1fff;
+    if rem > 0x1000 || (rem == 0x1000 && r & 1 == 1) {
+        r += 1;
+    }
+    sign | r as u16
+}
+
+/// One 32-value group of a KV row as kvq.cu stores it and reads it back: `qmax` 127 (8-bit) or 7 (4-bit).
+fn kv_group_cpu(v: &[f32], qmax: f32) -> Vec<f32> {
+    let am = v.iter().fold(0f32, |m, x| m.max(x.abs()));
+    let s = am / qmax;
+    let inv = if s > 0.0 { 1.0 / s } else { 0.0 };
+    let sh = crate::quant::f16_to_f32(f32_to_f16(s));
+    // through an integer, as the kernels: a value that rounds to 0 is +0
+    v.iter().map(|x| ((x * inv).round_ties_even().clamp(-qmax, qmax) as i32) as f32 * sh).collect()
+}
+
+/// 8. The quantized KV of the full-attention layers: random K and V rows stored by kv_store and read by
+/// kv_load4 (the code of qkvr_post, attn_decode, attn_b and attn_mma_b), against the same quantization on the
+/// CPU: an 8-bit row for q8, a 4-bit row for q4, and for mix the 8-bit ring of the latest positions with the
+/// older ones from the 4-bit store. The GPU and the CPU round the same way, so every value must match exactly.
+fn kv_checks(dev: &Dev) -> Result<()> {
+    println!("8. quantized KV cache against the CPU (stored by kv_store, read by kv_load4)");
+    let (nkv, npos) = (8usize, 72usize);
+    let mut r = Rng(0x51_7cc1_b727_220a);
+    // rows of mixed magnitude: a few large values per group, as the keys after the clip
+    let src: Vec<f32> = (0..2 * npos * nkv * 128).map(|i| r.f() * if i % 37 == 0 { 4.0 } else { 0.7 }).collect();
+    for (label, r8, c4, step) in [("q8", npos, 0, npos), ("q4", 0, npos, npos), ("mix (ring of 16)", 16, npos, 16)] {
+        let alloc = |n: usize| -> Result<(Option<super::dev::Buf>, u64)> {
+            if n == 0 {
+                return Ok((None, 0));
+            }
+            let (b, a) = dev.alloc(n)?;
+            Ok((Some(b), a))
+        };
+        let mut keep = Vec::new();
+        let mut addr = Vec::new();
+        for n in [r8 * nkv * 128, r8 * nkv * 128, r8 * nkv * 8, r8 * nkv * 8, c4 * nkv * 64, c4 * nkv * 64, c4 * nkv * 8, c4 * nkv * 8] {
+            let (b, a) = alloc(n)?;
+            keep.push(b);
+            addr.push(a);
+        }
+        let (db, da) = dev.alloc(128)?;
+        {
+            use objc2_metal::MTLBuffer;
+            let mut bytes: Vec<u8> = addr.iter().flat_map(|a| a.to_le_bytes()).collect();
+            for v in [r8 as i32, c4 as i32, nkv as i32, 0] {
+                bytes.extend_from_slice(&v.to_le_bytes());
+            }
+            unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), db.contents().as_ptr() as *mut u8, bytes.len()) };
+        }
+        let (sb, sa) = dev.alloc(4 * src.len())?;
+        let (ob, oa) = dev.alloc(4 * src.len())?;
+        write_f32(&sb, &src);
+        // positions in order, `step` at a time (the ring of mix is overwritten as by the engine)
+        let warps = |n: usize| (2 * n * nkv * 32).div_ceil(256) as u32;
+        let mut p0 = 0;
+        while p0 < npos {
+            let n = step.min(npos - p0);
+            dev.run(
+                "selftest_kv_store",
+                (warps(n), 1, 1),
+                256,
+                0,
+                &[A::P(da), A::P(sa), A::P(oa), A::I(p0 as i32), A::I(n as i32), A::I(nkv as i32), A::I(0), A::I(npos as i32)],
+            )?;
+            p0 += n;
+        }
+        let last = npos - 1;
+        dev.run(
+            "selftest_kv_load",
+            (warps(npos), 1, 1),
+            256,
+            0,
+            &[A::P(da), A::P(sa), A::P(oa), A::I(0), A::I(npos as i32), A::I(nkv as i32), A::I(last as i32), A::I(npos as i32)],
+        )?;
+        let out = read_f32(&ob, src.len());
+        let (mut wrong, mut worst_err, mut scale) = (0usize, 0f32, 0f32);
+        for isv in 0..2 {
+            for pos in 0..npos {
+                let eight = r8 > 0 && last - pos < r8;
+                for h in 0..nkv {
+                    let o = ((isv * npos + pos) * nkv + h) * 128;
+                    for gidx in 0..4 {
+                        let v = &src[o + 32 * gidx..o + 32 * gidx + 32];
+                        let c = kv_group_cpu(v, if eight { 127.0 } else { 7.0 });
+                        for k in 0..32 {
+                            let gpu = out[o + 32 * gidx + k];
+                            if gpu.to_bits() != c[k].to_bits() {
+                                wrong += 1;
+                            }
+                            worst_err = worst_err.max((gpu - v[k]).abs());
+                            scale = scale.max(v[k].abs());
+                        }
+                    }
+                }
+            }
+        }
+        println!(
+            "   {label:<17} {npos} positions x {nkv} heads x 128, K and V: {} values differ from the CPU; largest quantization error {:.3} of the largest value",
+            wrong,
+            worst_err / scale
+        );
+        if wrong > 0 {
+            bail!("quantized KV {label} differs from the CPU");
+        }
+        drop(keep);
     }
     Ok(())
 }

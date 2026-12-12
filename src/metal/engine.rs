@@ -1,10 +1,10 @@
 //! The Metal engine: one token at a time through Inkling-2-Mini, the same order of kernels as the CUDA engine's
-//! first decode path (gpu.rs `layer`, INKWELL_V1), with the KV cache in f16.
+//! first decode path (gpu.rs `layer`, INKWELL_V1).
 //!
 //! Stage 2 of the Mac port: correct first, fast later. The prompt is read one token at a time (no batched
 //! prefill yet), the work of a token is encoded again for every token (no counterpart of the CUDA graph yet),
-//! and the KV cache of the global-attention layers is f16 whatever INKWELL_KV says (the q8/q4/mix kernels come
-//! with stage 4). The weights are the memory-mapped GGUF file itself (unified memory, no copy).
+//! and the KV cache of the global-attention layers follows INKWELL_KV (f16, or q8 / q4 / mix as the CUDA engine
+//! stores them, see KVD in kernels.metal). The weights are the memory-mapped GGUF file itself (unified memory, no copy).
 
 use super::dev::{A, Batch, Buf, Dev};
 use super::{TokenTrace, Weights, gemv_name, kvdisk, source};
@@ -99,6 +99,13 @@ struct GSlot {
     cache_len: usize,
     /// sliding-window layer: its cache is a ring that later tokens overwrite, so a checkpoint keeps all of it
     ring: bool,
+    /// quantized KV of a full-attention layer (INKWELL_KV q8 | q4 | mix): the address of its KVD descriptor
+    /// (kernels.metal), 0 for an f16 cache in kcache/vcache
+    kvd: u64,
+    /// the position-indexed streams (address, bytes per position) and the state captured whole by a checkpoint
+    /// (address, bytes), as the CUDA engine's GSlot (kvdisk.rs)
+    rows: Vec<(u64, usize)>,
+    blobs: Vec<(u64, usize)>,
 }
 
 struct Bufs {
@@ -246,7 +253,31 @@ impl Engine {
         // layout of the KV files of v0.7.1, kept when the chunk is 512 or smaller)
         let ring_of = |pt: usize| pt.max(crate::shared::PT);
         let cache_len_of = |s: usize, pt: usize| if layers_swa[slot_phys(s)] { cfg.n_swa + ring_of(pt) } else { max_ctx };
-        let kv_bytes_of = |pt: usize| -> usize { (0..n_slots).map(|s| 2 * 2 * cache_len_of(s, pt) * kvd + 512).sum() };
+        // the full-attention caches: f16, or quantized as the CUDA engine's (an 8-bit ring of the r8 latest
+        // positions and/or a 4-bit store of every position, f16 scales per 32 values)
+        let kv_mode = crate::shared::KvMode::from_env();
+        let nkv = cfg.n_head_kv;
+        let quant_of = |pt: usize| -> (usize, usize) {
+            match kv_mode {
+                crate::shared::KvMode::F16 => (0, 0),
+                crate::shared::KvMode::Q8 => (max_ctx, 0),
+                crate::shared::KvMode::Q4 => (0, max_ctx),
+                crate::shared::KvMode::Mix(r) => (r.max(pt).min(max_ctx), max_ctx),
+            }
+        };
+        let quant = kvd == nkv * 128 && !matches!(kv_mode, crate::shared::KvMode::F16);
+        let kv_bytes_of = |pt: usize| -> usize {
+            let (r8, c4) = quant_of(pt);
+            (0..n_slots)
+                .map(|s| {
+                    if quant && !layers_swa[slot_phys(s)] {
+                        2 * (r8 * nkv * (128 + 8) + c4 * nkv * (64 + 8)) + 10 * 256
+                    } else {
+                        2 * 2 * cache_len_of(s, pt) * kvd + 512
+                    }
+                })
+                .sum()
+        };
         let hist_per_slot = 3 * (2 * kvd + 2 * d);
         let hist_bytes = 4 * hist_per_slot * n_slots;
         let nh = cfg.n_head * cfg.head_dim;
@@ -365,18 +396,53 @@ impl Engine {
         let hist_all = arena.alloc(hist_bytes)?;
         let snaps = [arena.alloc(hist_bytes)?, arena.alloc(hist_bytes)?];
         let mut slots = Vec::new();
+        let (r8, c4) = quant_of(pt);
         for s in 0..n_slots {
             let hb = hist_all + (4 * hist_per_slot * s) as u64;
             let cl = cache_len(s);
+            let swa = layers_swa[slot_phys(s)];
+            let (mut rows, mut blobs) = (Vec::new(), Vec::new());
+            let (kcache, vcache, kvdesc) = if quant && !swa {
+                let a8 = |n: usize| if r8 > 0 { arena.alloc(n) } else { Ok(0) };
+                let a4 = |n: usize| if c4 > 0 { arena.alloc(n) } else { Ok(0) };
+                let (k8, v8, k8s, v8s) = (a8(r8 * nkv * 128)?, a8(r8 * nkv * 128)?, a8(r8 * nkv * 8)?, a8(r8 * nkv * 8)?);
+                let (k4, v4, k4s, v4s) = (a4(c4 * nkv * 64)?, a4(c4 * nkv * 64)?, a4(c4 * nkv * 8)?, a4(c4 * nkv * 8)?);
+                let desc = arena.alloc(8 * 8 + 16)?;
+                let mut bytes: Vec<u8> = [k8, v8, k8s, v8s, k4, v4, k4s, v4s].iter().flat_map(|a| a.to_le_bytes()).collect();
+                for v in [r8 as i32, c4 as i32, nkv as i32, 0] {
+                    bytes.extend_from_slice(&v.to_le_bytes());
+                }
+                unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), arena.host(desc), bytes.len()) };
+                if c4 > 0 {
+                    rows.extend([(k4, nkv * 64), (v4, nkv * 64), (k4s, nkv * 8), (v4s, nkv * 8)]);
+                }
+                if r8 >= max_ctx {
+                    rows.extend([(k8, nkv * 128), (v8, nkv * 128), (k8s, nkv * 8), (v8s, nkv * 8)]);
+                } else if r8 > 0 {
+                    blobs.extend([(k8, r8 * nkv * 128), (v8, r8 * nkv * 128), (k8s, r8 * nkv * 8), (v8s, r8 * nkv * 8)]);
+                }
+                (0, 0, desc)
+            } else {
+                let (kc, vc) = (arena.alloc(2 * cl * kvd)?, arena.alloc(2 * cl * kvd)?);
+                if swa {
+                    blobs.extend([(kc, 2 * cl * kvd), (vc, 2 * cl * kvd)]);
+                } else {
+                    rows.extend([(kc, 2 * kvd), (vc, 2 * kvd)]);
+                }
+                (kc, vc, 0)
+            };
             slots.push(GSlot {
                 hist_k: hb,
                 hist_v: hb + (4 * 3 * kvd) as u64,
                 hist_attn: hb + (4 * 6 * kvd) as u64,
                 hist_ffn: hb + (4 * (6 * kvd + 3 * d)) as u64,
-                kcache: arena.alloc(2 * cl * kvd)?,
-                vcache: arena.alloc(2 * cl * kvd)?,
+                kcache,
+                vcache,
                 cache_len: cl,
-                ring: layers_swa[slot_phys(s)],
+                ring: swa,
+                kvd: kvdesc,
+                rows,
+                blobs,
             });
         }
         let b = Bufs {
@@ -419,19 +485,17 @@ impl Engine {
             pos: arena.alloc(4)?,
             gen_buf: arena.alloc(4 * max_ctx)?,
         };
-        if std::env::var("INKWELL_KV").map(|v| v != "f16").unwrap_or(false) {
-            eprintln!("Metal: the KV cache is f16 in this stage of the port (INKWELL_KV ignored)");
-        }
         // the activations of a prompt chunk, in the same arena: the host side of every buffer (write, read) goes
         // through this one arena
         let pb = PBufs::layout(&cfg, pt, &mut |n| arena.alloc(n))?;
-        let kv_per_tok = 2 * 2 * kvd * (0..n_slots).filter(|&s| !layers_swa[slot_phys(s)]).count();
+        let kv_per_tok: usize = slots.iter().flat_map(|s| s.rows.iter().map(|r| r.1)).sum();
         let file = g.mmap.len();
         eprintln!(
-            "Metal: weights {:.2} GiB (mapped file), engine memory {:.2} GiB (prompt chunk {pt}: {:.2} GiB), context {max_ctx}",
+            "Metal: weights {:.2} GiB (mapped file), engine memory {:.2} GiB (prompt chunk {pt}: {:.2} GiB), context {max_ctx}, KV {}",
             file as f64 / (1u64 << 30) as f64,
             size as f64 / (1u64 << 30) as f64,
-            pbytes as f64 / (1u64 << 30) as f64
+            pbytes as f64 / (1u64 << 30) as f64,
+            if quant { format!("{kv_mode:?}") } else { "F16".into() }
         );
         let mut one_expert = vec![0usize; cfg.n_phys];
         for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
@@ -864,6 +928,7 @@ impl Engine {
                 A::P(s.kcache),
                 A::P(s.vcache),
                 A::I(s.cache_len as i32),
+                A::P(s.kvd),
             ],
         )?;
         let extent = if l.swa { c.n_swa } else { c.rel_extent };
@@ -890,6 +955,7 @@ impl Engine {
                 A::I(if l.swa { c.n_swa as i32 } else { 0 }),
                 A::I(s.cache_len as i32),
                 A::F(1.0 / (c.head_dim as f32).sqrt()),
+                A::P(s.kvd),
             ],
         )?;
         self.mv(&l.wo, b.att, b.ao)?;
@@ -1185,27 +1251,31 @@ impl Engine {
         Ok((nll, arg))
     }
     /// The checkpoints hold the sliding-window rings as they are: a ring sized for a chunk past PT is another
-    /// layout (the signature of v0.7.1 stays for the 512-token ring, so its KV files are still read).
+    /// layout (the signature of v0.7.1 stays for an f16 cache with the 512-token ring, so its KV files are still
+    /// read). A quantized cache names its streams as the CUDA engine does (bytes per position of every stream,
+    /// bytes of the checkpointed state).
     pub fn kv_signature(&self, model_id: &str) -> String {
-        if self.ring_pt == crate::shared::PT {
+        if self.slots.iter().any(|s| s.kvd != 0) {
+            let rows: Vec<String> =
+                self.slots.iter().map(|s| s.rows.iter().map(|r| r.1.to_string()).collect::<Vec<_>>().join(".")).collect();
+            let blobs: usize = self.slots.iter().flat_map(|s| s.blobs.iter().map(|b| b.1)).sum();
+            format!("{model_id}|metal|{}|{}|{}", rows.join(","), blobs, self.hist_bytes)
+        } else if self.ring_pt == crate::shared::PT {
             format!("{model_id}|metal-f16")
         } else {
             format!("{model_id}|metal-f16|ring{}", self.ring_pt)
         }
     }
-    /// The part of the state that is not one KV row per position: the rings of the sliding-window layers and the
-    /// convolution histories (the same content as the CUDA checkpoint, in this engine's own layout).
+    /// The part of the state that is not one KV row per position: the rings of the sliding-window layers, the
+    /// 8-bit ring of the mixed KV and the convolution histories (the same content as the CUDA checkpoint, in this
+    /// engine's own layout).
     pub fn capture_ckpt(&self) -> Result<Vec<u8>> {
         self.sync()?;
-        let kvd = self.cfg.n_head_kv * self.cfg.head_dim;
         let mut out = Vec::new();
-        for s in self.slots.iter().filter(|s| s.ring) {
-            for p in [s.kcache, s.vcache] {
-                let n = 2 * s.cache_len * kvd;
-                let start = out.len();
-                out.resize(start + n, 0u8);
-                unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
-            }
+        for &(p, n) in self.slots.iter().flat_map(|s| s.blobs.iter()) {
+            let start = out.len();
+            out.resize(start + n, 0u8);
+            unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
         }
         let start = out.len();
         out.resize(start + self.hist_bytes, 0u8);
@@ -1218,18 +1288,14 @@ impl Engine {
     }
     fn restore_ckpt(&self, data: &[u8]) -> Result<()> {
         self.sync()?;
-        let kvd = self.cfg.n_head_kv * self.cfg.head_dim;
-        let ring: usize = self.slots.iter().filter(|s| s.ring).map(|s| 4 * s.cache_len * kvd).sum();
-        if data.len() != ring + self.hist_bytes {
-            bail!("checkpoint of {} bytes, this engine expects {}", data.len(), ring + self.hist_bytes);
+        let blobs: usize = self.slots.iter().flat_map(|s| s.blobs.iter().map(|b| b.1)).sum();
+        if data.len() != blobs + self.hist_bytes {
+            bail!("checkpoint of {} bytes, this engine expects {}", data.len(), blobs + self.hist_bytes);
         }
         let mut o = 0;
-        for s in self.slots.iter().filter(|s| s.ring) {
-            for p in [s.kcache, s.vcache] {
-                let n = 2 * s.cache_len * kvd;
-                unsafe { std::ptr::copy_nonoverlapping(data[o..].as_ptr(), self.arena.host(p), n) };
-                o += n;
-            }
+        for &(p, n) in self.slots.iter().flat_map(|s| s.blobs.iter()) {
+            unsafe { std::ptr::copy_nonoverlapping(data[o..].as_ptr(), self.arena.host(p), n) };
+            o += n;
         }
         unsafe { std::ptr::copy_nonoverlapping(data[o..].as_ptr(), self.arena.host(self.hist_all), self.hist_bytes) };
         Ok(())
@@ -1239,40 +1305,35 @@ impl Engine {
         self.restore_ckpt(data)?;
         self.set_pos(pos)
     }
-    /// The rows [0, lmax) of every global-attention cache, K then V, slot after slot.
+    /// The rows [0, lmax) of every position-indexed stream (f16: K then V of every global-attention cache),
+    /// stream after stream.
     pub fn dump_rows(&self, lmax: usize) -> Result<Vec<u8>> {
         self.sync()?;
-        let rb = 2 * self.cfg.n_head_kv * self.cfg.head_dim;
         let mut out = Vec::new();
-        for s in self.slots.iter().filter(|s| !s.ring) {
-            for p in [s.kcache, s.vcache] {
-                let n = rb * lmax.min(s.cache_len);
-                let start = out.len();
-                out.resize(start + rb * lmax, 0u8);
-                unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
-            }
+        for &(p, rb) in self.slots.iter().flat_map(|s| s.rows.iter()) {
+            let n = rb * lmax.min(self.max_ctx);
+            let start = out.len();
+            out.resize(start + rb * lmax, 0u8);
+            unsafe { std::ptr::copy_nonoverlapping(self.arena.host(p), out[start..].as_mut_ptr(), n) };
         }
         Ok(out)
     }
-    /// Load the first rows of every global cache and the checkpoint `ckpt` of a file; the engine is then at its
-    /// position.
+    /// Load the first rows of every position-indexed stream and the checkpoint `ckpt` of a file; the engine is
+    /// then at its position.
     pub fn load_entry(&self, e: &kvdisk::Entry, ckpt: usize) -> Result<()> {
         use std::io::{Read, Seek, SeekFrom};
         self.sync()?;
         let (pos, off, len) = e.ckpts[ckpt];
-        let rb = 2 * self.cfg.n_head_kv * self.cfg.head_dim;
+        if pos > self.max_ctx {
+            bail!("saved prompt of {pos} tokens is longer than the context ({})", self.max_ctx);
+        }
         let mut f = std::fs::File::open(&e.path)?;
         let mut stream_off = e.rows_off;
-        for s in self.slots.iter().filter(|s| !s.ring) {
-            if pos > s.cache_len {
-                bail!("saved prompt of {pos} tokens is longer than the context ({})", s.cache_len);
-            }
-            for p in [s.kcache, s.vcache] {
-                f.seek(SeekFrom::Start(stream_off))?;
-                let dst = unsafe { std::slice::from_raw_parts_mut(self.arena.host(p), rb * pos) };
-                f.read_exact(dst)?;
-                stream_off += (rb * e.lmax) as u64;
-            }
+        for &(p, rb) in self.slots.iter().flat_map(|s| s.rows.iter()) {
+            f.seek(SeekFrom::Start(stream_off))?;
+            let dst = unsafe { std::slice::from_raw_parts_mut(self.arena.host(p), rb * pos) };
+            f.read_exact(dst)?;
+            stream_off += (rb * e.lmax) as u64;
         }
         let mut data = vec![0u8; len];
         f.seek(SeekFrom::Start(off))?;

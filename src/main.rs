@@ -103,15 +103,6 @@ fn default_model_ultra() -> String {
         .unwrap_or_else(|| "models/Inkling-2-Mini-UD-IQ2_XXS.gguf".into())
 }
 
-/// The KV storage asked with --kv. The Metal engine has only f16 for now (q8/q4/mix come with stage 4 of the Mac
-/// port), so on macOS every other choice becomes f16, and the context is sized for f16.
-fn kv_flag(asked: String) -> String {
-    if cfg!(target_os = "macos") && asked != "f16" {
-        eprintln!("Metal: KV cache in f16 (--kv {asked} is not available on Mac yet)");
-        return "f16".into();
-    }
-    asked
-}
 
 /// KV bytes per token of the global-attention visits for a --kv value (see the README table)
 fn kv_bytes_per_token(kv: &str) -> usize {
@@ -183,7 +174,7 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
         return Ok(());
     }
     // SAFETY: before any other thread starts
-    unsafe { std::env::set_var("INKWELL_KV", kv_flag(get("kv", "mix"))) };
+    unsafe { std::env::set_var("INKWELL_KV", get("kv", "mix")) };
     gpu::setup_cuda_path();
     let ctx: usize = get("ctx", "32768").parse()?;
     let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, ctx)?;
@@ -283,7 +274,7 @@ fn main() -> Result<()> {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
         // SAFETY: before any other thread starts
-        let kv = kv_flag(get("kv", "mix"));
+        let kv = get("kv", "mix");
         unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
         let open = |p: &PathBuf| -> Result<&'static gguf::Gguf> { Ok(Box::leak(Box::new(gguf::Gguf::open(p)?))) };
