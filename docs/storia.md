@@ -37,9 +37,10 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
    scheda quando non ci stanno tutti, e cosa cambia per chi usa Inkwell da un agente.
 6. Il [capitolo 9](#9-come-si-controlla-che-più-veloce-non-voglia-dire-peggiore) e [Prova tu](#prova-tu): come
    misurare, sul proprio PC.
+7. Il [capitolo 10](#10-la-071073-inkwell-sul-mac): il secondo motore, per i Mac con chip Apple.
 
-Tutti i numeri vengono da misure fatte su una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti
-16 GB, Windows 11, con il file del modello UD-IQ3_XXS quando non è indicato altro. Quando un numero è calcolato a
+Tutti i numeri, tranne quelli del capitolo 10 (misurati su un Mac, come vi è indicato), vengono da misure fatte su
+una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, con il file del modello UD-IQ3_XXS quando non è indicato altro. Quando un numero è calcolato a
 partire dalle misure, e non misurato direttamente, la pagina lo dice.
 
 ## Linea del tempo
@@ -61,6 +62,8 @@ timeline
                         : attenzione con gli interi, nuovo kernel degli esperti, guardia contro i loop
     v0.7.0 (2026-12-10) : in RAM solo gli esperti meno usati, uno per uno
                         : copia in blocco nella scheda durante la lettura del prompt
+    v0.7.1 (2026-12-11) : un secondo motore per i Mac con chip Apple (Metal)
+    v0.7.3 (2026-12-12) : Mac più veloce, KV compressa anche su Metal
 ```
 
 ![La velocità di Inkwell versione per versione, e llama.cpp](history_speed.png)
@@ -869,6 +872,179 @@ non i singoli valori.
 
 Verifica che un'informazione si possa ritrovare, non quanto il modello è sicuro di ogni parola. Una piccola perdita di
 perplessità può lasciare perfetto il test dell'ago.
+</details>
+
+## 10. La 0.7.1–0.7.3: Inkwell sul Mac
+
+Questo capitolo racconta come Inkwell è arrivato sui Mac con chip Apple. Le misure sono in
+[measurements/2026-12-11_v0.7.1-mac](measurements/2026-12-11_v0.7.1-mac/results.md) (la prima versione, su un M1 Pro
+con 16 GB) e in [measurements/2026-12-12_v0.7.3-mac-m5](measurements/2026-12-12_v0.7.3-mac-m5/results.md) (la 0.7.3,
+su un M5 Pro con 24 GB, con la 0.7.2 misurata la stessa mattina sullo stesso Mac). Il percorso, commit per commit, è
+nella storia del branch `mac/metal` (`git log origin/mac/metal`).
+
+### Perché un secondo motore
+
+Il motore di Inkwell è scritto in CUDA per una scheda NVIDIA. Un Mac non ha CUDA: la sua GPU si programma con
+**Metal**, e i kernel si scrivono in **MSL** (Metal Shading Language), un linguaggio simile al C++ come CUDA, ma con
+altre regole.
+
+C'erano due strade: tradurre i kernel CUDA in automatico, oppure scrivere un secondo motore. Abbiamo scelto la seconda,
+con una regola: **il secondo motore offre la stessa interfaccia del primo** (`src/gpu.rs`). Il server, la chat, la
+console e gli strumenti di misura non sanno quale motore c'è sotto. Il motore si sceglie quando si compila: un
+eseguibile per Windows o Linux contiene solo CUDA, uno per macOS solo Metal. Così il motore CUDA non è cambiato di una
+riga, e i suoi numeri sono rimasti validi.
+
+Un paragone: due cucine con la stessa porta verso la sala. I camerieri (il server, la chat) prendono gli ordini e
+portano i piatti nello stesso modo; dentro, ogni cucina ha i suoi fornelli.
+
+### La memoria: una sola, divisa con il sistema
+
+Su un PC la scheda ha la sua memoria (16 GB) e il PC la sua RAM. Su un Mac c'è **una sola memoria**, unificata, che
+il processore e la GPU usano insieme. macOS lascia alla GPU solo una parte, il valore che chiama
+`recommendedMaxWorkingSetSize`: circa 12,7 GB su un M1 Pro con 16 GB, 17,76 GiB su un M5 Pro con 24 GB.
+
+Questo cambia due cose:
+
+- **non c'è una RAM in cui spostare gli esperti meno usati**, come fa la 0.7 sul PC (capitolo 8): tutto il modello e
+  tutta la conversazione devono stare nella parte che macOS lascia alla GPU. Con 16 GB entra solo il modello
+  ultra-veloce (8,5 GB); con 24 GB entra anche quello veloce (11,7 GB);
+- **non serve copiare i pesi**: il file del modello viene mappato in memoria e la GPU lo legge direttamente da lì.
+
+### Le scelte
+
+**I kernel compilati all'avvio.** Sul PC Inkwell compila i suoi kernel CUDA all'avvio con NVRTC, così chi lo usa non
+deve installare il CUDA Toolkit. Sul Mac facciamo lo stesso: il sorgente MSL è dentro l'eseguibile e macOS lo compila
+quando Inkwell parte. Non servono Xcode né altri strumenti. Sull'M5 Pro la compilazione richiede pochi millisecondi
+(2,33 ms nella riga `kernels compiled` di
+[serve-start.log](measurements/2026-12-12_v0.7.3-mac-m5/serve-start.log)).
+
+**Indirizzi come puntatori.** Nel motore CUDA ogni kernel riceve gli indirizzi dei suoi dati come puntatori a 64 bit.
+Metal di solito lavora in un altro modo: si "agganciano" i buffer al kernel uno per uno. Con Metal 3 c'è però
+`gpuAddress`, l'indirizzo a 64 bit di un buffer nella GPU. Il motore Metal passa ai kernel questi indirizzi, nello
+stesso blocco di argomenti del motore CUDA, e dichiara a Metal quali buffer verranno usati (`useResource`). Così la
+logica del motore (dove sta ogni tensore, quale kernel legge cosa) è quasi la stessa sulle due piattaforme.
+
+**Il file mappato, a viste sovrapposte.** Un buffer Metal non può superare una certa dimensione (`maxBufferLength`:
+14,30 GB sull'M5 Pro, in [env.json](measurements/2026-12-12_v0.7.3-mac-m5/env.json)); su Mac con meno memoria è più
+piccolo dei file del modello. Il file viene quindi avvolto in più buffer, senza copia, che si sovrappongono quanto il
+tensore più grande: ogni tensore sta tutto dentro una vista. Sull'M5 Pro il file veloce entra in una vista sola, e
+mapparlo richiede meno di un millisecondo (346 µs in
+[serve-start.log](measurements/2026-12-12_v0.7.3-mac-m5/serve-start.log)).
+
+**Prima i controlli, poi la velocità.** Ogni kernel Metal è nato insieme al suo controllo contro la CPU:
+`inkwell metal-test` prova tutti i kernel, tutti i formati dei pesi e (dalla 0.7.3) la cache KV compressa;
+`gpu-check` confronta un token alla volta con l'implementazione di riferimento su CPU; `metal-prefill` confronta il
+prompt letto a blocchi con lo stesso prompt letto un token alla volta; `metal-ppl` misura la perplessità di entrambe
+le strade. Solo dopo sono venute le ottimizzazioni.
+
+### Quattro lezioni
+
+**1. Un buffer creato a lavoro avviato.** La GPU riceve il lavoro a lotti (*batch*). Nella prima misura della
+perplessità a blocchi le prime righe del primo blocco leggevano logit tutti a zero. La causa: il buffer dei logit
+veniva creato *dentro* il lotto, dopo che il lotto aveva già dichiarato i buffer che avrebbe usato, e la GPU non lo
+vedeva. La correzione è stata crearlo prima (commit `25e5587` del branch `mac/metal`). La lezione: in Metal un buffer
+che un kernel raggiunge per indirizzo deve essere noto al lotto prima che il lotto parta.
+
+**2. Le somme a blocchi.** Leggere un prompt a blocchi e leggerlo un token alla volta dovrebbe dare le stesse
+probabilità. Con i primi kernel GEMM (le moltiplicazioni di matrici del prompt) non era così: sommavano in un ordine
+diverso dai kernel GEMV (le moltiplicazioni matrice-vettore della generazione), e i numeri a virgola mobile non danno
+lo stesso risultato se si cambia l'ordine delle somme. La GEMM ora fa somme parziali a passi brevi e poi le somma,
+come la GEMV (commit `0960bf7`). Nella 0.7.3 le due strade danno, su 2.000 token, una divergenza KL di
+1,26e-4 per il modello veloce e 5,46e-5 per l'ultra-veloce, e gli stessi 16 token scelti
+([results.md](measurements/2026-12-12_v0.7.3-mac-m5/results.md)).
+
+**3. Più veloce ma non uguale: `gemvs`.** Per le matrici piccole avevamo scritto una GEMV dedicata (`gemvs`). Scriveva
+circa il 2% più veloce, ma spostava la perplessità della strada un token alla volta da 3,8796 a 3,8872
+([v0.7.1](measurements/2026-12-11_v0.7.1-mac/results.md)). Non era un errore, solo un altro arrotondamento, ma
+cambiava un numero che usiamo per accorgerci degli errori. Nella 0.7.1 è spenta (`INKWELL_METAL_GEMVS=1` la accende).
+Nella 0.7.3 le ottimizzazioni della generazione sono state tenute solo se davano **gli stessi bit**: le probabilità di
+ogni posizione, con la KV a 16 bit, sono identiche a quelle della 0.7.2.
+
+**4. I due punti nei nomi dei file.** La prima build della 0.7.3 è fallita su Windows prima di compilare: due file di
+misure si chiamavano `...-mix:2048.log`, e Windows non accetta `:` in un nome di file. Sul Mac e su Linux nessuno se
+n'era accorto. I file sono stati rinominati (`mix2048`) e il tag è stato spostato sul commit corretto, prima che
+qualcuno potesse scaricare qualcosa. La lezione: un repository usato su tre sistemi deve avere nomi validi su tutti e
+tre, anche nelle cartelle che non contengono codice.
+
+### Cosa è cambiato dalla 0.7.1 alla 0.7.3
+
+Sull'M5 Pro, con la 0.7.2 e la 0.7.3 misurate la stessa mattina
+([results.md](measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+
+| | modello veloce, 0.7.2 → 0.7.3 | modello ultra-veloce, 0.7.2 → 0.7.3 |
+|---|---|---|
+| lettura del prompt, 2.000 token | 327,0 → 395,3 token/s | 329,6 → 398,8 token/s |
+| scrittura, 128 token, mediana di tre prove | 44,40 → 52,26 token/s | 47,63 → 56,43 token/s |
+| contesto con `--ctx auto` | 171.008 → 262.144 token | 262.144 token |
+
+Da dove viene il guadagno:
+
+- **la scrittura**: le moltiplicazioni matrice-vettore fanno due righe per gruppo di thread, riusando lo stesso pezzo
+  di input, con lo stesso ordine delle somme; il lavoro indipendente di un token (i controllori del loop, le norme,
+  i messaggi dei layer del nucleo) viene mandato alla GPU senza barriere in mezzo;
+- **la lettura del prompt**: blocchi fino a 2.048 token invece di 512, quando la memoria lo permette;
+- **il contesto**: la cache KV compressa del motore CUDA (8 bit, 4 bit e mista) ora c'è anche sul Mac, con lo stesso
+  formato. Con la KV mista 204.800 token occupano 3,52 GiB invece di 6,78 GiB in f16.
+
+La KV compressa costa poco: sul modello veloce la perplessità di 4.000 token passa da 3,6823 (f16) a 3,6875 (8 bit),
+e l'ago nel pagliaio è stato trovato a 32.543 token (3 profondità su 3) e a circa 262.000 token, con 8 bit e con la
+mista.
+
+### A confronto con llama.cpp
+
+Sullo stesso M5 Pro abbiamo misurato anche llama.cpp v1.1.1 (la build ufficiale b12977, la stessa release confrontata
+sul PC), con gli stessi file e le stesse richieste
+([misure](measurements/2026-12-12_llamacpp-mac-m5/results.md)). Una cosa è venuta fuori prima ancora dei numeri: su
+Metal la flash attention di llama.cpp non sa eseguire l'attenzione di Inkling 2, con il suo termine di posizione
+relativa. Con `-fa on`, quindi, llama.cpp esegue l'attenzione sul processore: il suo log divide il grafo di ogni
+passo in 98 parti tra GPU e CPU, contro 2 con `-fa off`. E con la KV a 8 bit llama.cpp non accetta `-fa off`.
+
+Il confronto giusto, entrambi i motori sulla GPU, è quindi a 16 bit. Con il modello veloce:
+
+| token/s | Inkwell | llama.cpp (`-fa off`) |
+|---|---|---|
+| scrittura dopo un prompt breve | 52,2 | 37,5 |
+| lettura di 2.020 token / scrittura dopo | 393,4 / 45,5 | 447,1 / 34,8 |
+| lettura di 32.021 token / scrittura dopo | 291,9 / 29,4 | 289,2 / 26,2 |
+
+Inkwell scrive più veloce a ogni lunghezza; llama.cpp legge più veloce un prompt di 2.000 token, e a 32.000 i due
+sono pari. Con la KV a 8 bit, dove llama.cpp lavora con l'attenzione sul processore, Inkwell legge 32.021 token a
+285,7 token/s contro 33,6. L'ago nel pagliaio a 32K è stato trovato 3 volte su 3 da entrambi, a 16 e a 8 bit.
+
+La lezione per noi: sul PC Inkwell legge i prompt più veloce di llama.cpp, sul Mac a 2.000 token no. La lettura dei
+prompt sul Mac ha ancora margine.
+
+### Cosa non abbiamo fatto, e perché
+
+- **La modalità precisa sul Mac non è stata provata.** Il file preciso è più grande di quello veloce; su un Mac con 24 GB la GPU può
+  usarne 17,76 GiB, e senza una RAM separata in cui spostare esperti non resta posto per una conversazione utile.
+- **La lettura dei prompt lunghi rallenta.** A 2.000 token il modello veloce legge 395 token/s; nelle prove dell'ago
+  32.543 token sono stati letti in circa 114 s (circa 285 token/s) e circa 262.000 token in 2.703 s (circa 97
+  token/s). È il prossimo punto su cui lavorare.
+- **I Mac con 16 GB** restano una configurazione minima di riferimento, come una scheda da 12 GB sul PC: ci entra solo
+  il modello ultra-veloce. Sono stati misurati una volta, con la 0.7.1.
+
+<details><summary><b>Domanda 10.1</b> Perché il motore Metal riceve gli indirizzi dei dati come numeri a 64 bit,
+invece di agganciare i buffer al kernel uno per uno, come si fa di solito in Metal?</summary>
+
+Perché così il motore Metal può usare la stessa struttura del motore CUDA: la stessa tabella con l'indirizzo di ogni
+tensore, gli stessi blocchi di argomenti. Ogni differenza tra i due motori è un punto in più in cui può nascondersi un
+errore.
+</details>
+
+<details><summary><b>Domanda 10.2</b> Una modifica rende la scrittura più veloce del 2% e la perplessità passa da
+3,8796 a 3,8872. È peggiorata la qualità?</summary>
+
+Non necessariamente: è cambiato l'ordine di qualche somma, e quindi l'arrotondamento. Ma finché non si sa, la regola è
+non accenderla per tutti. Nella 0.7.3 abbiamo preferito ottimizzazioni che danno gli stessi bit, che si possono
+verificare con un confronto esatto invece che con una misura statistica.
+</details>
+
+<details><summary><b>Domanda 10.3</b> Sul PC la 0.7 manda in RAM gli esperti meno usati. Perché sul Mac non si può
+fare la stessa cosa?</summary>
+
+Perché sul Mac la "RAM" e la memoria della GPU sono la stessa memoria: non c'è un secondo posto, più grande e più
+lento, in cui parcheggiare i pesi. Il limite è la parte di memoria che macOS lascia alla GPU.
 </details>
 
 ## Prova tu

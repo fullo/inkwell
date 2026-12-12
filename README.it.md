@@ -19,7 +19,8 @@ versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal); il motore CUDA è lo stesso codice
 della 0.7.0, quindi i numeri qui sopra valgono ancora. I numeri del Mac sono stati misurati con **Inkwell v0.7.3** su
 un M5 Pro con 24 GB: [docs/measurements/2026-12-12_v0.7.3-mac-m5](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md).
-Su Mac non è ancora stato misurato nessun altro motore, quindi questo README lì non fa confronti.
+Il confronto con llama.cpp sullo stesso Mac, a parità di bit della KV:
+[docs/measurements/2026-12-12_llamacpp-mac-m5](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md).
 
 ## Perché esiste Inkwell
 
@@ -402,6 +403,26 @@ default, `q8`, `q4`, `f16`.
 | stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0034 | 13 su 13, entro 0,0036 |
 | perplessità di 4.000 token di `docs/storia.md`, a blocchi / un token alla volta, KV f16 | 3,6823 / 3,6841 | 3,8833 / 3,8867 |
 | idem, KV q8 | 3,6875 / 3,6863 | 3,8927 / 3,8917 |
+
+**A confronto con llama.cpp sull'M5 Pro** (llama.cpp v1.1.1, build ufficiale b12977, la release confrontata sul
+PC; Inkwell v0.7.3; modello veloce `UD-IQ3_XXS`, le stesse richieste ai due server, 128 token scritti, mediana di tre
+prove alternate; [dati grezzi e comandi](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md)). Si confrontano
+solo formati della KV con gli stessi bit. Su Metal la flash attention di llama.cpp non esegue l'attenzione di
+Inkling 2, quindi con `-fa on` il suo log mostra l'attenzione sulla CPU (98 parti del grafo contro 2 con `-fa off`;
+vedete anche [unslothai/unsloth#22768](https://github.com/unslothai/unsloth/pull/22768)). Per questo i 16 bit sono
+misurati con `-fa off`, entrambi i motori sulla GPU; gli 8 bit in llama.cpp richiedono `-fa on`, con l'attenzione
+sulla CPU.
+
+| token/s, lettura del prompt / scrittura | Inkwell, KV a 16 bit | llama.cpp, KV a 16 bit (`-fa off`) | Inkwell, KV a 8 bit | llama.cpp, KV `q8_0` (`-fa on`) |
+|---|---|---|---|---|
+| prompt breve (30 token), scrittura | **52,2** | 37,5 | **52,1** | 22,2 |
+| prompt di 2.020 token | 393,4 / **45,5** | **447,1** / 34,8 | **392,6** / **43,9** | 146,5 / 13,6 |
+| prompt di 32.021 token | 291,9 / **29,4** | 289,2 / 26,2 | **285,7** / **21,9** | 33,6 / 4,8 |
+| ago nel pagliaio, 32K token, 3 profondità | 3 su 3 | 3 su 3 | 3 su 3 | 3 su 3 |
+
+A 16 bit Inkwell scrive da 1,12 a 1,39 volte più veloce; llama.cpp legge un prompt di 2.020 token 1,14 volte più
+veloce, e a 32.021 token i due leggono alla stessa velocità. Il modello ultra-veloce dà lo stesso quadro (nei dati
+grezzi).
 
 <a id="configurazione-minima-di-riferimento-16-gb"></a>
 **Configurazione minima di riferimento: 16 GB.** Un Mac con 16 GB è per Inkwell quello che una scheda da 12 GB è su
@@ -1055,7 +1076,8 @@ sono state provate, adottate o lasciate da parte è in
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
   M5 Pro (e, come riferimento minimo, su un M1 Pro con la v0.7.1). Gli eseguibili per Linux sono pubblicati, ma su
   Linux non è stata fatta nessuna misura.
-- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro; su Mac non è stato misurato nessun altro motore; l'eseguibile non è firmato da Apple.
+- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
+  veloce e ultra-veloce fino a 32K token; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 
 ## Ringraziamenti
