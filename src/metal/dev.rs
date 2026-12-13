@@ -119,6 +119,36 @@ impl Dev {
         Ok(Dev { device, queue, lib, lib_t, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()), event, event_n: std::cell::Cell::new(0) })
     }
 
+    /// `metal-test --compile-only`: compile `src` on any Metal device, even one without Metal 3 (the virtual GPU of
+    /// the CI runners), and build a pipeline for every kernel. Returns (kernels, pipelines that failed with their
+    /// error, the tensor library: Some(error) if it did not compile, None if compiled or not tried).
+    pub fn compile_check(src: &str) -> Result<(String, usize, Vec<(String, String)>, Option<String>)> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| anyhow!("no Metal device"))?;
+        let compile = |src: &str, v: MTLLanguageVersion| {
+            let opts = MTLCompileOptions::new();
+            opts.setLanguageVersion(v);
+            opts.setMathMode(MTLMathMode::Safe);
+            device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+        };
+        let lib = compile(src, MTLLanguageVersion::Version3_1).map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
+        let names = lib.functionNames();
+        let mut failed = Vec::new();
+        for i in 0..names.count() {
+            let n = names.objectAtIndex(i).to_string();
+            let r = lib
+                .newFunctionWithName(&NSString::from_str(&n))
+                .ok_or_else(|| "no function".to_string())
+                .and_then(|f| device.newComputePipelineStateWithFunction_error(&f).map_err(|e| e.localizedDescription().to_string()));
+            if let Err(e) = r {
+                failed.push((n, e));
+            }
+        }
+        let tensor = compile(&format!("#define INKWELL_TENSOR 1\n{src}"), MTLLanguageVersion::Version4_0)
+            .err()
+            .map(|e| e.localizedDescription().to_string());
+        Ok((device.name().to_string(), names.count(), failed, tensor))
+    }
+
     /// The `gemmt_` kernels (Metal 4 matrix units) are compiled.
     pub fn has_tensor(&self) -> bool {
         self.lib_t.is_some()

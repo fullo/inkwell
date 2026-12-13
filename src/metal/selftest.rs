@@ -67,6 +67,26 @@ fn check_rms(dev: &Dev, w: Option<(u64, Vec<f32>)>, n: usize, rows: usize, label
     Ok(())
 }
 
+/// `inkwell metal-test --compile-only`: the MSL source compiled and a pipeline built for every kernel, on any
+/// Metal device (the CI runners' virtual GPU has no Metal 3, so the engine and the other checks cannot run there).
+pub fn compile_only() -> Result<()> {
+    let t0 = std::time::Instant::now();
+    let (name, n, failed, tensor) = Dev::compile_check(&source())?;
+    println!("device: {name}");
+    println!("MSL (language 3.1) compiled: {n} kernels, {} pipelines built, in {:.0} ms", n - failed.len(), t0.elapsed().as_secs_f64() * 1e3);
+    for (k, e) in &failed {
+        println!("   pipeline {k}: {e}");
+    }
+    match &tensor {
+        None => println!("tensor kernels (language 4.0, INKWELL_TENSOR) compiled"),
+        Some(e) => println!("tensor kernels (language 4.0) not compiled on this system: {}", e.lines().next().unwrap_or("")),
+    }
+    if !failed.is_empty() {
+        bail!("{} of {n} pipelines could not be built", failed.len());
+    }
+    Ok(())
+}
+
 pub fn run(g: Option<&'static Gguf>) -> Result<()> {
     let t0 = std::time::Instant::now();
     let dev = Dev::new(&source(), false)?;

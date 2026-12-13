@@ -2,9 +2,9 @@ name: check
 
 # Builds and runs the unit tests on Linux, Windows and macOS for every pull request and every push to main, so a
 # change that breaks one engine (CUDA on Linux/Windows, Metal on macOS) is seen before it is merged. The hosted
-# runners have no NVIDIA GPU: gpu-check stays manual. On macOS `metal-test` without a model compiles every MSL
-# shader (they are compiled only when the engine starts, so `cargo build` does not see their errors) and checks the
-# basic kernels against the CPU on the runner's Metal device.
+# runners have no NVIDIA GPU: gpu-check stays manual. Their macOS GPU is virtual and has no Metal 3, so the engine
+# and `metal-test` cannot run there; `metal-test --compile-only` compiles every MSL shader (compiled only when the
+# engine starts, so `cargo build` does not see their errors) and builds a pipeline for each kernel.
 on:
   pull_request:
   push:
@@ -37,6 +37,6 @@ jobs:
         run: cargo build --release --locked
       - name: Unit tests
         run: cargo test --release --locked
-      - name: Metal shaders and basic kernels (metal-test, no model)
+      - name: Metal shaders compile (metal-test --compile-only)
         if: runner.os == 'macOS'
-        run: ./target/release/inkwell metal-test
+        run: ./target/release/inkwell metal-test --compile-only
