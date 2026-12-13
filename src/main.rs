@@ -134,7 +134,7 @@ const USAGE: &str = "usage:
   inkwell verify [FILE...]   (SHA-256 and header of the model files, the default ones without arguments)
   inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off] [--api-key KEY (required with a non-loopback --host; or INKWELL_API_KEY)] [--local-no-key] [--cors-origin URL,...] [--allowed-host NAME,...] [--max-body-mb 32]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, profile, bench (argomenti posizionali)
-  inkwell gpu-check|pcheck MODEL TOKENS N_GEN [--max-kl X] [--min-agree F]   (GPU vs CPU; exit 1 on FAIL, see docs/testing.md)
+  inkwell gpu-check|pcheck MODEL TOKENS N_GEN [--max-kl X] [--max-mean-kl X] [--min-agree F] [--confident P]   (GPU vs CPU; exit 1 on FAIL, see docs/testing.md)
   inkwell logprobs --model F --tokens a,b,c [--top 10] [--gen N]   (top-k log-probabilities per position, JSON lines)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -632,7 +632,7 @@ fn main() -> Result<()> {
                     ((lc[ac] - zc) as f64).exp(),
                     ((lg[ag] - zg) as f64).exp()
                 );
-                steps.push(check::Step { kl, same_argmax: ag == ac });
+                steps.push(check::Step { kl, same_argmax: ag == ac, p_top_cpu: ((lc[ac] - zc) as f64).exp() });
                 if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
                     seq.push(ac as u32);
                 }
@@ -682,8 +682,9 @@ fn main() -> Result<()> {
                         .0
                 };
                 let (ag, ac) = (am(&lg), am(&lc));
-                println!("step {step}: KL {kl:.5} argmax gpu {ag} cpu {ac}");
-                steps.push(check::Step { kl, same_argmax: ag == ac });
+                let p_top_cpu = ((lc[ac] - zc) as f64).exp();
+                println!("step {step}: KL {kl:.5} p_top cpu {p_top_cpu:.4} argmax gpu {ag} cpu {ac}");
+                steps.push(check::Step { kl, same_argmax: ag == ac, p_top_cpu });
                 if step == n_gen {
                     break;
                 }
