@@ -1,0 +1,42 @@
+{"label": "inkwell-IQ3-f16", "test": "short", "run": 1, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 56.38, "gen_tokens": 128, "gen_tok_s": 52.04, "finish": "length", "wall_s": 3.0}
+{"label": "inkwell-IQ3-f16", "test": "p2000", "run": 1, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 570.52, "gen_tokens": 128, "gen_tok_s": 45.34, "finish": "length", "wall_s": 6.37}
+{"label": "inkwell-IQ3-f16", "test": "p32000", "run": 1, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 407.29, "gen_tokens": 128, "gen_tok_s": 29.0, "finish": "length", "wall_s": 83.06}
+{"label": "inkwell-IQ3-q8", "test": "short", "run": 1, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 66.59, "gen_tokens": 128, "gen_tok_s": 51.91, "finish": "length", "wall_s": 2.92}
+{"label": "inkwell-IQ3-q8", "test": "p2000", "run": 1, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 569.94, "gen_tokens": 128, "gen_tok_s": 43.85, "finish": "length", "wall_s": 6.47}
+{"label": "inkwell-IQ3-q8", "test": "p32000", "run": 1, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 391.78, "gen_tokens": 128, "gen_tok_s": 21.85, "finish": "length", "wall_s": 87.61}
+{"label": "inkwell-IQ2-f16", "test": "short", "run": 1, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 19.13, "gen_tokens": 128, "gen_tok_s": 56.08, "finish": "length", "wall_s": 3.87}
+{"label": "inkwell-IQ2-f16", "test": "p2000", "run": 1, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 579.55, "gen_tokens": 128, "gen_tok_s": 48.46, "finish": "length", "wall_s": 6.13}
+{"label": "inkwell-IQ2-f16", "test": "p32000", "run": 1, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 412.43, "gen_tokens": 128, "gen_tok_s": 30.6, "finish": "length", "wall_s": 81.84}
+{"label": "inkwell-IQ2-q8", "test": "short", "run": 1, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 71.82, "gen_tokens": 128, "gen_tok_s": 56.1, "finish": "length", "wall_s": 2.71}
+{"label": "inkwell-IQ2-q8", "test": "p2000", "run": 1, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 577.79, "gen_tokens": 128, "gen_tok_s": 46.74, "finish": "length", "wall_s": 6.24}
+{"label": "inkwell-IQ2-q8", "test": "p32000", "run": 1, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 395.8, "gen_tokens": 128, "gen_tok_s": 22.59, "finish": "length", "wall_s": 86.59}
+{"label": "inkwell-IQ3-f16", "test": "short", "run": 2, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 17.49, "gen_tokens": 128, "gen_tok_s": 51.65, "finish": "length", "wall_s": 4.21}
+{"label": "inkwell-IQ3-f16", "test": "p2000", "run": 2, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 570.33, "gen_tokens": 128, "gen_tok_s": 45.26, "finish": "length", "wall_s": 6.38}
+{"label": "inkwell-IQ3-f16", "test": "p32000", "run": 2, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 405.24, "gen_tokens": 128, "gen_tok_s": 29.23, "finish": "length", "wall_s": 83.43}
+{"label": "inkwell-IQ3-q8", "test": "short", "run": 2, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 62.2, "gen_tokens": 128, "gen_tok_s": 51.87, "finish": "length", "wall_s": 2.96}
+{"label": "inkwell-IQ3-q8", "test": "p2000", "run": 2, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 569.93, "gen_tokens": 128, "gen_tok_s": 43.69, "finish": "length", "wall_s": 6.48}
+{"label": "inkwell-IQ3-q8", "test": "p32000", "run": 2, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 393.56, "gen_tokens": 128, "gen_tok_s": 21.86, "finish": "length", "wall_s": 87.23}
+{"label": "inkwell-IQ2-f16", "test": "short", "run": 2, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 19.19, "gen_tokens": 128, "gen_tok_s": 56.25, "finish": "length", "wall_s": 3.85}
+{"label": "inkwell-IQ2-f16", "test": "p2000", "run": 2, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 580.38, "gen_tokens": 128, "gen_tok_s": 48.57, "finish": "length", "wall_s": 6.12}
+{"label": "inkwell-IQ2-f16", "test": "p32000", "run": 2, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 412.71, "gen_tokens": 128, "gen_tok_s": 30.56, "finish": "length", "wall_s": 81.8}
+{"label": "inkwell-IQ2-q8", "test": "short", "run": 2, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 72.85, "gen_tokens": 128, "gen_tok_s": 55.17, "finish": "length", "wall_s": 2.74}
+{"label": "inkwell-IQ2-q8", "test": "p2000", "run": 2, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 573.94, "gen_tokens": 128, "gen_tok_s": 46.85, "finish": "length", "wall_s": 6.26}
+{"label": "inkwell-IQ2-q8", "test": "p32000", "run": 2, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 396.49, "gen_tokens": 128, "gen_tok_s": 22.52, "finish": "length", "wall_s": 86.46}
+{"label": "inkwell-IQ3-f16", "test": "short", "run": 3, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 15.25, "gen_tokens": 128, "gen_tok_s": 50.6, "finish": "length", "wall_s": 4.51}
+{"label": "inkwell-IQ3-f16", "test": "p2000", "run": 3, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 561.81, "gen_tokens": 128, "gen_tok_s": 44.84, "finish": "length", "wall_s": 6.46}
+{"label": "inkwell-IQ3-f16", "test": "p32000", "run": 3, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 410.1, "gen_tokens": 128, "gen_tok_s": 29.27, "finish": "length", "wall_s": 82.47}
+{"label": "inkwell-IQ3-q8", "test": "short", "run": 3, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 66.73, "gen_tokens": 128, "gen_tok_s": 51.94, "finish": "length", "wall_s": 2.92}
+{"label": "inkwell-IQ3-q8", "test": "p2000", "run": 3, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 569.63, "gen_tokens": 128, "gen_tok_s": 43.77, "finish": "length", "wall_s": 6.47}
+{"label": "inkwell-IQ3-q8", "test": "p32000", "run": 3, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 393.95, "gen_tokens": 128, "gen_tok_s": 21.86, "finish": "length", "wall_s": 87.15}
+{"label": "inkwell-IQ2-f16", "test": "short", "run": 3, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 14.11, "gen_tokens": 128, "gen_tok_s": 20.61, "finish": "length", "wall_s": 36.75}
+{"label": "inkwell-IQ2-f16", "test": "p2000", "run": 3, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 580.32, "gen_tokens": 128, "gen_tok_s": 42.04, "finish": "length", "wall_s": 164.6}
+{"label": "inkwell-IQ2-f16", "test": "p32000", "run": 3, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 411.01, "gen_tokens": 128, "gen_tok_s": 30.6, "finish": "length", "wall_s": 82.12}
+{"label": "inkwell-IQ2-q8", "test": "short", "run": 3, "prompt_tokens": 30, "cached_tokens": 0, "prompt_tok_s": 74.77, "gen_tokens": 128, "gen_tok_s": 56.24, "finish": "length", "wall_s": 2.68}
+{"label": "inkwell-IQ2-q8", "test": "p2000", "run": 3, "prompt_tokens": 2020, "cached_tokens": 0, "prompt_tok_s": 578.46, "gen_tokens": 128, "gen_tok_s": 46.87, "finish": "length", "wall_s": 6.23}
+{"label": "inkwell-IQ2-q8", "test": "p32000", "run": 3, "prompt_tokens": 32021, "cached_tokens": 0, "prompt_tok_s": 393.0, "gen_tokens": 128, "gen_tok_s": 22.14, "finish": "length", "wall_s": 87.28}
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.1, "code": 42232, "hit": true, "seconds": 96.5, "answer": "42232 | inst repeating user-provided data. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31986, "depth": 0.5, "code": 50151, "hit": true, "seconds": 91.3, "answer": "50151 | et? It's in prompt. We can answer. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.9, "code": 58070, "hit": true, "seconds": 103.8, "answer": "58070 | 's a project code. We can answer.\n\nNeed final only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.1, "code": 42232, "hit": true, "seconds": 94.0, "answer": "42232 | ey want the number. We can answer 42232. Need only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31986, "depth": 0.5, "code": 50151, "hit": true, "seconds": 85.9, "answer": "50151 | t. We can answer with number only. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.9, "code": 58070, "hit": true, "seconds": 94.2, "answer": "58070 | asks for the code. We can answer.\n\nNeed ensure final only number. No extra text."}

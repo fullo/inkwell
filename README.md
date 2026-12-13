@@ -22,8 +22,8 @@ has its own folder with the raw output, the exact commands and the state of the 
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with
-**Inkwell v0.7.3** on an M5 Pro with 24 GB (0.7.4 does not change what the Metal engine computes): [docs/measurements/2026-12-12_v0.7.3-mac-m5](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md). Against
-llama.cpp on the same Mac, at the same KV bits:
+**Inkwell 0.8** (main 6546f23) on an M5 Pro with 24 GB: [docs/measurements/2026-12-13_v0.8-mac-m5/readme](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md). Against
+llama.cpp on the same Mac, at the same KV bits (llama.cpp measured on 12 December):
 [docs/measurements/2026-12-12_llamacpp-mac-m5](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md).
 
 ## Why Inkwell exists
@@ -190,7 +190,7 @@ All the numbers of this table were measured on 2026-12-12, on the same PC with t
   tested on one);
 - speaks the **OpenAI, Ollama and Anthropic** APIs, so it works with chat apps, coding agents and Claude Code;
 - runs on **Macs with Apple chips** (M1 and newer): on an M5 Pro with 24 GB, in fast mode, it reads prompts at
-  395.3 tokens/s, writes 52.3 tokens/s and keeps 262,144 tokens of context ([macOS](#macos-apple-silicon)).
+  573.9 tokens/s, writes 52.3 tokens/s and keeps 262,144 tokens of context ([macOS](#macos-apple-silicon)).
 
 ## Contents
 
@@ -369,7 +369,7 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-On the M5 Pro with 24 GB that is 262,144 tokens with either model (v0.7.3, KV `mix`). On a Mac with room for the
+On the M5 Pro with 24 GB that is 262,144 tokens with either model (0.8, KV `mix`). On a Mac with room for the
 fast model, `./inkwell serve --ctx auto` does the same for it. Then open `http://127.0.0.1:8085`, or check it with `curl`:
 
 ```bash
@@ -388,22 +388,23 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 The memory of the context (KV cache) has the formats of the CUDA engine, with the same layout: `--kv mix` by
 default, `q8`, `q4`, `f16`.
 
-**Measured on an M5 Pro with 24 GB** (20-core GPU, macOS 27.2.1, Inkwell v0.7.3;
-[raw data and commands](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+**Measured on an M5 Pro with 24 GB** (20-core GPU, macOS 27.2.1, Inkwell 0.8, main 6546f23;
+[raw data and commands](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md); v0.7.3: [its measurements](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
 
 | what | fast `UD-IQ3_XXS` | ultra-fast `UD-IQ2_XXS` |
 |---|---|---|
-| prompt reading, 2,000 tokens | 395.3 tokens/s (v0.7.2: 327.0) | 398.8 tokens/s (v0.7.2: 329.6) |
-| writing, 128 tokens after a short prompt, median of three runs | 52.3 tokens/s (v0.7.2: 44.4) | 56.4 tokens/s (v0.7.2: 47.6) |
-| context with `--ctx auto` / `--ctx-ultra-fast auto` | 262,144 tokens (v0.7.2: 171,008) | 262,144 tokens |
-| needle in a haystack, KV `q8` and `mix` | found at 32,543 tokens (3 depths) and at 261,918–261,919 tokens | — |
+| prompt reading, 2,000 tokens | 573.9 tokens/s (v0.7.3: 395.3) | 555.0 tokens/s (v0.7.3: 398.8) |
+| writing, 128 tokens after a short prompt, median of three runs | 52.3 tokens/s (v0.7.3: 52.3) | 56.4 tokens/s (v0.7.3: 56.4) |
+| context with `--ctx auto` / `--ctx-ultra-fast auto` | 262,144 tokens (v0.7.3: the same) | 262,144 tokens |
+| needle in a haystack, KV `q8` and `mix` | found at 32,543 tokens (3 depths); at 261,918–261,919 tokens with v0.7.3, not measured again | — |
 | same most likely token as the CPU reference | 13 of 13 positions, logits within 0.0034 | 13 of 13, within 0.0036 |
-| perplexity of 4,000 tokens of `docs/storia.md`, chunks / one token at a time, KV f16 | 3.6823 / 3.6841 | 3.8833 / 3.8867 |
-| same, KV q8 | 3.6875 / 3.6863 | 3.8927 / 3.8917 |
+| perplexity of 4,000 tokens of `docs/storia.md`, chunks / one token at a time, KV f16 | 3.6865 / 3.6841 | 3.8834 / 3.8867 |
+| same, KV q8 | 3.6856 / 3.6863 | 3.8835 / 3.8917 |
 
 **Compared with llama.cpp on the M5 Pro** (llama.cpp v1.1.1, official build b12977; the PC tables above use the newer official build b13171;
-Inkwell v0.7.3; fast model `UD-IQ3_XXS`, the same requests to both servers, 128 tokens written, median of three
-alternated runs; [raw data and commands](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md)). Only KV formats
+Inkwell 0.8, main 6546f23; fast model `UD-IQ3_XXS`, the same requests to both servers, 128 tokens written, median of three
+runs; llama.cpp [measured on 12 December](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md), Inkwell
+[on 13 December](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)). Only KV formats
 with the same bits are compared. On Metal, llama.cpp's flash attention does not run Inkling 2's attention, so with
 `-fa on` its log shows the attention on the CPU (98 graph splits against 2 with `-fa off`; see also
 [unslothai/unsloth#22768](https://github.com/unslothai/unsloth/pull/22768)). 16 bits is therefore measured with
@@ -411,13 +412,13 @@ with the same bits are compared. On Metal, llama.cpp's flash attention does not 
 
 | tokens/s, prompt reading / writing | Inkwell, KV 16 bits | llama.cpp, KV 16 bits (`-fa off`) | Inkwell, KV 8 bits | llama.cpp, KV `q8_0` (`-fa on`) |
 |---|---|---|---|---|
-| short prompt (30 tokens), writing | **52.2** | 37.5 | **52.1** | 22.2 |
-| 2,020-token prompt | 393.4 / **45.5** | **447.1** / 34.8 | **392.6** / **43.9** | 146.5 / 13.6 |
-| 32,021-token prompt | 291.9 / **29.4** | 289.2 / 26.2 | **285.7** / **21.9** | 33.6 / 4.8 |
+| short prompt (30 tokens), writing | **51.7** | 37.5 | **51.9** | 22.2 |
+| 2,020-token prompt | **570.3** / **45.3** | 447.1 / 34.8 | **569.9** / **43.8** | 146.5 / 13.6 |
+| 32,021-token prompt | **407.3** / **29.2** | 289.2 / 26.2 | **393.6** / **21.9** | 33.6 / 4.8 |
 | needle in a haystack, 32K tokens, 3 depths | 3 of 3 | 3 of 3 | 3 of 3 | 3 of 3 |
 
-With 16 bits Inkwell writes 1.12 to 1.39 times as fast; llama.cpp reads a 2,020-token prompt 1.14 times as fast, and
-at 32,021 tokens the two read at the same speed. The ultra-fast model gives the same picture (in the raw data).
+With 16 bits Inkwell writes 1.11 to 1.38 times as fast, and since 0.8 it also reads faster: 1.28 times as fast at
+2,020 tokens, 1.41 times at 32,021 (with v0.7.3 llama.cpp read 2,020 tokens 1.14 times as fast). The ultra-fast model gives the same picture (in the raw data).
 
 <a id="minimum-reference-setup-16-gb"></a>
 **Minimum reference setup: 16 GB.** A Mac with 16 GB is to Inkwell what a 12 GB card is on a PC: only the ultra-fast
@@ -425,7 +426,7 @@ model fits (`UD-IQ2_XXS`), and it is not used for the public numbers above. It w
 v0.7.1** on an M1 Pro with 16 GB (KV in 16 bits, the only format of that version on a Mac): it runs, passes the same
 checks against the CPU, and keeps 74,752 tokens of context. Speed and the rest:
 [docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md). Not measured again
-with v0.7.3.
+with v0.7.3 or 0.8.
 
 The Mac-only commands behind these numbers: `inkwell metal-test --model F` (every kernel against the CPU),
 `metal-gen --model F --tokens N` (writing speed; with `INKWELL_METAL_PROFILE=1` the time of every kernel),
@@ -815,7 +816,7 @@ ask for it the first time the API answers 401 and keep it in the browser.
 | `INKWELL_METAL_GEMV_R`, `INKWELL_METAL_GEMV_TG` | macOS: rows of a matrix-vector product per simdgroup (1, 2 or 4; default 2) and the threadgroups it aims at (default 512); `1` and `256` are the v0.7.2 kernels |
 | `INKWELL_METAL_FLUSH` | macOS: when a token's work is sent to the GPU while it is still being encoded: default after the second layer, `1` after every layer, `0` only at the end (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slower: each kernel runs alone); `profile` and `pprof` always do |
-| `INKWELL_METAL_PROF` | macOS: how the profile times the kernels: by default GPU timestamps at the start and end of each kernel's own encoder, `cb` one command buffer per kernel (before 0.7.5: adds the cost of a command buffer to every kernel) |
+| `INKWELL_METAL_PROF` | macOS: how the profile times the kernels: by default GPU timestamps at the start and end of each kernel's own encoder, `cb` one command buffer per kernel (before 0.8: adds the cost of a command buffer to every kernel) |
 | `INKWELL_METAL_ATTN_T` | macOS, M5 and later: the prompt attention runs on the Metal 4 matrix units with f32 operands (`gemmt_attn_b`), the default since 0.8 (32,000-token prompt +11%, [measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)); `0` runs `attn_mma_b` as before |
 | `INKWELL_METAL_ICB` | macOS: `1` encodes the kernels of a token once (indirect command buffer) and replays them for every token, as the CUDA graph does; off by default: on the M5 Pro it wrote 1-2% slower with the same NLL ([measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
@@ -1124,7 +1125,7 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 - Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M5 Pro
   (and, as a minimum reference, on an M1 Pro with v0.7.1).
   Linux binaries are published, but no measurement was taken on Linux.
-- On a Mac: the precise mode was not tested; v0.7.3 was measured on an M5 Pro only; llama.cpp was compared there with the fast and ultra-fast
+- On a Mac: the precise mode was not tested; 0.8 was measured on an M5 Pro only; llama.cpp was compared there with the fast and ultra-fast
   models up to 32K tokens; the binary is not signed by Apple.
 - The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 
