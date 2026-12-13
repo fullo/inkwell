@@ -26,6 +26,8 @@ const SEED: u64 = 0x494E_4B56; // "INKV"
 pub struct Ckpt {
     pub pos: usize,
     pub data: Vec<u8>,
+    /// asked for by a client (cache_control), not taken automatically: a newer file of the same session carries it
+    pub client: bool,
 }
 
 /// One file of the cache, as indexed at startup (tokens kept in memory for prefix matching).
@@ -34,6 +36,8 @@ pub struct Entry {
     pub tokens: Vec<u32>,
     pub lmax: usize,
     pub ckpts: Vec<(usize, u64, usize)>, // (position, offset, length)
+    /// per checkpoint: asked for by a client (files written before this flag: none)
+    pub client: Vec<bool>,
     pub rows_off: u64,
     /// bytes of one position summed over the streams (the rows section is `row_bytes * lmax`)
     pub row_bytes: usize,
@@ -89,7 +93,7 @@ pub fn write_file(path: &Path, sig: &str, tokens: &[u32], lmax: usize, streams: 
             "rows_off": rows_off,
             "streams": streams,
             "tokens_xxh64": xxh64(&toks_le),
-            "ckpts": ckpts.iter().zip(offs).map(|(c, o)| json!([c.pos, o, c.data.len(), xxh64(&c.data)])).collect::<Vec<_>>(),
+            "ckpts": ckpts.iter().zip(offs).map(|(c, o)| json!([c.pos, o, c.data.len(), xxh64(&c.data), c.client as u8])).collect::<Vec<_>>(),
             "rows_xxh64": seg,
         })
     };
@@ -184,6 +188,7 @@ pub fn read_entry(path: &Path, sig: &str) -> Result<Option<Entry>> {
         bail!("kv cache: no checkpoint");
     }
     let mut ckpts = Vec::new();
+    let mut client = Vec::new();
     let mut ck_sums = Vec::new();
     for c in arr {
         let g = |i: usize| c.get(i).and_then(Value::as_u64).context("kv cache header: bad checkpoint");
@@ -192,6 +197,7 @@ pub fn read_entry(path: &Path, sig: &str) -> Result<Option<Entry>> {
             bail!("kv cache: checkpoint at {pos}, outside the {lmax} saved positions");
         }
         ckpts.push((pos, off, len));
+        client.push(c.get(4).and_then(Value::as_u64) == Some(1));
         if v2 {
             ck_sums.push(g(3)?);
         }
@@ -240,10 +246,26 @@ pub fn read_entry(path: &Path, sig: &str) -> Result<Option<Entry>> {
     } else {
         None
     };
-    Ok(Some(Entry { path: path.to_path_buf(), tokens, lmax, ckpts, rows_off, row_bytes, sums }))
+    Ok(Some(Entry { path: path.to_path_buf(), tokens, lmax, ckpts, client, rows_off, row_bytes, sums }))
 }
 
 impl Entry {
+    /// The bytes of checkpoint `ckpt`, verified against its checksum when the file has one.
+    pub fn read_ckpt(&self, ckpt: usize) -> Result<Vec<u8>> {
+        use std::io::{Seek, SeekFrom};
+        let &(_, off, len) = self.ckpts.get(ckpt).context("kv cache: no such checkpoint")?;
+        let mut f = std::fs::File::open(&self.path)?;
+        f.seek(SeekFrom::Start(off))?;
+        let mut data = vec![0u8; len];
+        f.read_exact(&mut data)?;
+        if let Some(s) = &self.sums
+            && xxh64(&data) != s.ckpt[ckpt]
+        {
+            bail!("kv cache: checksum of checkpoint {ckpt} does not match");
+        }
+        Ok(data)
+    }
+
     /// Before loading checkpoint `ckpt` into an engine with these position-indexed streams, this checkpoint size
     /// and this context: the file must have been written by the same layout (the signature already says so; this
     /// also stops a file that lies about it).
@@ -557,7 +579,7 @@ mod tests {
     fn sample(dir: &Path) -> PathBuf {
         let rb: usize = STREAMS.iter().sum();
         let rows: Vec<u8> = (0..rb * LMAX).map(|i| (i * 13 % 251) as u8).collect();
-        let ckpts = [Ckpt { pos: 9, data: vec![9; 40] }, Ckpt { pos: 4, data: vec![4; 40] }];
+        let ckpts = [Ckpt { pos: 9, data: vec![9; 40], client: false }, Ckpt { pos: 4, data: vec![4; 40], client: true }];
         let toks: Vec<u32> = (100..110).collect();
         let p = dir.join("a.inkv");
         write_file(&p, "sig", &toks, LMAX, &STREAMS, &rows, &ckpts).unwrap();
@@ -612,6 +634,17 @@ mod tests {
         assert!(e.check(0, &[12, 4, 8], 40, 64).is_err());
         assert!(e.check(0, &STREAMS, 40, 5).is_err()); // checkpoint 0 is at 9
         assert!(!p.with_extension("tmp").exists());
+    }
+
+    #[test]
+    fn client_checkpoints_are_flagged_and_readable() {
+        let d = tmpdir("client");
+        let e = read_entry(&sample(&d.0), "sig").unwrap().unwrap();
+        let at4 = e.ckpts.iter().position(|c| c.0 == 4).unwrap();
+        let at9 = e.ckpts.iter().position(|c| c.0 == 9).unwrap();
+        assert!(e.client[at4] && !e.client[at9]);
+        assert_eq!(e.read_ckpt(at4).unwrap(), vec![4u8; 40]);
+        assert_eq!(e.read_ckpt(at9).unwrap(), vec![9u8; 40]);
     }
 
     #[test]

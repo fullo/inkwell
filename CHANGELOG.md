@@ -16,8 +16,10 @@
 - README: Inkwell is made for one user; sessions keep projects apart, not people.
 - `sessions.json` in the cache folder says which files belong to which named session. When the cache is full,
   anonymous files go first, then the files of the sessions not among the `--sessions-keep` (default 3) used last,
-  then those; pinned sessions never. A new file of a session replaces an older one it contains whole (same tokens,
-  every checkpoint). A session that resumes from a file nobody owns takes it.
+  then those; pinned sessions never. A new file of a session replaces the older ones it continues: it takes over
+  their states asked for by the client (`cache_control`, at most 4, the earliest) and drops their automatic ones,
+  so a project keeps one file instead of one more (1.6-1.8 GB at 60-70K tokens) at every switch
+  (docs/measurements/2026-12-13_sessions, section 6). A session that resumes from a file nobody owns takes it.
 - Routes: `GET /v1/inkwell/sessions`, `POST /v1/inkwell/sessions/{name}/suspend`, `POST .../{name}/pin`,
   `DELETE /v1/inkwell/sessions/{name}`.
 

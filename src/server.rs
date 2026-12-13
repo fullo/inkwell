@@ -582,8 +582,42 @@ struct PendingSave {
 
 fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave, name: Option<&str>) -> Result<()> {
     let Some(dc) = &mut sess.disk else { return Ok(()) };
-    let (toks, ckpts) = (ps.toks, ps.ckpts);
+    let (toks, mut ckpts) = (ps.toks, ps.ckpts);
     let n = toks.len();
+    // older files of the same session that the new one continues: the new file takes over the states a client
+    // asked for (cache_control, such as the end of the opening a compaction restarts from) and replaces them; their
+    // automatic states (before the last message, end of a turn) are dropped, the new file has newer ones
+    let older: Vec<usize> = match name {
+        Some(name) => {
+            let idx = dc.index.lock().unwrap();
+            (0..dc.entries.len())
+                .filter(|&i| {
+                    let e = &dc.entries[i];
+                    e.lmax < n && idx.owner(&file_name(&e.path)) == Some(name) && common_prefix(&e.tokens, &toks) >= e.lmax
+                })
+                .collect()
+        }
+        None => Vec::new(),
+    };
+    for &i in &older {
+        let e = &dc.entries[i];
+        for (ci, &(pos, _, _)) in e.ckpts.iter().enumerate() {
+            if e.client[ci] && ckpts.iter().all(|c| c.pos != pos) {
+                match e.read_ckpt(ci) {
+                    Ok(data) => ckpts.push(gpu::kvdisk::Ckpt { pos, data, client: true }),
+                    Err(err) => eprintln!("session checkpoint at {pos} not carried over from {}: {err:#}", e.path.display()),
+                }
+            }
+        }
+    }
+    // at most MAX_MEM_CKPTS states a client asked for, the earliest (the start of a conversation is where a client
+    // branches from; later marks are passed by the newer automatic states), plus the automatic ones of this save
+    let mut marked: Vec<usize> = ckpts.iter().filter(|c| c.client).map(|c| c.pos).collect();
+    marked.sort();
+    if marked.len() > MAX_MEM_CKPTS {
+        let last_kept = marked[MAX_MEM_CKPTS - 1];
+        ckpts.retain(|c| !c.client || c.pos <= last_kept);
+    }
     let covered = dc.entries.iter().any(|e| {
         e.lmax >= n && common_prefix(&e.tokens, &toks) >= n && ckpts.iter().all(|c| e.ckpts.iter().any(|x| x.0 == c.pos))
     });
@@ -600,14 +634,15 @@ fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave, name: Option<
     if let Some(name) = name {
         let new = file_name(&path);
         idx.add_file(name, &new);
-        // an older file of the same session that the new one contains whole (its tokens and every checkpoint) only
-        // takes disk space
+        // an older file of the same session that the new one continues, with every state a client asked for (or
+        // all its states, when the new file covers it whole), only takes disk space
         for e in &dc.entries {
             let f = file_name(&e.path);
+            let kept = |ci: usize, c: &(usize, u64, usize)| ckpts.iter().any(|x| x.pos == c.0) || (!e.client[ci] && e.lmax < n);
             if f != new
                 && idx.owner(&f) == Some(name)
                 && common_prefix(&e.tokens, &toks) >= e.lmax
-                && e.ckpts.iter().all(|c| ckpts.iter().any(|x| x.pos == c.0))
+                && e.ckpts.iter().enumerate().all(|(ci, c)| kept(ci, c))
                 && std::fs::remove_file(&e.path).is_ok()
             {
                 idx.remove_file(&f);
@@ -655,11 +690,11 @@ fn suspend(eng: &Engine, sess: &mut Session, name: Option<&str>) -> Result<Optio
         .mem
         .iter()
         .filter(|m| m.prefix.len() < p && sess.cached[..m.prefix.len()] == m.prefix[..])
-        .map(|m| gpu::kvdisk::Ckpt { pos: m.prefix.len(), data: m.data.clone() })
+        .map(|m| gpu::kvdisk::Ckpt { pos: m.prefix.len(), data: m.data.clone(), client: m.client })
         .collect();
     ckpts.sort_by_key(|c| c.pos);
     ckpts.dedup_by_key(|c| c.pos);
-    ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()?, client: false });
     let toks = sess.cached.clone();
     save_to_disk(eng, sess, PendingSave { toks, ckpts }, name)?;
     Ok(Some(t.elapsed().as_secs_f64()))
@@ -805,7 +840,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if let Some(p) = disk_loaded {
         start = p;
         sess.cached = toks[..p].to_vec();
-        ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+        ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()?, client: false });
     } else if disk_failed {
         // the rows and the state of the engine may be half written: nothing of it is reused
         eng.reset()?;
@@ -890,7 +925,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
             sess.keep(toks[..cpos].to_vec(), data.clone(), client_new.contains(&cpos));
         }
         if saving && ckpts.iter().all(|c| c.pos != cpos) {
-            ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data });
+            ckpts.push(gpu::kvdisk::Ckpt { pos: cpos, data, client: client_new.contains(&cpos) });
         }
     }
     eng.prefill_part(&toks[a..], true)?;
@@ -899,7 +934,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let pos_now = toks.len();
         let save_pos = eng.pos()?;
         let _ = save_pos;
-        ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last()? });
+        ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last()?, client: false });
     }
     if new_marks.contains(&toks.len()) {
         let data = eng.capture_ckpt_before_last()?;
