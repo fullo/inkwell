@@ -243,16 +243,16 @@ fn min_size(t: u32) -> Result<usize> {
 }
 
 /// What the header says, checked against the bytes of the file.
-struct Header {
+pub struct Header {
     version: u32,
     kv: BTreeMap<String, Value>,
-    tensors: BTreeMap<String, TensorInfo>,
+    pub tensors: BTreeMap<String, TensorInfo>,
     data_offset: usize,
 }
 
 /// Parses and validates a GGUF header: an error, never a panic or an allocation sized by a false count, whatever the
 /// bytes. On success every tensor lies inside `b`, at an aligned offset, without overlapping another one.
-fn parse(b: &[u8]) -> Result<Header> {
+pub fn parse(b: &[u8]) -> Result<Header> {
     let mut c = Cursor { b, p: 0 };
     if c.take(4)? != b"GGUF" {
         bail!("not a GGUF file");
