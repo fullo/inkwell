@@ -14,6 +14,14 @@
   `docs/measurements/2026-12-13_sessions`). The time a request waited is `usage.inkwell_queue_s` (Ollama API:
   `inkwell_queue_s`); `/v1/inkwell/profile` has `session` (the one in VRAM) and `activity` (for example a save).
 - README: Inkwell is made for one user; sessions keep projects apart, not people.
+- `sessions.json` in the cache folder says which files belong to which named session. When the cache is full,
+  anonymous files go first, then the files of the sessions not among the `--sessions-keep` (default 3) used last,
+  then those; pinned sessions never. A new file of a session replaces the older ones it continues: it takes over
+  their states asked for by the client (`cache_control`, at most 4, the earliest) and drops their automatic ones,
+  so a project keeps one file instead of one more (1.6-1.8 GB at 60-70K tokens) at every switch
+  (docs/measurements/2026-12-13_sessions, section 6). A session that resumes from a file nobody owns takes it.
+- Routes: `GET /v1/inkwell/sessions`, `POST /v1/inkwell/sessions/{name}/suspend`, `POST .../{name}/pin`,
+  `DELETE /v1/inkwell/sessions/{name}`.
 
 ### Metal: prompt attention on the matrix units (issue #65, off by default)
 - `INKWELL_METAL_ATTN_T=1` on M5 and later: `gemmt_attn_b`, the prompt attention with both products (Q·K and P·V)
