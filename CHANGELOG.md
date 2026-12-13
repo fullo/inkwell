@@ -21,6 +21,13 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
 - **CI**: a `check` workflow builds and runs the unit tests on Linux, Windows and macOS for every pull request and
   every push to main (issue #62). Before, only the release workflow built macOS, which is how PR #48 broke the macOS
   build unnoticed (fixed in PR #53).
+- **Console on the Mac** (issue #60): the routing map, the token path and the token-by-token view with the 5 most
+  likely tokens now work on the Metal engine, with the same JSON as on CUDA; the telemetry kernels are encoded only
+  while a console polls. The memory label names the loaded KV (it said f16 with Q8). The video card panel shows the
+  memory Metal allows the GPU and what Inkwell has allocated; load, power, temperature and frequencies are marked as
+  not available on Apple GPUs. `metal-test` checks the three telemetry kernels against the CPU, and the `check`
+  workflow runs `metal-test` (no model) on macOS, so an error in the Metal shaders, compiled only at startup, is
+  seen before merging. Cost with the console open: not measured yet.
 
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
