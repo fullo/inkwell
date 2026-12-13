@@ -1,6 +1,34 @@
 # Changelog
 
-## Unreleased
+## v0.8.0 (2026-12-13)
+
+In Inkwell 0.8 the server, the model file parser and the disk cache check their input before using it, a key can
+protect the API, named sessions keep projects apart on disk, and tests run on several levels. On the
+Mac, the console works and prompts are read on the matrix units of M5 and later. The CUDA engine runs the same kernels
+as 0.7.4.
+
+- **Breaking:** a server started with `--host 0.0.0.0` (or any address other than loopback) needs `--api-key`; with a
+  key, programs of the same machine need it too, unless `--local-no-key` (details below).
+- **Mac, M5 Pro:** prompt reading at 2,000 tokens 395.3 → 573.9 tokens/s (fast) and 398.8 → 555.0 (ultra-fast),
+  from the GEMMs and the prompt attention on the matrix units of M5 and later; writing unchanged (52.3 and 56.4). With
+  16-bit KV Inkwell now also reads faster than llama.cpp on the same Mac (1.28 times at 2,020 tokens, 1.41 at 32,021),
+  where v0.7.3 read 1.14 times slower at 2,020 tokens
+  ([docs/measurements/2026-12-13_v0.8-mac-m5/readme](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)).
+- **CUDA, RTX 5060 Ti:** speed within 1% of 0.7.4 in the 32K-256K tests; the gpu-check and pcheck limits, a one-time
+  comparison with llama.cpp (same tokens in 6 of 6 cases, same top-1 token in 96.9-100% of the positions) and the key
+  with the console, pi and Inkpen ([docs/measurements/2026-12-13_v0.8-cuda](docs/measurements/2026-12-13_v0.8-cuda/results.md)).
+- Not measured: the precise mode on the Mac (issue #63).
+
+### CUDA measurements for 0.8 (docs/measurements/2026-12-13_v0.8-cuda)
+- `inkwell verify`: the fast, ultra-fast and precise files match the measured SHA-256 and have valid headers.
+- `gpu-check` / `pcheck` limits `--max-kl 0.35 --max-mean-kl 0.03 --min-agree 0.85 --confident 0.6`, at least twice
+  the worst clean run, the same for every file and KV type; dropping `rmsnorm` or `pos_add` on purpose gives FAIL.
+  Dropping `moe_combine` or `attn_decode` did not change the result, so the limits were not tested on those faults.
+- Speed: 32K to 256K within 1% of 0.7.4; the public requests 3-4% below the published 0.7.4 numbers, but as fast as the
+  0.7.4 binary run the same afternoon. The resume of a 128K conversation could not be compared cleanly (the weights
+  loaded slowly from disk that day for both versions).
+- The key: 401 without it or with a wrong one, 403 with a foreign `Origin`, the console page and pi with Inkpen
+  through the key; the `/inkpen` panel of pi was not run (interactive).
 
 ### Sessions: one in VRAM, the others saved on disk (issue #79)
 - `X-Inkwell-Session: <name>` names the logical session (a project) of a request. When a request of another session
@@ -24,6 +52,10 @@
   `DELETE /v1/inkwell/sessions/{name}`.
 
 ### Mac measurements for 0.8 (docs/measurements/2026-12-13_v0.8-mac-m5)
+- **README, macOS**: the Mac numbers measured again with 0.8 on the M5 Pro: prompt reading 573.9 tokens/s (fast) and
+  555.0 (ultra-fast) instead of 395.3 and 398.8, writing unchanged (52.3 and 56.4); against llama.cpp with KV in 16
+  bits Inkwell now also reads faster (1.28 times at 2,020 tokens, 1.41 at 32,021). The needle at 262K keeps the v0.7.3
+  result ([measurements](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)).
 - **Prompt attention on the matrix units on by default** (M5 and later, issue #65): A/B on the M5 Pro, a 32,000-token
   prompt reads at 400 tokens/s instead of 360 (+11%), 2,000 tokens +3%; the perplexity of 32,000 tokens moves from
   3.4399 to 3.4403 and the KL against one token at a time stays of the size already seen. `INKWELL_METAL_ATTN_T=0`
@@ -55,6 +87,7 @@
   the counterpart of the CUDA graph. Recorded again when the console tracing changes the kernels; if a token cannot
   be recorded, every token is encoded as before. Off until measured against the default path (A/B, NLL).
 
+### Fixes found checking v0.7.4
 Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
 
 - **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,
@@ -68,6 +101,7 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   tokens/s); ultra-fast keeps the 0.7.0 measurements, the same code.
 - **History, chapter 11** (`docs/storia.md`, `docs/history.md`): the expert cache, why and how it was measured.
 
+### API, CI and the console on the Mac
 - **`/v1/models`** gives each model name the context of the mode that runs for it (issue #64): it used to give the
   largest context of any mode to every name, for example 262,144 (ultra-fast) on a Mac whose fast mode was loaded with
   131,072, so a client could take the wrong limit.
@@ -81,7 +115,8 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   not available on Apple GPUs. `metal-test` checks the three telemetry kernels against the CPU, and
   `metal-test --compile-only` compiles the Metal shaders and builds every pipeline on any Metal device: the `check`
   workflow runs it on macOS (the runner's virtual GPU has no Metal 3, so the engine cannot run there), so an error in
-  the shaders, compiled only at startup, is seen before merging. Cost with the console open: not measured yet.
+  the shaders, compiled only at startup, is seen before merging. Cost with the console open: in the Mac
+  measurements above.
 
 ### Hostile input: model file, disk cache, HTTP
 - **GGUF parser** (issue #82): every count, length and offset of the header is checked before it sizes an allocation
