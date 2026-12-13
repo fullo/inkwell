@@ -658,6 +658,20 @@ flowchart LR
     K -- ricarica il prefisso più lungo --> E[prefill solo del turno nuovo]
 ```
 
+**Sessioni (progetti).** In 16 GB entra una sola KV lunga, quindi Inkwell tiene una sessione nella VRAM e le altre su
+disco. Un client può dare un nome alla sessione con l'intestazione `X-Inkwell-Session: <nome>` (da 1 a 64 lettere,
+cifre, `.`, `_`, `-`), per esempio il nome del progetto. Quando arriva una richiesta di un'altra sessione, Inkwell
+prima salva nella cache su disco la KV che sta nella VRAM, poi serve la richiesta nuova (dal suo stato salvato, se
+c'è); senza nome succede lo stesso quando un prompt sovrascriverebbe almeno 2.048 token della KV nella VRAM. Il
+salvataggio dopo un prompt lungo avviene dopo l'invio della risposta, non prima; per una sessione con nome avviene
+subito solo se la richiesta ha letto almeno 16.384 token nuovi, altrimenti quando un'altra sessione prende la VRAM. Una richiesta che nel frattempo
+aspetta riporta i secondi in `usage.inkwell_queue_s`, e `/v1/inkwell/profile` dice cosa sta facendo il motore
+(`activity`) e quale sessione è nella VRAM (`session`). Misurato prima di questa modifica, con `main` cd4e0db
+([sessioni](docs/measurements/2026-12-13_sessions/results.md)): il salvataggio richiede circa 3 s per GB (8,3 s per
+116.569 token a 8 bit, un file di 2,80 GB), una ripresa 0,8-0,9 s dalla cache dei file di Windows e al massimo 5,1 s
+dal disco, contro 110,3 s per rileggere il prompt. La KV si ritrova sempre dai suoi token: un nome non fa mai
+riusare a Inkwell una KV calcolata su un altro testo.
+
 ## Console didattica
 
 Aprite `http://127.0.0.1:8085/console` (o il link **Console** in alto nella chat) per vedere come lavora il motore
@@ -1119,6 +1133,8 @@ sono state provate, adottate o lasciate da parte è in
 - I kernel puntano solo alla compute capability 12.0; altre GPU richiedono almeno un altro target NVRTC e nuove
   tarature.
 - Una richiesta alla volta (le richieste fanno la coda).
+- Un solo utente: Inkwell è fatto per una persona sulla sua macchina. Le sessioni tengono separati i progetti di
+  quella persona; non isolano persone diverse fra loro.
 - Solo testo: niente immagini.
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
   M5 Pro (e, come riferimento minimo, su un M1 Pro con la v0.7.1). Gli eseguibili per Linux sono pubblicati, ma su
