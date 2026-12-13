@@ -364,18 +364,31 @@ pub fn scan(dir: &Path, sig: &str) -> Vec<Entry> {
     v
 }
 
-/// Remove the least recently used files until the directory holds at most `max_bytes`.
+/// A `.tmp` file older than this was left by a write that never ended (a crash, a power cut, a killed server).
+const STALE_TMP: std::time::Duration = std::time::Duration::from_secs(600);
+
+/// Remove the least recently used files until the directory holds at most `max_bytes`, and the `.tmp` files that
+/// writes interrupted long ago left behind (they were never counted nor deleted before).
 pub fn evict(dir: &Path, max_bytes: u64) {
-    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = std::fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("inkv"))
-        .filter_map(|e| {
-            let m = e.metadata().ok()?;
-            Some((m.accessed().or_else(|_| m.modified()).ok()?, m.len(), e.path()))
-        })
-        .collect();
+    let now = std::time::SystemTime::now();
+    let mut files: Vec<(std::time::SystemTime, u64, PathBuf)> = Vec::new();
+    for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let p = e.path();
+        let Ok(m) = e.metadata() else { continue };
+        match p.extension().and_then(|x| x.to_str()) {
+            Some("inkv") => {
+                if let Ok(t) = m.accessed().or_else(|_| m.modified()) {
+                    files.push((t, m.len(), p));
+                }
+            }
+            Some("tmp") => {
+                if m.modified().ok().and_then(|t| now.duration_since(t).ok()).is_some_and(|age| age > STALE_TMP) {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+            _ => {}
+        }
+    }
     let mut total: u64 = files.iter().map(|f| f.1).sum();
     files.sort();
     for (_, len, p) in files {
@@ -704,4 +717,21 @@ mod tests {
         let dt = t.elapsed().as_secs_f64();
         println!("xxh64: {:.1} GB/s ({s:x})", 3.0 * b.len() as f64 / dt / 1e9);
     }
+
+    #[test]
+    fn stale_tmp_files_are_removed() {
+        let d = std::env::temp_dir().join(format!("inkwell-kv-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        let old = d.join("x.tmp");
+        let f = std::fs::File::create(&old).unwrap();
+        f.set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(3600)).unwrap();
+        drop(f);
+        let fresh = d.join("y.tmp");
+        std::fs::write(&fresh, b"being written").unwrap();
+        evict(&d, u64::MAX);
+        assert!(!old.exists() && fresh.exists(), "an old .tmp is removed, one being written is kept");
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
 }

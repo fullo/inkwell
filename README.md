@@ -688,7 +688,8 @@ Options of `serve`:
 | option | default | meaning |
 |---|---|---|
 | `--host`, `--port` | `127.0.0.1`, `8085` | listening address; any address that is not a loopback one (`0.0.0.0`, a LAN address) needs `--api-key` ([access from other machines](#access-from-other-machines)) |
-| `--api-key` | none (or `INKWELL_API_KEY`) | key the clients send as `Authorization: Bearer KEY` or `x-api-key: KEY`; at least 16 characters |
+| `--api-key` | none (or `INKWELL_API_KEY`) | key the clients send as `Authorization: Bearer KEY` or `x-api-key: KEY`; at least 16 characters; with a key every request needs it, also from this machine |
+| `--local-no-key` | off | with `--api-key`: the programs of this machine need no key (not with a proxy or a tunnel on the machine) |
 | `--cors-origin` | none | web origins allowed besides the server's own pages, comma-separated (`*`: any) |
 | `--allowed-host` | none | names, besides `localhost` and IP addresses, accepted in the `Host` header of requests without the key |
 | `--max-body-mb` | `32` | largest request body; larger ones get 413 |
@@ -730,12 +731,25 @@ inkwell serve --host 0.0.0.0 --api-key KEY
 ```
 
 Clients send the key as `Authorization: Bearer KEY` (OpenAI and Ollama clients: it is their "API key" field) or as
-`x-api-key: KEY` (Anthropic). The GUI and the console ask for it the first time the API answers 401 and keep it in
-the browser. Requests from this machine need no key, as long as their `Host` is `localhost` or an IP address: a site
-whose name points to 127.0.0.1 (DNS rebinding) is refused. A request from a web page (it carries an `Origin`) is
-accepted only from the pages of Inkwell itself or from the origins given with `--cors-origin`; any other page is
-refused before the server does anything. At most 64 requests are open at once (503 beyond), and a body may be at most
-32 MB (`--max-body-mb`). The key travels in clear over HTTP: on a network you do not trust, put a TLS proxy in front.
+`x-api-key: KEY` (Anthropic); for Inkpen set `INKWELL_API_KEY=KEY` in the environment of pi. The GUI and the console
+ask for it the first time the API answers 401 and keep it in the browser.
+
+- **With a key, every request needs it, also the ones from this machine.** Behind a reverse proxy or a tunnel on
+  the same machine (nginx, cloudflared, ngrok, `ssh -R`) every client of the internet reaches Inkwell from
+  127.0.0.1, and nothing in the request tells it from a local program. On a machine with no proxy or tunnel,
+  `--local-no-key` lets the programs of this machine in without the key again. A request that says it was forwarded
+  (`X-Forwarded-For`, `Forwarded`, `Via`, `X-Real-IP`, `CF-Connecting-IP`...) always needs the key.
+- **Without a key** (Inkwell listening on `127.0.0.1`) only this machine is served, and only with a `Host` of
+  `localhost` or an IP address (`--allowed-host` adds names): a site whose name points to 127.0.0.1 (DNS rebinding)
+  is refused.
+- **Web pages**: a request that carries an `Origin` is accepted only from the pages of Inkwell itself or from the
+  origins given with `--cors-origin`; any other page is refused before the server does anything. `--cors-origin '*'`
+  is accepted only together with a key.
+- **Limits**: at most 64 requests open at once (503 beyond), a body of at most 32 MB (`--max-body-mb`, 413 beyond).
+- **What is not covered**: the HTTP library (tiny_http) gives every connection a thread and reads the request line
+  and the headers with no time or size limit, before Inkwell sees them. The key travels in clear over HTTP. To expose
+  Inkwell to the internet, put in front a reverse proxy with TLS, timeouts and connection limits, and keep the key
+  (without `--local-no-key`).
 
 ### HTTP endpoints
 

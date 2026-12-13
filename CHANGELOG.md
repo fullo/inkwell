@@ -29,15 +29,30 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   no duplicate keys or tensors). A damaged or tampered file is an error, never a panic.
 - **Disk KV cache** (issue #83): files are checked against their size at startup and against the engine before a
   load; new files (`INKV0002`) carry XXH64 checksums of the tokens, of every checkpoint and of the rows each checkpoint
-  reads, verified while reading (23 GB/s on the M5 Pro: about 0.13 s for a 3 GB file). A file that fails is deleted
-  and the prompt is read again instead of failing the request. Files are synced before the rename. `INKV0001` files
+  reads, verified while reading (the speed of the checksum: `cargo test --release -- --ignored xxh64_speed`; the cost on a
+  real resume is measured with the 0.8 measurements). A file that fails is deleted and the prompt is read again
+  instead of failing the request. Files are synced before the rename; `.tmp` files left by a write that never ended
+  are deleted after 10 minutes (they were never deleted before). `INKV0001` files
   of v0.7.4 still load, without checksums.
 - **HTTP server** (issue #81): a non-loopback `--host` needs `--api-key` (or `INKWELL_API_KEY`), sent as
-  `Authorization: Bearer` or `x-api-key`; without the key, only this machine with a `Host` of `localhost` or an IP
-  address (against DNS rebinding); requests with an `Origin` only from Inkwell's own pages or `--cors-origin` (CORS
-  names the origin, no longer `*`); bodies up to 32 MB (`--max-body-mb`, 413 beyond); at most 64 open requests (503
-  beyond). The GUI and the console ask for the key on a 401. **Breaking**: a server started with `--host 0.0.0.0`
-  and no key now refuses to start.
+  `Authorization: Bearer` or `x-api-key`. With a key every request needs it, also from this machine (a reverse proxy
+  or a tunnel on the machine makes every client a local one); `--local-no-key` gives the programs of this machine
+  their exemption back, and a request with forwarding headers (`X-Forwarded-For`, `Via`...) always needs the key.
+  Without a key, only this machine with a `Host` of `localhost` or an IP address (against DNS rebinding). Requests
+  with an `Origin` only from Inkwell's own pages or `--cors-origin` (CORS names the origin, no longer `*`;
+  `--cors-origin '*'` only with a key). Bodies up to 32 MB (`--max-body-mb`, 413 beyond); at most 64 open requests
+  (503 beyond). The GUI and the console ask for the key on a 401.
+- **Server crash fixed**: one request with a huge `Content-Length` (for example 10^12) that the server refused, then
+  closed, ended the process: tiny_http 0.12 allocated the declared size to discard the unread body. tiny_http 0.12.0
+  is now in `vendor/tiny_http` with that buffer capped at 64 KB (one line changed). The defect was in earlier
+  versions too (read in the code of tiny_http; reproduced only on this branch).
+- **Refused requests no longer hold one of the 64 places** while tiny_http waits for a body they never send, and
+  the 503 of a request with a body is written off the accept loop: 65 idle connections used to stop the server.
+- Tests: 30 adversarial tests of the access rules and of the real accept loop and `handle()` on a socket (Host
+  spellings, DNS rebinding, Origin, key tricks, body limits, forwarded requests, slow and idle connections).
+- **Breaking**: a server started with `--host 0.0.0.0` and no key no longer starts; with a key, programs of the
+  same machine that send no key need it, or `--local-no-key`. Inkpen sends the key from `INKWELL_API_KEY` (Inkpen
+  PR #16).
 
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units

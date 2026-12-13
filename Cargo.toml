@@ -29,3 +29,8 @@ opt-level = 3
 lto = "fat"
 codegen-units = 1
 debug = 1
+
+# tiny_http 0.12.0 with one line changed (src/util/equal_reader.rs: the buffer that discards an unread body is 64 KB,
+# not the declared Content-Length)
+[patch.crates-io]
+tiny_http = { path = "vendor/tiny_http" }
