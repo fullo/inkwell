@@ -9,7 +9,11 @@ conservando quanta più qualità del modello la scheda permette.**
 
 **Da dove vengono i numeri.** Ogni numero sul motore CUDA di Inkwell in questo README è stato misurato con
 **Inkwell v0.7.4** sulla macchina descritta [più sotto](#macchina), salvo dove la frase dice altro: restano alcune
-misure della v0.7.0 dove la 0.7.4 esegue lo stesso codice (tutti gli esperti nella scheda), e ognuna lo dice. Ogni
+misure della v0.7.0 dove la 0.7.4 esegue lo stesso codice (tutti gli esperti nella scheda), e ognuna lo dice. La versione 0.8
+esegue gli stessi kernel CUDA della 0.7.4; rimisurata il 13/12/2026, legge e genera entro l'1% dai numeri della 0.7.4
+nelle prove da 32K a 256K, e nelle richieste pubbliche è stata veloce quanto l'eseguibile della 0.7.4 provato lo stesso
+pomeriggio ([dati della 0.8](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only)). Fa eccezione la cache su disco, i cui file ora hanno dei
+checksum (vedete [la cache su disco](#contesto-lungo-compressione-della-kv-e-cache-su-disco)). Ogni
 misura ha la sua cartella con l'output grezzo, i comandi esatti e lo stato della GPU durante la prova:
 [docs/measurements/2026-12-12_v0.7.4-release](docs/measurements/2026-12-12_v0.7.4-release/results.md). I numeri di llama.cpp vengono dalle due build pubbliche più
 recenti al 12/12/2026, misurate lo stesso giorno sullo stesso PC: la build ufficiale b13171 e la build b13146 di
@@ -645,7 +649,12 @@ l'anello a 8 bit della KV mista e gli stati delle convoluzioni). Un prompt succe
 ricarica il prefisso salvato più lungo invece di rileggerlo. Misurato dopo un riavvio
 con una conversazione di 130.676 token ([ripresa](docs/measurements/2026-12-12_v0.7.4-release/results.md#resume-after-a-restart)): la prima
 richiesta dopo il riavvio, ripristino dello stato dal disco compreso, richiede 2,9 s sia con la memoria a 8 bit sia
-con quella a 4 bit, dove leggere il testo aveva richiesto 124,3 e 99,0 s; i file occupano 3,04 GB e 2,73 GB.
+con quella a 4 bit, dove leggere il testo aveva richiesto 124,3 e 99,0 s; i file occupano 3,04 GB e 2,73 GB. Dalla 0.8 i file
+hanno anche dei checksum XXH64, controllati durante la lettura (circa 0,5 s per il file da 3,04 GB, ai 6,2 GB/s misurati
+su questo PC). Il 13/12/2026 la ripresa è stata rimisurata, ma quel giorno il PC leggeva lentamente i pesi dal disco
+con entrambe le versioni (42 s invece di 4-29 s), quindi non è un confronto netto: avviate lo stesso pomeriggio, due prove
+ciascuna, la 0.8 ha risposto dalla cache 15,2 s dopo che il server era pronto e la 0.7.4 12,4 s; le due prove non
+separano i checksum dalla lettura del file ([dati](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only)).
 
 ```mermaid
 flowchart LR

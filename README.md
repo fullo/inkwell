@@ -9,7 +9,11 @@ model's quality as the card allows.**
 
 **Where the numbers come from.** Every number about Inkwell's CUDA engine in this README was measured with
 **Inkwell v0.7.4** on the machine described [below](#machine), unless the sentence says otherwise: a few measurements
-of v0.7.0 stay where 0.7.4 runs the same code (every expert on the card), and each of them says so. Each measurement
+of v0.7.0 stay where 0.7.4 runs the same code (every expert on the card), and each of them says so. Version 0.8 runs the
+same CUDA kernels as 0.7.4; measured again on 2026-12-13, it reads and generates within 1% of the 0.7.4 numbers in
+the 32K-256K tests, and in the public requests it was as fast as the 0.7.4 binary run the same afternoon
+([0.8 data](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only)). The exception is the disk cache, whose files now carry checksums (see
+[the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)). Each measurement
 has its own folder with the raw output, the exact commands and the state of the GPU during the run:
 [docs/measurements/2026-12-12_v0.7.4-release](docs/measurements/2026-12-12_v0.7.4-release/results.md). The llama.cpp numbers come from the two newest public builds on
 2026-12-12, measured the same day on the same PC: the official build b13171 and Unsloth's build b13146
@@ -626,7 +630,12 @@ expert in RAM with the least recently used one in VRAM, prompt reading copies th
 convolution states). A later prompt that starts the same way reloads the longest saved prefix instead of reading it
 again. Measured after a restart with a 130,676-token conversation ([resume](docs/measurements/2026-12-12_v0.7.4-release/results.md#resume-after-a-restart)): the
 first request after the restart, state restored from disk included, takes 2.9 s with 8-bit and with 4-bit memory, where
-reading the text had taken 124.3 and 99.0 s; the files take 3.04 GB and 2.73 GB.
+reading the text had taken 124.3 and 99.0 s; the files take 3.04 GB and 2.73 GB. Since 0.8 the files also carry
+XXH64 checksums, checked while they are read (about 0.5 s for the 3.04 GB file at the 6.2 GB/s measured on this PC). On
+2026-12-13 the resume was measured again, but on that day the PC read the weights slowly from disk for both versions
+(42 s instead of 4-29 s), so it is not a clean comparison: started the same afternoon, two runs each, 0.8 answered
+from the cache 15.2 s after the server was up and 0.7.4 12.4 s; the two runs do not separate the checksums from the
+reading of the file ([data](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only)).
 
 ```mermaid
 flowchart LR
