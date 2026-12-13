@@ -1,0 +1,54 @@
+Header of the .inkv files in the cache of stage switch_named (PR #102, bbb96a6).
+ckpt fields from the header: [pos, byte offset, byte length, hash]; pos and length listed here.
+Log line: line number in switch_named.log of the 'KV saved' that wrote the file (matched by token count).
+Kind: 'suspend' when the next log line is 'session X suspended', else the save after a request.
+
+9b1cfac1afa5a186-69013.inkv  owner=project-A  magic=INKV0002  lmax=69013  size=1968133323 B
+    ckpt pos=66452  len=255492096 B  hash=1661579758375372950
+    ckpt pos=66461  len=255492096 B  hash=8785571277250962520
+    ckpt pos=69013  len=255492096 B  hash=14924142472554495018
+    written by log line 9: KV saved to disk: 69013 tokens, 3 checkpoints, 7.4s  [after a request]
+
+38115108258d1970-63900.inkv  owner=project-B  magic=INKV0002  lmax=63900  size=1879105788 B
+    ckpt pos=61166  len=255492096 B  hash=2809110528240112008
+    ckpt pos=61175  len=255492096 B  hash=7483624985952631380
+    ckpt pos=63900  len=255492096 B  hash=1195517308831256667
+    written by log line 10: KV saved to disk: 63900 tokens, 3 checkpoints, 6.5s  [after a request]
+
+2ce062d6c9416ff5-59356.inkv  owner=project-C  magic=INKV0002  lmax=59356  size=1799985653 B
+    ckpt pos=56668  len=255492096 B  hash=2129385287670173778
+    ckpt pos=56677  len=255492096 B  hash=726112012260111454
+    ckpt pos=59356  len=255492096 B  hash=18383956679189666405
+    written by log line 11: KV saved to disk: 59356 tokens, 3 checkpoints, 5.9s  [after a request]
+
+507378c08fadf02b-71596.inkv  owner=project-A  magic=INKV0002  lmax=71596  size=1757615715 B
+    ckpt pos=69021  len=255492096 B  hash=8607086643883243052
+    ckpt pos=71596  len=255492096 B  hash=13491017313759730598
+    written by log line 13: KV saved to disk: 71596 tokens, 2 checkpoints, 6.6s  [suspend: session project-A suspended in 7.0s]
+
+b3ec567aff8699f1-66721.inkv  owner=project-B  magic=INKV0002  lmax=66721  size=1672732208 B
+    ckpt pos=63908  len=255492096 B  hash=12952542422978782197
+    ckpt pos=66721  len=255492096 B  hash=8912753412749924094
+    written by log line 16: KV saved to disk: 66721 tokens, 2 checkpoints, 5.8s  [suspend: session project-B suspended in 6.1s]
+
+755ed79187f5d3a1-61858.inkv  owner=project-C  magic=INKV0002  lmax=61858  size=1588057659 B
+    ckpt pos=59364  len=255492096 B  hash=7307404991766127950
+    ckpt pos=61858  len=255492096 B  hash=6263701313089758773
+    written by log line 19: KV saved to disk: 61858 tokens, 2 checkpoints, 5.7s  [suspend: session project-C suspended in 6.0s]
+
+72d893950d1091fc-74193.inkv  owner=project-A  magic=INKV0002  lmax=74193  size=1802834685 B
+    ckpt pos=71580  len=255492096 B  hash=43958839153216668
+    ckpt pos=74193  len=255492096 B  hash=11878354711762508599
+    written by log line 22: KV saved to disk: 74193 tokens, 2 checkpoints, 6.0s  [suspend: session project-A suspended in 6.3s]
+
+f3c0b9e9f44e5378-70022.inkv  owner=project-B  magic=INKV0002  lmax=70022  size=1730209219 B
+    ckpt pos=66705  len=255492096 B  hash=8891086126474202604
+    ckpt pos=70022  len=255492096 B  hash=4842277246859247475
+    written by log line 25: KV saved to disk: 70022 tokens, 2 checkpoints, 6.4s  [suspend: session project-B suspended in 6.7s]
+
+Containment per session (does the newest file hold every checkpoint pos of the older ones?):
+  project-A: 9b1cfac1afa5a186-69013.inkv vs newest 72d893950d1091fc-74193.inkv: positions missing in newest = [66452, 66461, 69013]; pos+hash missing = [66452, 66461, 69013]
+  project-A: 507378c08fadf02b-71596.inkv vs newest 72d893950d1091fc-74193.inkv: positions missing in newest = [69021, 71596]; pos+hash missing = [69021, 71596]
+  project-B: 38115108258d1970-63900.inkv vs newest f3c0b9e9f44e5378-70022.inkv: positions missing in newest = [61166, 61175, 63900]; pos+hash missing = [61166, 61175, 63900]
+  project-B: b3ec567aff8699f1-66721.inkv vs newest f3c0b9e9f44e5378-70022.inkv: positions missing in newest = [63908, 66721]; pos+hash missing = [63908, 66721]
+  project-C: 2ce062d6c9416ff5-59356.inkv vs newest 755ed79187f5d3a1-61858.inkv: positions missing in newest = [56668, 56677, 59356]; pos+hash missing = [56668, 56677, 59356]
