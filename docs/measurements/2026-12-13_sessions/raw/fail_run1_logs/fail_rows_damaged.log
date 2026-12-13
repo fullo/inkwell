@@ -1,0 +1,9 @@
+kernels compiled in 840.72ms
+uploaded 10.61 GiB of weights in 4.99s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.72 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\rt79\work\cache_fail_rows_damaged (1 usable files)
+Fast mode ready in 6.1s (context 140000)
+inkwell listening on http://127.0.0.1:8087  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV from disk: 14782 tokens in 0.21s (F:\Claude-Data\rt79\work\cache_fail_rows_damaged\fca6332287a1ee8b-14799.inkv)

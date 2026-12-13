@@ -181,11 +181,13 @@ def chat(a, srv, messages, label):
     m_l = re.search(r"KV from disk: (\d+) tokens in ([\d.]+)s", loaded[-1]) if loaded else None
     u = r.get("usage", {}) if isinstance(r, dict) else {}
     ans = r["choices"][0]["message"].get("content", "") if st == 200 and r.get("choices") else ""
+    # the model thinks first: with max_tokens 24 the text is in reasoning_content (src/server.rs), content stays empty
+    reasoning = r["choices"][0]["message"].get("reasoning_content", "") if st == 200 and r.get("choices") else ""
     return {"label": label, "http": st, "client_s": s, "prompt_tokens": u.get("prompt_tokens"),
             "cached_tokens": (u.get("prompt_tokens_details") or {}).get("cached_tokens"),
             "save": {"tokens": int(m_s[1]), "ckpts": int(m_s[2]), "seconds": float(m_s[3])} if m_s else None,
             "load": {"tokens": int(m_l[1]), "seconds": float(m_l[2])} if m_l else None,
-            "answer": ans, "error": None if st == 200 else r, "server_alive": srv.alive(),
+            "answer": ans, "reasoning": reasoning, "error": None if st == 200 else r, "server_alive": srv.alive(),
             "log_tail": new[-6:], **mem}
 
 
@@ -322,7 +324,7 @@ def stage_fail(a, corpus, ratio):
             rec(a, "fail.jsonl", {"stage": "fail", "label": name, "start_error": repr(e), "mutation": info}); return
         start_lines = [l for l in s.lines() if "disk KV cache" in l]
         r = chat(a, s, conv(t, [(QUESTIONS[1], None)]), name)
-        r.update(stage="fail", mutation=info, startup=start_lines, same_answer_as_ref=(r["answer"] == ref2["answer"]))
+        r.update(stage="fail", mutation=info, startup=start_lines, same_answer_as_ref=((r["answer"], r["reasoning"]) == (ref2["answer"], ref2["reasoning"])))
         if s.alive():
             r2 = chat(a, s, conv(t, [(QUESTIONS[2], None)]), name + "-next")
             r["next_request"] = {k: r2[k] for k in ("http", "client_s", "cached_tokens", "load", "error", "server_alive")}
@@ -390,7 +392,7 @@ def stage_fail(a, corpus, ratio):
     th.start(); time.sleep(0.3); s.p.kill(); th.join(30); s.stop()
     s = Server(a, "fail_kill_load_restart", "q8", d)
     r = chat(a, s, conv(t, [(QUESTIONS[1], None)]), "kill_load-restart")
-    r.update(stage="fail", same_answer_as_ref=(r["answer"] == ref2["answer"]), files_after=files_of(d))
+    r.update(stage="fail", same_answer_as_ref=((r["answer"], r["reasoning"]) == (ref2["answer"], ref2["reasoning"])), files_after=files_of(d))
     s.stop(); rec(a, "fail.jsonl", r)
     if not a.keep:
         for x in ("base", "kill_save", "kill_load"):

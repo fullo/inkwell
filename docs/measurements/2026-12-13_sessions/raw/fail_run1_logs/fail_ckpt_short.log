@@ -1,0 +1,12 @@
+kernels compiled in 910.78ms
+uploaded 10.61 GiB of weights in 5.14s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.72 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\rt79\work\cache_fail_ckpt_short (1 usable files)
+Fast mode ready in 6.2s (context 140000)
+inkwell listening on http://127.0.0.1:8087  (GUI: /  OpenAI: /v1  Ollama: /api)
+
+thread '<unnamed>' (47552) panicked at src\kvdisk.rs:59:62:
+range end index 128974848 out of range for slice of length 127746048
+note: run with `RUST_BACKTRACE=1` environment variable to display a backtrace
