@@ -639,6 +639,18 @@ flowchart LR
     K -- reload longest prefix --> E[prefill only the new turn]
 ```
 
+**Sessions (projects).** Only one long KV fits in 16 GB, so Inkwell keeps one session in VRAM and the others on disk.
+A client can name the session with the header `X-Inkwell-Session: <name>` (1-64 letters, digits, `.`, `_`, `-`), for
+example the name of the project. When a request of another session arrives, Inkwell first saves the KV in VRAM to
+the disk cache, then serves the new request (from its own saved state, if any); without a name, the same happens when
+a prompt would overwrite 2,048 tokens or more of the KV in VRAM. The save after a long prompt is done after the
+answer is sent, not before it. A request that waits meanwhile reports the seconds in `usage.inkwell_queue_s`, and
+`/v1/inkwell/profile` says what the engine is doing (`activity`) and which session is in VRAM (`session`). Measured
+before this change, with `main` cd4e0db ([sessions](docs/measurements/2026-12-13_sessions/results.md)): the save
+takes about 3 s per GB (8.3 s for 116,569 tokens at 8 bits, a 2.80 GB file), a resume 0.8-0.9 s from the Windows
+file cache and at most 5.1 s from the disk, against 110.3 s to read the prompt again. The KV is still found by its
+tokens: a name never makes Inkwell reuse a KV computed on another text.
+
 ## Teaching console
 
 Open `http://127.0.0.1:8085/console` (or the **Console** link at the top of the chat) to watch how the engine works
@@ -1088,6 +1100,8 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 
 - Kernels target compute capability 12.0 only; other GPUs need at least a different NVRTC target and retuning.
 - One request at a time (requests queue).
+- One user: Inkwell is made for one person on their own machine. Sessions keep that person's projects apart; they
+  do not isolate different people from each other.
 - Text only: no images.
 - Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M5 Pro
   (and, as a minimum reference, on an M1 Pro with v0.7.1).

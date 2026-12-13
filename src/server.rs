@@ -249,6 +249,8 @@ pub enum Ev {
         cached: usize,
         /// positions (tokens) of the checkpoints the client asked for that can be restored
         checkpoints: Vec<usize>,
+        /// seconds the request waited before its prefill started (queue, saving another session, weights switch)
+        queue_s: f64,
     },
     Error(String),
 }
@@ -263,6 +265,9 @@ pub struct Job {
     stop: Vec<String>,
     marks: Vec<Mark>,
     loop_guard: Option<LoopConfig>,
+    /// the logical session (project) named by the client with the X-Inkwell-Session header
+    session: Option<String>,
+    queued: Instant,
     tx: Sender<Ev>,
     cancel: Arc<AtomicBool>,
 }
@@ -548,7 +553,87 @@ impl<'a> OutParser<'a> {
     }
 }
 
-fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: Vec<u32>) -> Result<()> {
+/// A save to the disk cache decided during a request and done after its answer was sent.
+struct PendingSave {
+    toks: Vec<u32>,
+    ckpts: Vec<gpu::kvdisk::Ckpt>,
+}
+
+fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave) -> Result<()> {
+    let Some(dc) = &mut sess.disk else { return Ok(()) };
+    let (toks, ckpts) = (ps.toks, ps.ckpts);
+    let n = toks.len();
+    let covered = dc.entries.iter().any(|e| {
+        e.lmax >= n && common_prefix(&e.tokens, &toks) >= n && ckpts.iter().all(|c| e.ckpts.iter().any(|x| x.0 == c.pos))
+    });
+    if covered {
+        return Ok(());
+    }
+    let ts = Instant::now();
+    let rows = eng.dump_rows(n)?;
+    let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
+    gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &eng.row_streams(), &rows, &ckpts)?;
+    drop(rows);
+    eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
+    gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
+    dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
+    Ok(())
+}
+
+/// Suspend the session in VRAM before another one overwrites it: its KV rows and its state at the end of what it
+/// holds go to the disk cache, with the checkpoints still kept in memory for it (the client's marks), unless the
+/// disk already holds that state or less than 2,048 tokens would be lost (reading them again costs less than the
+/// save, about 3 s per GB: docs/measurements/2026-12-13_sessions). Returns the seconds spent, if it saved.
+fn suspend(eng: &Engine, sess: &mut Session) -> Result<Option<f64>> {
+    let p = sess.cached.len();
+    let Some(dc) = &sess.disk else { return Ok(None) };
+    if p < dc.min_tokens {
+        return Ok(None);
+    }
+    let on_disk = dc
+        .entries
+        .iter()
+        .flat_map(|e| {
+            let l = common_prefix(&e.tokens, &sess.cached);
+            e.ckpts.iter().map(move |c| c.0).filter(move |&q| q <= l)
+        })
+        .max()
+        .unwrap_or(0);
+    if p - on_disk < 2048 {
+        return Ok(None);
+    }
+    // the state after the last token fed (the position may already count a token sampled and not fed)
+    let pos = eng.pos()?;
+    if pos != p && pos != p + 1 {
+        eprintln!("session not suspended: engine at {pos}, session holds {p} tokens");
+        return Ok(None);
+    }
+    let t = Instant::now();
+    let mut ckpts: Vec<gpu::kvdisk::Ckpt> = sess
+        .mem
+        .iter()
+        .filter(|m| m.prefix.len() < p && sess.cached[..m.prefix.len()] == m.prefix[..])
+        .map(|m| gpu::kvdisk::Ckpt { pos: m.prefix.len(), data: m.data.clone() })
+        .collect();
+    ckpts.sort_by_key(|c| c.pos);
+    ckpts.dedup_by_key(|c| c.pos);
+    ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    let toks = sess.cached.clone();
+    save_to_disk(eng, sess, PendingSave { toks, ckpts })?;
+    Ok(Some(t.elapsed().as_secs_f64()))
+}
+
+/// Whether a job starts another session than the one in VRAM: a different name, or (when a name is missing)
+/// a prompt that would overwrite at least 2,048 tokens of the KV in VRAM.
+fn switches_session(active: &Option<String>, job: &Option<String>, cached: &[u32], toks: &[u32]) -> bool {
+    match (active, job) {
+        (Some(a), Some(b)) => a != b,
+        _ => cached.len().saturating_sub(common_prefix(cached, toks)) >= 2048,
+    }
+}
+
+fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: Vec<u32>) -> Result<Option<PendingSave>> {
+    let queue_s = job.queued.elapsed().as_secs_f64();
     if toks.len() + 1 >= eng.max_ctx {
         return Err(anyhow!(
             "prompt of {} tokens does not fit the context of {}",
@@ -891,24 +976,8 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     }
     eng.snapshot(1, false)?;
     sess.snap_at[1] = sess.cached.len();
-    if saving && !ckpts.is_empty() {
-        if let Some(dc) = &mut sess.disk {
-            let n = toks.len();
-            let covered = dc.entries.iter().any(|e| {
-                e.lmax >= n && common_prefix(&e.tokens, &toks) >= n && ckpts.iter().all(|c| e.ckpts.iter().any(|x| x.0 == c.pos))
-            });
-            if !covered {
-                let ts = Instant::now();
-                let rows = eng.dump_rows(n)?;
-                let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
-                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &eng.row_streams(), &rows, &ckpts)?;
-                drop(rows);
-                eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
-                gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
-                dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
-            }
-        }
-    }
+    // the save to the disk cache happens after the answer is sent (the worker calls save_to_disk)
+    let pending = (saving && !ckpts.is_empty() && sess.disk.is_some()).then(|| PendingSave { toks: toks.clone(), ckpts });
     if tool_called && reason == "stop" {
         reason = "tool_calls";
     }
@@ -921,6 +990,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         .copied()
         .filter(|&p| {
             sess.mem.iter().any(|m| m.prefix.len() == p && toks[..p] == m.prefix[..])
+                || pending.as_ref().is_some_and(|ps| ps.ckpts.iter().any(|c| c.pos == p))
                 || sess.disk.as_ref().is_some_and(|dc| {
                     dc.entries.iter().any(|e| e.ckpts.iter().any(|c| c.0 == p) && common_prefix(&e.tokens, &toks) >= p)
                 })
@@ -929,7 +999,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if let Some(msg) = parser.invalid.take() {
         // an error instead of a tool call with empty arguments; the KV cache stays valid
         let _ = job.tx.send(Ev::Error(msg));
-        return Ok(());
+        return Ok(pending);
     }
     let _ = job.tx.send(Ev::Done {
         reason,
@@ -939,8 +1009,9 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         decode_s: t1.elapsed().as_secs_f64(),
         cached: start,
         checkpoints,
+        queue_s,
     });
-    Ok(())
+    Ok(pending)
 }
 
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1133,8 +1204,27 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         }
     };
     set_status(&cur);
+    let activity = |what: Option<String>| {
+        status.lock().unwrap()["activity"] = json!(what);
+    };
+    // the logical session whose KV is in VRAM (None: no name was given)
+    let mut active: Option<String> = None;
     for job in rx {
         let toks = tok.encode(&job.prompt);
+        // another session is about to overwrite the KV in VRAM: save it first (also before a weights switch)
+        if let Some(l) = cur.as_mut() {
+            if switches_session(&active, &job.session, &l.sess.cached, &toks) {
+                activity(Some(format!("saving session {} ({} tokens)", active.as_deref().unwrap_or("(no name)"), l.sess.cached.len())));
+                match suspend(&l.eng, &mut l.sess) {
+                    Ok(Some(s)) => eprintln!("session {} suspended in {s:.1}s", active.as_deref().unwrap_or("(no name)")),
+                    Ok(None) => {}
+                    Err(e) => eprintln!("session {} not suspended: {e:#}", active.as_deref().unwrap_or("(no name)")),
+                }
+                activity(None);
+            }
+        }
+        active = job.session.clone();
+        status.lock().unwrap()["session"] = json!(active);
         let mut want = models.choose(&job, toks.len());
         // a conversation that continues on the fast weights stays there (no reload, the cache is reused)
         if let Some(l) = &cur {
@@ -1163,11 +1253,24 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         if let Err(e) = l.eng.set_trace(open, alts) {
             eprintln!("console telemetry: {e:#}");
         }
-        if let Err(e) = run_job(&l.eng, &tok, &mut l.sess, &job, toks) {
-            crate::telemetry::failed(&format!("{e:#}"));
-            l.sess.cached.clear();
-            l.sess.snap_at = [0, 0];
-            let _ = job.tx.send(Ev::Error(format!("{e:#}")));
+        let pending = match run_job(&l.eng, &tok, &mut l.sess, &job, toks) {
+            Ok(p) => p,
+            Err(e) => {
+                crate::telemetry::failed(&format!("{e:#}"));
+                l.sess.cached.clear();
+                l.sess.snap_at = [0, 0];
+                let _ = job.tx.send(Ev::Error(format!("{e:#}")));
+                None
+            }
+        };
+        // the answer is complete for the client once its channel closes; the save comes after it
+        drop(job);
+        if let Some(ps) = pending {
+            activity(Some(format!("saving session {} ({} tokens)", active.as_deref().unwrap_or("(no name)"), ps.toks.len())));
+            if let Err(e) = save_to_disk(&l.eng, &mut l.sess, ps) {
+                eprintln!("KV not saved to disk: {e:#}");
+            }
+            activity(None);
         }
         set_status(&cur);
     }
@@ -1287,6 +1390,7 @@ fn harness_hints() -> Value {
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
         "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
         "Loops: the generation stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times in the thinking, twice as many in the answer; tool calls are not watched); it ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have'; keep the reasoning effort, since changing it makes Inkwell read the whole prompt again.",
+        "Sessions: send the header X-Inkwell-Session: <project name> (1-64 letters, digits, '.', '_', '-') with every request of a project. When a request of another session arrives, the KV in VRAM is saved to disk first (about 3 s per GB) and the new session resumes from its own saved state; usage.inkwell_queue_s says how long the request waited, profile.activity what the engine is doing. Without the header, a prompt that would overwrite 2,048 tokens or more of the KV in VRAM counts as another session. One user only: sessions keep projects apart, not people.",
         "Side requests (a question about the conversation, a summary) that branch off and are then dropped are free: the state before the last message of every prompt is kept, so the next turn of the main conversation resumes from it (side_branches: true)."
     ])
 }
@@ -1301,6 +1405,7 @@ struct Params {
     stop: Vec<String>,
     marks: Vec<Mark>,
     loop_guard: Option<LoopConfig>,
+    session: Option<String>,
 }
 
 fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
@@ -1316,6 +1421,8 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
         stop: p.stop,
         marks: p.marks,
         loop_guard: p.loop_guard,
+        session: p.session,
+        queued: Instant::now(),
         tx,
         cancel: cancel.clone(),
     };
@@ -1343,7 +1450,7 @@ fn random_seed() -> u64 {
 }
 
 /// OpenAI /v1/chat/completions
-fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
     let messages = body
         .get("messages")
         .and_then(Value::as_array)
@@ -1362,6 +1469,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
         prompt,
         marks,
         loop_guard: request_loop_guard(ctx, body),
+        session: session.clone(),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body
             .get("max_completion_tokens")
@@ -1410,6 +1518,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
             decode_s,
             cached,
             checkpoints,
+            queue_s,
         }) = done
         else {
             return Err(anyhow!("no result"));
@@ -1425,7 +1534,7 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
             "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
             "choices": [{"index": 0, "message": msg, "finish_reason": openai_reason(reason)}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason},
+                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s},
             "timings": {"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s, "predicted_per_second": gen_tokens as f64 / decode_s},
         });
         let r = json_response(200, &v);
@@ -1474,10 +1583,11 @@ fn openai_chat(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Re
                     decode_s,
                     cached,
                     checkpoints,
+                    queue_s,
                 } => {
                     let mut b = chunk(json!({}), json!(openai_reason(reason)));
                     let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason});
+                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s});
                     let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
                                          "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
                     let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
@@ -1696,12 +1806,13 @@ fn anthropic_count(ctx: &Ctx, g: &Gguf, body: &Value) -> Result<Value> {
 }
 
 /// POST /v1/messages
-fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
     let (prompt, marks, show_thinking) = anthropic_prompt(ctx, body)?;
     let p = Params {
         prompt,
         marks,
         loop_guard: request_loop_guard(ctx, body),
+        session: session.clone(),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_tokens_default, |v| v as usize),
         temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
@@ -1723,7 +1834,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     content.push(json!({"type": "tool_use", "id": tool_use_id(), "name": name, "input": args}))
                 }
                 Ev::Error(e) => return Err(anyhow!(e)),
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, .. } => {
                     let mut blocks = Vec::new();
                     if show_thinking && !thinking.trim().is_empty() {
                         blocks.push(json!({"type": "thinking", "thinking": thinking.trim(), "signature": "inkwell"}));
@@ -1735,7 +1846,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     let v = json!({"id": id, "type": "message", "role": "assistant", "model": model, "content": blocks,
                         "stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null,
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason}});
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s}});
                     let data = serde_json::to_vec(&v)?;
                     return Ok(tiny_http::Response::new(
                         200.into(),
@@ -1814,7 +1925,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     index += 1;
                     any_text = true;
                 }
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, .. } => {
                     close(&mut open, &mut index, &mut out);
                     if !any_text {
                         // an empty answer is still one (empty) text block
@@ -1825,7 +1936,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value) -> Result<tiny_http::Response<Box
                     out.extend(ev("message_delta", json!({"type": "message_delta",
                         "delta": {"stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null},
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason}})));
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s}})));
                     out.extend(ev("message_stop", json!({"type": "message_stop"})));
                 }
                 Ev::Error(msg) => {
@@ -1847,6 +1958,7 @@ fn ollama(
     ctx: &Ctx,
     body: &Value,
     generate: bool,
+    session: Option<String>,
 ) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
     let opts = body.get("options").cloned().unwrap_or(json!({}));
     let think = body.get("think");
@@ -1889,6 +2001,7 @@ fn ollama(
         prompt,
         marks,
         loop_guard: request_loop_guard(ctx, body),
+        session: session.clone(),
         model: body.get("model").and_then(Value::as_str).unwrap_or("").to_string(),
         max_tokens: if num_predict > 0 {
             num_predict as usize
@@ -1933,6 +2046,7 @@ fn ollama(
             prefill_s,
             decode_s,
             checkpoints,
+            queue_s,
             ..
         }) = done
         {
@@ -1946,6 +2060,7 @@ fn ollama(
             v["prompt_eval_count"] = json!(prompt_tokens);
             v["inkwell_checkpoints"] = json!(checkpoints);
             v["inkwell_stop_reason"] = json!(reason);
+            v["inkwell_queue_s"] = json!(queue_s);
             v["prompt_eval_duration"] = json!(ns(*prefill_s));
             v["eval_count"] = json!(gen_tokens);
             v["eval_duration"] = json!(ns(*decode_s));
@@ -2030,6 +2145,19 @@ fn model_info(g: &Gguf) -> Value {
 }
 
 /// The value of a request header.
+/// The logical session named by the client (`X-Inkwell-Session`): a project name, 1-64 letters, digits, `.`, `_` or `-`.
+fn session_name(req: &tiny_http::Request) -> Result<Option<String>> {
+    let Some(v) = req_header(req, "X-Inkwell-Session") else { return Ok(None) };
+    let v = v.trim();
+    if v.is_empty() {
+        return Ok(None);
+    }
+    if v.len() > 64 || !v.chars().all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-')) {
+        return Err(anyhow!("X-Inkwell-Session: 1-64 letters, digits, '.', '_' or '-'"));
+    }
+    Ok(Some(v.to_string()))
+}
+
 fn req_header(req: &tiny_http::Request, k: &str) -> Option<String> {
     req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(k)).map(|h| h.value.as_str().to_string())
 }
@@ -2050,6 +2178,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
     let url = req.url().split('?').next().unwrap_or("").to_string();
     let query = req.url().split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
     let origin = req_header(&req, "Origin");
+    let session_hdr = session_name(&req).map_err(|e| e.to_string());
+    let sess_hdr = || session_hdr.clone().map_err(|e| anyhow!(e));
     {
         use crate::access::Verdict;
         use tiny_http::Method::{Get, Options};
@@ -2155,8 +2285,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.precise},
                 {"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.ultra}]}),
             )),
-            (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?)?,
-            (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?)?,
+            (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?, sess_hdr()?)?,
+            (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?, sess_hdr()?)?,
             (Post, "/v1/messages/count_tokens") => boxed(json_response(200, &anthropic_count(ctx, g, &parse()?)?)),
             (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
             (Get, "/api/tags") => {
@@ -2176,8 +2306,8 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 v["model_info"] = json!({"general.architecture": "inkling2", "inkling2.context_length": ctx.max_ctx});
                 boxed(json_response(200, &v))
             }
-            (Post, "/api/chat") => ollama(ctx, &parse()?, false)?,
-            (Post, "/api/generate") => ollama(ctx, &parse()?, true)?,
+            (Post, "/api/chat") => ollama(ctx, &parse()?, false, sess_hdr()?)?,
+            (Post, "/api/generate") => ollama(ctx, &parse()?, true, sess_hdr()?)?,
             _ => boxed(json_response(
                 404,
                 &json!({"error": format!("not found: {url}")}),
@@ -2437,6 +2567,27 @@ mod tests {
         let b = render(openai.as_array().unwrap(), Some(&otools), 0.2).unwrap();
         assert_eq!(a, b);
         assert!(a.contains("<|message_tool|>Read<|content_text|>fn main() {}"));
+    }
+
+    /// A change of session: a different name, or without a name a prompt that overwrites 2,048 tokens or more.
+    #[test]
+    fn session_switch() {
+        let a = Some("book".to_string());
+        let b = Some("firmware".to_string());
+        let cached: Vec<u32> = (0..10_000).collect();
+        let mut same = cached.clone();
+        same.extend(10_000..10_500);
+        let mut side = cached[..9_000].to_vec(); // a side request that branches 1,000 tokens before the end
+        side.push(7);
+        let other: Vec<u32> = (50_000..60_000).collect();
+        assert!(!switches_session(&a, &a, &cached, &other), "same name: never a switch");
+        assert!(switches_session(&a, &b, &cached, &same), "another name: always a switch");
+        for (act, job) in [(&None, &None), (&a, &None), (&None, &a)] {
+            assert!(!switches_session(act, job, &cached, &same));
+            assert!(!switches_session(act, job, &cached, &side));
+            assert!(switches_session(act, job, &cached, &other));
+        }
+        assert!(!switches_session(&None, &None, &[], &other), "nothing in VRAM");
     }
 
     /// cache_control marks: after the k-th <|end_message|>, plus one token after an assistant message.

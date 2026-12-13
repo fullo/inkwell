@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+### Sessions: one in VRAM, the others saved on disk (issue #79)
+- `X-Inkwell-Session: <name>` names the logical session (a project) of a request. When a request of another session
+  arrives, the KV in VRAM is saved to the disk cache first, with the client's checkpoints still in memory, unless the
+  disk already holds it or fewer than 2,048 tokens would be lost. Without a name, the same happens when a prompt would
+  overwrite 2,048 tokens or more of the KV in VRAM. Before, the turns after a long prompt were never saved (a save
+  needed 2,048 new tokens in one request), so they were read again after every change of project.
+- The save after a long prompt runs after the answer is sent (it took 2.7-8.3 s before the end of the answer,
+  `docs/measurements/2026-12-13_sessions`). The time a request waited is `usage.inkwell_queue_s` (Ollama API:
+  `inkwell_queue_s`); `/v1/inkwell/profile` has `session` (the one in VRAM) and `activity` (for example a save).
+- README: Inkwell is made for one user; sessions keep projects apart, not people.
+
 ### Metal: prompt attention on the matrix units (issue #65, off by default)
 - `INKWELL_METAL_ATTN_T=1` on M5 and later: `gemmt_attn_b`, the prompt attention with both products (Q·K and P·V)
   on the Metal 4 matrix units with f32 operands and sums, the softmax, sink and gate unchanged. The half-operand

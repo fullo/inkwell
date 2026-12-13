@@ -155,8 +155,11 @@ class Server:
         self.p.wait(); self.fh.close(); time.sleep(5)
 
 
-def post(a, path, body, timeout=3600):
-    req = urllib.request.Request(f"http://127.0.0.1:{a.port}{path}", json.dumps(body).encode(), {"Content-Type": "application/json"})
+def post(a, path, body, timeout=3600, session=None):
+    hdr = {"Content-Type": "application/json"}
+    if session:
+        hdr["X-Inkwell-Session"] = session
+    req = urllib.request.Request(f"http://127.0.0.1:{a.port}{path}", json.dumps(body).encode(), hdr)
     try:
         with urllib.request.urlopen(req, timeout=timeout) as r:
             return r.status, json.loads(r.read())
@@ -166,16 +169,17 @@ def post(a, path, body, timeout=3600):
         return -1, {"error": repr(e)[:2000]}
 
 
-def chat(a, srv, messages, label):
+def chat(a, srv, messages, label, session=None):
     """One request; returns client time, usage, the log lines it produced and the RAM peak."""
     n0 = len(srv.lines())
     smp = Sampler(srv.p.pid)
     t = time.perf_counter()
-    st, r = post(a, "/v1/chat/completions", {"model": "inkling", "messages": messages, "max_tokens": 24, "temperature": 0, "seed": 1})
+    st, r = post(a, "/v1/chat/completions", {"model": "inkling", "messages": messages, "max_tokens": 24, "temperature": 0, "seed": 1}, session=session)
     s = round(time.perf_counter() - t, 2)
     mem = smp.done()
     new = srv.lines()[n0:]
     saved = [l for l in new if l.startswith("KV saved to disk")]
+    suspended = [l for l in new if " suspended in " in l]
     loaded = [l for l in new if l.startswith("KV from disk")]
     m_s = re.search(r"KV saved to disk: (\d+) tokens, (\d+) checkpoints, ([\d.]+)s", saved[-1]) if saved else None
     m_l = re.search(r"KV from disk: (\d+) tokens in ([\d.]+)s", loaded[-1]) if loaded else None
@@ -187,7 +191,7 @@ def chat(a, srv, messages, label):
             "cached_tokens": (u.get("prompt_tokens_details") or {}).get("cached_tokens"),
             "save": {"tokens": int(m_s[1]), "ckpts": int(m_s[2]), "seconds": float(m_s[3])} if m_s else None,
             "load": {"tokens": int(m_l[1]), "seconds": float(m_l[2])} if m_l else None,
-            "answer": ans, "reasoning": reasoning, "error": None if st == 200 else r, "server_alive": srv.alive(),
+            "suspended": suspended, "queue_s": u.get("inkwell_queue_s"), "answer": ans, "reasoning": reasoning, "error": None if st == 200 else r, "server_alive": srv.alive(),
             "log_tail": new[-6:], **mem}
 
 
@@ -302,6 +306,26 @@ def stage_switch(a, corpus, ratio):
         shutil.rmtree(cd, ignore_errors=True)
 
 
+def stage_switch_named(a, corpus, ratio):
+    """3b (after #79): three named projects, every turn carries ~turn_tokens of new text (like a tool result)."""
+    cd = os.path.join(a.work, "cache_switch_named"); shutil.rmtree(cd, ignore_errors=True); os.makedirs(cd)
+    projects = {p: doc_of(a, corpus, a.switch_tokens, ratio)[0] for p in "ABC"}
+    hist = {p: [] for p in "ABC"}
+    srv = Server(a, "switch_named", "q8", cd)
+    for turn in range(a.switch_turns):
+        for p in "ABC":
+            q = "Tool output:\n" + corpus.take(int(a.turn_tokens * ratio)) + "\n" + QUESTIONS[turn % len(QUESTIONS)]
+            r = chat(a, srv, conv(projects[p], hist[p] + [(q, None)]), f"{p}{turn + 1}", session=f"project-{p}")
+            hist[p].append((q, r["answer"] or "(no answer)"))
+            fl = files_of(cd)
+            r.update(stage="switch_named", project=p, turn=turn + 1, files=fl, disk_bytes=sum(b for _, b in fl),
+                     process_now=proc_mem(srv.p.pid), avail_phys_now=avail_phys())
+            rec(a, "switch_named.jsonl", r)
+    srv.stop()
+    if not a.keep:
+        shutil.rmtree(cd, ignore_errors=True)
+
+
 def stage_fail(a, corpus, ratio):
     """4: resume with an incompatible, cut, damaged file; server killed while saving and while loading."""
     base = os.path.join(a.work, "cache_fail_base"); shutil.rmtree(base, ignore_errors=True); os.makedirs(base)
@@ -407,7 +431,7 @@ def main():
     ap.add_argument("--cache-gb", type=float, default=40); ap.add_argument("--sizes", default="16384,32768,65536,98304,131072")
     ap.add_argument("--reps", type=int, default=3); ap.add_argument("--switch-tokens", type=int, default=65536)
     ap.add_argument("--switch-turns", type=int, default=3); ap.add_argument("--fail-tokens", type=int, default=16384)
-    ap.add_argument("--kill-tokens", type=int, default=65536); ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--kill-tokens", type=int, default=65536); ap.add_argument("--turn-tokens", type=int, default=3000); ap.add_argument("--keep", action="store_true")
     ap.add_argument("stages", nargs="*", default=["sizes", "switch", "fail"])
     a = ap.parse_args()
     os.makedirs(a.out, exist_ok=True); os.makedirs(a.work, exist_ok=True)
@@ -429,7 +453,7 @@ def main():
         done = os.path.join(a.out, f"done_{st}")
         if os.path.exists(done):
             continue
-        {"sizes": stage_sizes, "switch": stage_switch, "fail": stage_fail}[st](a, corpus, ratio)
+        {"sizes": stage_sizes, "switch": stage_switch, "switch_named": stage_switch_named, "fail": stage_fail}[st](a, corpus, ratio)
         open(done, "w").close()
 
 
