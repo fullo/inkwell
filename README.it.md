@@ -18,8 +18,8 @@ e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#ri
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati
-con **Inkwell v0.7.3** su un M5 Pro con 24 GB (la 0.7.4 non cambia quello che calcola il motore Metal): [docs/measurements/2026-12-12_v0.7.3-mac-m5](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md).
-Il confronto con llama.cpp sullo stesso Mac, a parità di bit della KV:
+con **Inkwell 0.8** (main 6546f23) su un M5 Pro con 24 GB: [docs/measurements/2026-12-13_v0.8-mac-m5/readme](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md).
+Il confronto con llama.cpp sullo stesso Mac, a parità di bit della KV (llama.cpp misurato il 12 dicembre):
 [docs/measurements/2026-12-12_llamacpp-mac-m5](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md).
 
 ## Perché esiste Inkwell
@@ -195,7 +195,7 @@ Tutti i numeri di questa tabella sono stati misurati il 12/12/2026, sullo stesso
 - parla le API di **OpenAI, Ollama e Anthropic**, quindi funziona con app di chat, agenti che scrivono codice e
   Claude Code;
 - funziona sui **Mac con chip Apple** (M1 e successivi): su un M5 Pro con 24 GB, in modalità veloce, legge il
-  prompt a 395,3 token/s, scrive 52,3 token/s e tiene 262.144 token di contesto ([macOS](#macos-apple-silicon)).
+  prompt a 573,9 token/s, scrive 52,3 token/s e tiene 262.144 token di contesto ([macOS](#macos-apple-silicon)).
 
 ## Indice
 
@@ -379,7 +379,7 @@ hf download unsloth/Inkling-2-Mini-GGUF Inkling-2-Mini-UD-IQ2_XXS.gguf --local-d
 ./inkwell serve --ctx-ultra-fast auto
 ```
 
-Sull'M5 Pro con 24 GB sono 262.144 token con entrambi i modelli (v0.7.3, KV `mix`). Su un Mac in cui
+Sull'M5 Pro con 24 GB sono 262.144 token con entrambi i modelli (0.8, KV `mix`). Su un Mac in cui
 entra il modello veloce, `./inkwell serve --ctx auto` fa lo stesso per quello. Poi aprite `http://127.0.0.1:8085`, oppure provatelo con `curl`:
 
 ```bash
@@ -398,22 +398,23 @@ curl -s http://127.0.0.1:8085/v1/chat/completions -H 'content-type: application/
 La memoria del contesto (cache KV) ha i formati del motore CUDA, con la stessa disposizione: `--kv mix` di
 default, `q8`, `q4`, `f16`.
 
-**Misure su un M5 Pro con 24 GB** (GPU a 20 core, macOS 27.2.1, Inkwell v0.7.3;
-[dati grezzi e comandi](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
+**Misure su un M5 Pro con 24 GB** (GPU a 20 core, macOS 27.2.1, Inkwell 0.8, main 6546f23;
+[dati grezzi e comandi](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md); v0.7.3: [le sue misure](docs/measurements/2026-12-12_v0.7.3-mac-m5/results.md)):
 
 | cosa | veloce `UD-IQ3_XXS` | ultra-veloce `UD-IQ2_XXS` |
 |---|---|---|
-| lettura del prompt, 2.000 token | 395,3 token/s (v0.7.2: 327,0) | 398,8 token/s (v0.7.2: 329,6) |
-| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 52,3 token/s (v0.7.2: 44,4) | 56,4 token/s (v0.7.2: 47,6) |
-| contesto con `--ctx auto` / `--ctx-ultra-fast auto` | 262.144 token (v0.7.2: 171.008) | 262.144 token |
-| ago nel pagliaio, KV `q8` e `mix` | trovato a 32.543 token (3 profondità) e a 261.918–261.919 token | — |
+| lettura del prompt, 2.000 token | 573,9 token/s (v0.7.3: 395,3) | 555,0 token/s (v0.7.3: 398,8) |
+| scrittura, 128 token dopo un prompt breve, mediana di tre prove | 52,3 token/s (v0.7.3: 52,3) | 56,4 token/s (v0.7.3: 56,4) |
+| contesto con `--ctx auto` / `--ctx-ultra-fast auto` | 262.144 token (v0.7.3: uguale) | 262.144 token |
+| ago nel pagliaio, KV `q8` e `mix` | trovato a 32.543 token (3 profondità); a 261.918–261.919 token con la v0.7.3, non rimisurato | — |
 | stesso token più probabile della reference CPU | 13 posizioni su 13, logit entro 0,0034 | 13 su 13, entro 0,0036 |
-| perplessità di 4.000 token di `docs/storia.md`, a blocchi / un token alla volta, KV f16 | 3,6823 / 3,6841 | 3,8833 / 3,8867 |
-| idem, KV q8 | 3,6875 / 3,6863 | 3,8927 / 3,8917 |
+| perplessità di 4.000 token di `docs/storia.md`, a blocchi / un token alla volta, KV f16 | 3,6865 / 3,6841 | 3,8834 / 3,8867 |
+| idem, KV q8 | 3,6856 / 3,6863 | 3,8835 / 3,8917 |
 
 **A confronto con llama.cpp sull'M5 Pro** (llama.cpp v1.1.1, build ufficiale b12977; le tabelle del PC qui sopra usano la build
-ufficiale più recente b13171; Inkwell v0.7.3; modello veloce `UD-IQ3_XXS`, le stesse richieste ai due server, 128 token scritti, mediana di tre
-prove alternate; [dati grezzi e comandi](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md)). Si confrontano
+ufficiale più recente b13171; Inkwell 0.8, main 6546f23; modello veloce `UD-IQ3_XXS`, le stesse richieste ai due server, 128 token scritti, mediana di tre
+prove; llama.cpp [misurato il 12 dicembre](docs/measurements/2026-12-12_llamacpp-mac-m5/results.md), Inkwell
+[il 13 dicembre](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)). Si confrontano
 solo formati della KV con gli stessi bit. Su Metal la flash attention di llama.cpp non esegue l'attenzione di
 Inkling 2, quindi con `-fa on` il suo log mostra l'attenzione sulla CPU (98 parti del grafo contro 2 con `-fa off`;
 vedete anche [unslothai/unsloth#22768](https://github.com/unslothai/unsloth/pull/22768)). Per questo i 16 bit sono
@@ -422,13 +423,13 @@ sulla CPU.
 
 | token/s, lettura del prompt / scrittura | Inkwell, KV a 16 bit | llama.cpp, KV a 16 bit (`-fa off`) | Inkwell, KV a 8 bit | llama.cpp, KV `q8_0` (`-fa on`) |
 |---|---|---|---|---|
-| prompt breve (30 token), scrittura | **52,2** | 37,5 | **52,1** | 22,2 |
-| prompt di 2.020 token | 393,4 / **45,5** | **447,1** / 34,8 | **392,6** / **43,9** | 146,5 / 13,6 |
-| prompt di 32.021 token | 291,9 / **29,4** | 289,2 / 26,2 | **285,7** / **21,9** | 33,6 / 4,8 |
+| prompt breve (30 token), scrittura | **51,7** | 37,5 | **51,9** | 22,2 |
+| prompt di 2.020 token | **570,3** / **45,3** | 447,1 / 34,8 | **569,9** / **43,8** | 146,5 / 13,6 |
+| prompt di 32.021 token | **407,3** / **29,2** | 289,2 / 26,2 | **393,6** / **21,9** | 33,6 / 4,8 |
 | ago nel pagliaio, 32K token, 3 profondità | 3 su 3 | 3 su 3 | 3 su 3 | 3 su 3 |
 
-A 16 bit Inkwell scrive da 1,12 a 1,39 volte più veloce; llama.cpp legge un prompt di 2.020 token 1,14 volte più
-veloce, e a 32.021 token i due leggono alla stessa velocità. Il modello ultra-veloce dà lo stesso quadro (nei dati
+A 16 bit Inkwell scrive da 1,11 a 1,38 volte più veloce, e dalla 0.8 legge anche più in fretta: 1,28 volte a
+2.020 token, 1,41 volte a 32.021 (con la v0.7.3 llama.cpp leggeva 2.020 token 1,14 volte più veloce). Il modello ultra-veloce dà lo stesso quadro (nei dati
 grezzi).
 
 <a id="configurazione-minima-di-riferimento-16-gb"></a>
@@ -437,7 +438,7 @@ PC: entra solo il modello ultra-veloce (`UD-IQ2_XXS`), e non è usato per i nume
 una volta, con **Inkwell v0.7.1** su un M1 Pro con 16 GB (KV a 16 bit, l'unico formato di quella versione su Mac):
 funziona, passa gli stessi controlli contro la CPU e tiene 74.752 token di contesto. Velocità e il resto:
 [docs/measurements/2026-12-11_v0.7.1-mac](docs/measurements/2026-12-11_v0.7.1-mac/results.md). Non è stato misurato di
-nuovo con la v0.7.3.
+nuovo con la v0.7.3 né con la 0.8.
 
 I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model F` (ogni kernel contro la CPU),
 `metal-gen --model F --tokens N` (velocità di scrittura; con `INKWELL_METAL_PROFILE=1` il tempo di ogni kernel),
@@ -1147,7 +1148,7 @@ sono state provate, adottate o lasciate da parte è in
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
   M5 Pro (e, come riferimento minimo, su un M1 Pro con la v0.7.1). Gli eseguibili per Linux sono pubblicati, ma su
   Linux non è stata fatta nessuna misura.
-- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
+- Su Mac: la modalità precisa non è stata provata; la 0.8 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
   veloce e ultra-veloce fino a 32K token; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 
