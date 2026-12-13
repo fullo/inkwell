@@ -644,7 +644,8 @@ A client can name the session with the header `X-Inkwell-Session: <name>` (1-64 
 example the name of the project. When a request of another session arrives, Inkwell first saves the KV in VRAM to
 the disk cache, then serves the new request (from its own saved state, if any); without a name, the same happens when
 a prompt would overwrite 2,048 tokens or more of the KV in VRAM. The save after a long prompt is done after the
-answer is sent, not before it. A request that waits meanwhile reports the seconds in `usage.inkwell_queue_s`, and
+answer is sent, not before it; for a named session it is done right away only when the request read 16,384 new tokens
+or more, otherwise when another session takes the VRAM. A request that waits meanwhile reports the seconds in `usage.inkwell_queue_s`, and
 `/v1/inkwell/profile` says what the engine is doing (`activity`) and which session is in VRAM (`session`). Measured
 before this change, with `main` cd4e0db ([sessions](docs/measurements/2026-12-13_sessions/results.md)): the save
 takes about 3 s per GB (8.3 s for 116,569 tokens at 8 bits, a 2.80 GB file), a resume 0.8-0.9 s from the Windows

@@ -8,6 +8,8 @@
   disk already holds it or fewer than 2,048 tokens would be lost. Without a name, the same happens when a prompt would
   overwrite 2,048 tokens or more of the KV in VRAM. Before, the turns after a long prompt were never saved (a save
   needed 2,048 new tokens in one request), so they were read again after every change of project.
+- A named session is saved after a request only when it read 16,384 new tokens or more (about 15 s of prefill),
+  otherwise when another session takes the VRAM: saving every turn made the next request wait 6.5-7.6 s on the PC.
 - The save after a long prompt runs after the answer is sent (it took 2.7-8.3 s before the end of the answer,
   `docs/measurements/2026-12-13_sessions`). The time a request waited is `usage.inkwell_queue_s` (Ollama API:
   `inkwell_queue_s`); `/v1/inkwell/profile` has `session` (the one in VRAM) and `activity` (for example a save).

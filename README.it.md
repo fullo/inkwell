@@ -663,7 +663,8 @@ disco. Un client può dare un nome alla sessione con l'intestazione `X-Inkwell-S
 cifre, `.`, `_`, `-`), per esempio il nome del progetto. Quando arriva una richiesta di un'altra sessione, Inkwell
 prima salva nella cache su disco la KV che sta nella VRAM, poi serve la richiesta nuova (dal suo stato salvato, se
 c'è); senza nome succede lo stesso quando un prompt sovrascriverebbe almeno 2.048 token della KV nella VRAM. Il
-salvataggio dopo un prompt lungo avviene dopo l'invio della risposta, non prima. Una richiesta che nel frattempo
+salvataggio dopo un prompt lungo avviene dopo l'invio della risposta, non prima; per una sessione con nome avviene
+subito solo se la richiesta ha letto almeno 16.384 token nuovi, altrimenti quando un'altra sessione prende la VRAM. Una richiesta che nel frattempo
 aspetta riporta i secondi in `usage.inkwell_queue_s`, e `/v1/inkwell/profile` dice cosa sta facendo il motore
 (`activity`) e quale sessione è nella VRAM (`session`). Misurato prima di questa modifica, con `main` cd4e0db
 ([sessioni](docs/measurements/2026-12-13_sessions/results.md)): il salvataggio richiede circa 3 s per GB (8,3 s per

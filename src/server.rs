@@ -297,6 +297,8 @@ struct MemCkpt {
 const MAX_MARKS: usize = 4;
 const MAX_MEM_CKPTS: usize = 4;
 const MAX_AUTO_CKPTS: usize = 2;
+/// New tokens of a named session's request that are saved to disk right after it (see run_job).
+const NAMED_SAVE_MIN: usize = 16384;
 
 impl Session {
     /// Keep a state (most recently used last); a client mark upgrades an automatic state at the same position.
@@ -786,8 +788,13 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     // checkpoints at the message boundaries of a long prompt, so that a later prompt diverging after any of
     // them reloads from there
     let client_new: Vec<usize> = marks.iter().copied().filter(|&p| p >= start).collect();
+    // A named session is saved when another session takes the VRAM (suspend), so after a request it is saved only
+    // when a crash would cost more to read again: 16,384 new tokens are about 15 s of prefill, twice the save of a
+    // 117K conversation (8.3 s, docs/measurements/2026-12-13_sessions). Saving every turn made the next request wait
+    // 6.5-7.6 s (raw-pr101).
+    let new_min = if job.session.is_some() { NAMED_SAVE_MIN } else { 2048 };
     let saving = sess.disk.as_ref().is_some_and(|dc| {
-        toks.len() >= dc.min_tokens && (toks.len() - start >= 2048 || client_new.iter().any(|&p| p < toks.len()))
+        toks.len() >= dc.min_tokens && (toks.len() - start >= new_min || client_new.iter().any(|&p| p < toks.len()))
     });
     // Automatic: the state right before the last message of the prompt. A side request (a question about the
     // conversation, a summary) that is then dropped diverges exactly there, and the next turn of the main
