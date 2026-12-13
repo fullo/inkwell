@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Metal: per-kernel profile (issue #61)
+- `profile <model> [pos]` and `pprof <model> [tokens before]` work on the Mac, with the output of the CUDA engine
+  (time, launches, time per launch, name), plus the wall time of the same step or chunk without the profile.
+- The Metal profile times the kernels with GPU timestamps: each kernel gets its own encoder of the usual command
+  buffers (Apple GPUs sample counters only at encoder boundaries), ordered by a fence. Before, every kernel ran in a
+  command buffer of its own, whose cost was added to each kernel; `INKWELL_METAL_PROF=cb` keeps that way.
+- `kbench` stays CUDA only, now said in its message.
+
 Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
 
 - **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,

@@ -66,7 +66,28 @@ pub struct Dev {
     /// last value signalled (the buffers are untracked, so Metal itself does not order the batches' memory)
     event: Retained<ProtocolObject<dyn MTLEvent>>,
     event_n: std::cell::Cell<u64>,
+    /// with the timestamp profile on: every kernel in an encoder of its own, its start and end sampled by the GPU
+    stamps: RefCell<Option<Stamps>>,
 }
+
+/// GPU timestamps of the kernels launched since `stamps_start` (issue #61). Apple GPUs sample counters only at
+/// stage boundaries (start and end of an encoder), not between dispatches: each kernel gets its own encoder of the
+/// same command buffer, so the kernels run one after the other without the cost of a command buffer each.
+struct Stamps {
+    set: Retained<ProtocolObject<dyn MTLCounterSet>>,
+    /// sample buffers, SAMPLES samples each (2 per kernel); the last one is being filled
+    bufs: Vec<Retained<ProtocolObject<dyn MTLCounterSampleBuffer>>>,
+    /// kernels launched so far
+    n: usize,
+    /// (CPU ns, GPU ticks) at the start, to convert the GPU ticks
+    t0: (u64, u64),
+    /// orders the encoders: the buffers are untracked, so without it the GPU could overlap two encoders
+    fence: Retained<ProtocolObject<dyn MTLFence>>,
+}
+
+/// Samples of one counter sample buffer (MTLCounterResultTimestamp is 8 bytes; 32 KB per buffer is the documented
+/// limit on Apple GPUs).
+const SAMPLES: usize = 4096;
 
 /// What the device offers, read once at startup (printed by `inkwell metal-test`).
 pub struct Info {
@@ -116,7 +137,17 @@ impl Dev {
         });
         let lib = lib.map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
         let event = device.newEvent().ok_or_else(|| anyhow!("no Metal event"))?;
-        Ok(Dev { device, queue, lib, lib_t, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()), event, event_n: std::cell::Cell::new(0) })
+        Ok(Dev {
+            device,
+            queue,
+            lib,
+            lib_t,
+            pipes: RefCell::new(HashMap::new()),
+            bufs: RefCell::new(Vec::new()),
+            event,
+            event_n: std::cell::Cell::new(0),
+            stamps: RefCell::new(None),
+        })
     }
 
     /// `metal-test --compile-only`: compile `src` on any Metal device, even one without Metal 3 (the virtual GPU of
@@ -235,11 +266,108 @@ impl Dev {
             cb.computeCommandEncoder()
         }
         .context("no compute encoder")?;
+        self.use_all(&enc);
+        Ok(Batch { cb, enc: RefCell::new(enc), n: std::cell::Cell::new(0), concurrent })
+    }
+
+    /// Declare every buffer to an encoder (the kernels reach them through addresses).
+    fn use_all(&self, enc: &ProtocolObject<dyn MTLComputeCommandEncoder>) {
         for b in self.bufs.borrow().iter() {
             let r: &ProtocolObject<dyn MTLResource> = ProtocolObject::from_ref(&**b);
             enc.useResource_usage(r, MTLResourceUsage::Read | MTLResourceUsage::Write);
         }
-        Ok(Batch { cb, enc, n: std::cell::Cell::new(0), concurrent })
+    }
+
+    /// The timestamp profile can run: the GPU samples counters at encoder boundaries and has a timestamp set.
+    pub fn can_stamp(&self) -> bool {
+        self.device.supportsCounterSampling(MTLCounterSamplingPoint::AtStageBoundary) && self.timestamp_set().is_some()
+    }
+
+    fn timestamp_set(&self) -> Option<Retained<ProtocolObject<dyn MTLCounterSet>>> {
+        let sets = self.device.counterSets()?;
+        (0..sets.count()).map(|i| sets.objectAtIndex(i)).find(|s| s.name().to_string() == unsafe { MTLCommonCounterSetTimestamp }.to_string())
+    }
+
+    fn cpu_gpu_now(&self) -> (u64, u64) {
+        let (mut c, mut g) = (0u64, 0u64);
+        unsafe { self.device.sampleTimestamps_gpuTimestamp(NonNull::from(&mut c), NonNull::from(&mut g)) };
+        (c, g)
+    }
+
+    /// Start timing every kernel launched from now on with GPU timestamps (no batch may be open).
+    pub fn stamps_start(&self) -> Result<()> {
+        let set = self.timestamp_set().context("Metal: no timestamp counter set")?;
+        let fence = self.device.newFence().context("Metal: no fence")?;
+        *self.stamps.borrow_mut() = Some(Stamps { set, bufs: Vec::new(), n: 0, t0: self.cpu_gpu_now(), fence });
+        Ok(())
+    }
+
+    pub fn stamping(&self) -> bool {
+        self.stamps.borrow().is_some()
+    }
+
+    /// Stop, after every batch has completed: the GPU time of each kernel launched since `stamps_start`, in seconds,
+    /// in launch order (None for a kernel whose samples the GPU did not write).
+    pub fn stamps_take(&self) -> Result<Vec<Option<f64>>> {
+        let Some(st) = self.stamps.borrow_mut().take() else { return Ok(Vec::new()) };
+        let t1 = self.cpu_gpu_now();
+        // ns per GPU tick (Apple documents the CPU timestamp in nanoseconds; on Apple GPUs the ratio is about 1)
+        let dg = t1.1.saturating_sub(st.t0.1);
+        let scale = if dg > 0 { t1.0.saturating_sub(st.t0.0) as f64 / dg as f64 } else { 1.0 };
+        let mut ticks = Vec::with_capacity(2 * st.n);
+        for (i, b) in st.bufs.iter().enumerate() {
+            let used = (2 * st.n - i * SAMPLES).min(SAMPLES);
+            let data = unsafe { b.resolveCounterRange(objc2_foundation::NSRange { location: 0, length: used }) }
+                .context("Metal: counter samples not resolved")?;
+            let bytes = unsafe { data.as_bytes_unchecked() };
+            ticks.extend(bytes.chunks_exact(8).map(|c| u64::from_le_bytes(c.try_into().unwrap())));
+        }
+        Ok(ticks
+            .chunks_exact(2)
+            .map(|p| {
+                let (a, b) = (p[0], p[1]);
+                // MTLCounterErrorValue (u64::MAX) or 0: not sampled
+                (a != 0 && b != u64::MAX && a != u64::MAX && b >= a).then(|| (b - a) as f64 * scale * 1e-9)
+            })
+            .collect())
+    }
+
+    /// With the timestamp profile on: close the encoder of the previous kernel and open one whose start and end are
+    /// sampled, for the kernel about to be encoded.
+    fn stamp_encoder(&self, b: &Batch) -> Result<()> {
+        let mut st = self.stamps.borrow_mut();
+        let Some(st) = st.as_mut() else { return Ok(()) };
+        let k = 2 * st.n;
+        if k / SAMPLES >= st.bufs.len() {
+            let d = MTLCounterSampleBufferDescriptor::new();
+            d.setCounterSet(Some(&st.set));
+            d.setStorageMode(MTLStorageMode::Shared);
+            unsafe { d.setSampleCount(SAMPLES) };
+            let sb = self
+                .device
+                .newCounterSampleBufferWithDescriptor_error(&d)
+                .map_err(|e| anyhow!("Metal: counter sample buffer: {}", e.localizedDescription()))?;
+            st.bufs.push(sb);
+        }
+        let pass = MTLComputePassDescriptor::new();
+        pass.setDispatchType(MTLDispatchType::Serial);
+        let att = unsafe { pass.sampleBufferAttachments().objectAtIndexedSubscript(0) };
+        att.setSampleBuffer(Some(&st.bufs[k / SAMPLES]));
+        unsafe {
+            att.setStartOfEncoderSampleIndex(k % SAMPLES);
+            att.setEndOfEncoderSampleIndex(k % SAMPLES + 1);
+        }
+        st.n += 1;
+        {
+            let prev = b.enc.borrow();
+            prev.updateFence(&st.fence);
+            prev.endEncoding();
+        }
+        let enc = b.cb.computeCommandEncoderWithDescriptor(&pass).context("no compute encoder")?;
+        enc.waitForFence(&st.fence);
+        self.use_all(&enc);
+        *b.enc.borrow_mut() = enc;
+        Ok(())
     }
 
     /// Queue kernel `name` on a grid of `grid` threadgroups of `block` threads, with `smem` bytes of dynamic
@@ -253,21 +381,23 @@ impl Dev {
     #[allow(clippy::too_many_arguments)]
     pub fn launch_after(&self, b: &Batch, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A], after_previous: bool) -> Result<()> {
         let p = self.pipe(name)?;
-        if b.concurrent && after_previous && b.n.get() > 0 {
-            b.enc.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+        self.stamp_encoder(b)?;
+        let enc = b.enc.borrow();
+        if b.concurrent && after_previous && b.n.get() > 0 && !self.stamping() {
+            enc.memoryBarrierWithScope(MTLBarrierScope::Buffers);
         }
         if block as usize > p.maxTotalThreadsPerThreadgroup() {
             bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
         }
-        b.enc.setComputePipelineState(&p);
+        enc.setComputePipelineState(&p);
         let bytes = pack(args);
         unsafe {
-            b.enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len(), 0);
+            enc.setBytes_length_atIndex(NonNull::new(bytes.as_ptr() as *mut c_void).unwrap(), bytes.len(), 0);
             if smem > 0 {
-                b.enc.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
+                enc.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
             }
         }
-        b.enc.dispatchThreadgroups_threadsPerThreadgroup(
+        enc.dispatchThreadgroups_threadsPerThreadgroup(
             MTLSize { width: grid.0 as usize, height: grid.1 as usize, depth: grid.2 as usize },
             MTLSize { width: block as usize, height: 1, depth: 1 },
         );
@@ -278,7 +408,7 @@ impl Dev {
     /// Send a batch to the GPU without waiting for it. The next batch starts after it (event), so waiting for a
     /// later batch waits for this one too.
     pub fn commit(&self, b: Batch) -> Pending {
-        b.enc.endEncoding();
+        b.enc.borrow().endEncoding();
         let n = self.event_n.get() + 1;
         b.cb.encodeSignalEvent_value(&self.event, n);
         self.event_n.set(n);
@@ -297,7 +427,8 @@ impl Dev {
 /// A command buffer being filled with kernels (the Metal counterpart of the work queued on a CUDA stream).
 pub struct Batch {
     cb: Retained<ProtocolObject<dyn MTLCommandBuffer>>,
-    enc: Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>,
+    /// replaced for every kernel while the timestamp profile is on
+    enc: RefCell<Retained<ProtocolObject<dyn MTLComputeCommandEncoder>>>,
     /// kernels queued so far
     pub n: std::cell::Cell<usize>,
     concurrent: bool,
@@ -307,7 +438,7 @@ impl Batch {
     /// Send the batch to the GPU and wait for it.
     /// Send, wait, and return the GPU time of the batch (profiling).
     pub fn wait_timed(self) -> Result<f64> {
-        self.enc.endEncoding();
+        self.enc.borrow().endEncoding();
         self.cb.commit();
         self.cb.waitUntilCompleted();
         if let Some(e) = self.cb.error() {
@@ -317,7 +448,7 @@ impl Batch {
     }
 
     pub fn wait(self) -> Result<()> {
-        self.enc.endEncoding();
+        self.enc.borrow().endEncoding();
         self.cb.commit();
         self.cb.waitUntilCompleted();
         if let Some(e) = self.cb.error() {
@@ -339,5 +470,55 @@ impl Pending {
             bail!("Metal command buffer failed: {}", e.localizedDescription());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SRC: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+struct AddArgs { device float* p; int n; };
+kernel void add1(constant AddArgs& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if ((int)i < a.n) a.p[i] += 1.0f;
+}
+"#;
+
+    /// The timestamp profile: every kernel timed, across several sample buffers and batches, and the kernels still
+    /// run one after the other (each one adds 1 to what the previous one wrote).
+    #[test]
+    fn stamps_time_every_kernel_in_order() {
+        // a GPU without Metal 3 (the virtual GPU of the CI runners) or without counters: nothing to test
+        let Ok(dev) = Dev::new(SRC, false) else { return };
+        if !dev.can_stamp() {
+            return;
+        }
+        let n = 4096;
+        let (buf, addr) = dev.alloc(4 * n).unwrap();
+        let k = 2500; // more than one sample buffer (2048 kernels each)
+        dev.stamps_start().unwrap();
+        for half in 0..2 {
+            let b = dev.batch().unwrap();
+            for _ in 0..k / 2 {
+                dev.launch(&b, "add1", ((n / 256) as u32, 1, 1), 256, 0, &[A::P(addr), A::I(n as i32)]).unwrap();
+            }
+            if half == 0 {
+                dev.commit(b).wait().unwrap();
+            } else {
+                b.wait().unwrap();
+            }
+        }
+        let t = dev.stamps_take().unwrap();
+        assert_eq!(t.len(), k);
+        let timed = t.iter().flatten().count();
+        assert!(timed > k * 9 / 10, "only {timed} of {k} kernels timed");
+        let total: f64 = t.iter().flatten().sum();
+        assert!(total > 0.0 && total < 5.0, "total {total} s");
+        let v = unsafe { std::slice::from_raw_parts(buf.contents().as_ptr() as *const f32, n) };
+        assert!(v.iter().all(|&x| x == k as f32), "kernels overlapped: {} {}", v[0], v[n - 1]);
+        eprintln!("{timed} of {k} kernels timed, {:.3} ms in all", total * 1e3);
+        assert!(!dev.stamping());
     }
 }

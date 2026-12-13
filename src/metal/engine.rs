@@ -204,6 +204,8 @@ pub struct Engine {
     eval_buf: RefCell<Option<(Buf, u64)>>,
     /// INKWELL profile of the kernels: name -> (launches, GPU seconds), when on (each kernel waited for)
     prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
+    /// the profile names of the kernels launched under the timestamp profile, in launch order
+    prof_keys: RefCell<Vec<String>>,
     /// `together`: 0 outside, 1 before its first kernel, 2 after it (no barrier)
     group: std::cell::Cell<u8>,
     /// the last batch sent by `flush` and not waited for
@@ -562,6 +564,7 @@ impl Engine {
             pb,
             eval_buf: RefCell::new(None),
             prof: RefCell::new(None),
+            prof_keys: RefCell::new(Vec::new()),
             group: std::cell::Cell::new(0),
             pending: RefCell::new(None),
             fcount: std::cell::Cell::new(0),
@@ -654,9 +657,14 @@ impl Engine {
         r
     }
 
-    /// With the profile on: wait for the kernel just queued (and anything before it) and add its GPU time.
+    /// With the profile on: wait for the kernel just queued (and anything before it) and add its GPU time; with the
+    /// timestamp profile, only note its name (the times are read at the end).
     fn prof_mark(&self, key: &str) -> Result<()> {
         if self.prof.borrow().is_none() {
+            return Ok(());
+        }
+        if self.dev.stamping() {
+            self.prof_keys.borrow_mut().push(key.to_string());
             return Ok(());
         }
         let Some(b) = self.batch.borrow_mut().take() else { return Ok(()) };
@@ -670,14 +678,52 @@ impl Engine {
     }
 
     /// Start collecting the GPU time of every kernel (each kernel then runs alone: slower, for measuring only).
+    /// By default from GPU timestamps at the start and end of each kernel's own encoder, all in the usual batches;
+    /// INKWELL_METAL_PROF=cb (or a GPU without counter sampling at encoder boundaries): one command buffer per
+    /// kernel, timed by its GPU start and end, which adds the cost of a command buffer to every kernel.
     pub fn prof_start(&self) -> Result<()> {
         self.sync()?;
         *self.prof.borrow_mut() = Some(std::collections::HashMap::new());
+        self.prof_keys.borrow_mut().clear();
+        if std::env::var("INKWELL_METAL_PROF").as_deref() != Ok("cb") && self.dev.can_stamp() {
+            self.dev.stamps_start()?;
+        }
         Ok(())
+    }
+
+    /// The way the running profile times the kernels.
+    pub fn prof_method(&self) -> &'static str {
+        if self.dev.stamping() { "GPU timestamps, one encoder per kernel" } else { "one command buffer per kernel" }
     }
 
     /// Stop and return (name, launches, GPU seconds), the costliest first.
     pub fn prof_take(&self) -> Vec<(String, usize, f64)> {
+        if self.dev.stamping() {
+            let _ = self.sync();
+            let keys = std::mem::take(&mut *self.prof_keys.borrow_mut());
+            match self.dev.stamps_take() {
+                Ok(times) => {
+                    if times.len() != keys.len() {
+                        eprintln!("Metal profile: {} kernels named, {} timed", keys.len(), times.len());
+                    }
+                    let mut m = self.prof.borrow_mut();
+                    let m = m.get_or_insert_with(Default::default);
+                    let mut lost = 0;
+                    for (k, t) in keys.into_iter().zip(times) {
+                        let e = m.entry(k).or_insert((0, 0.0));
+                        e.0 += 1;
+                        match t {
+                            Some(t) => e.1 += t,
+                            None => lost += 1,
+                        }
+                    }
+                    if lost > 0 {
+                        eprintln!("Metal profile: {lost} kernels without timestamps");
+                    }
+                }
+                Err(e) => eprintln!("Metal profile: {e:#}"),
+            }
+        }
         let m = self.prof.borrow_mut().take().unwrap_or_default();
         let mut v: Vec<_> = m.into_iter().map(|(k, (n, t))| (k, n, t)).collect();
         v.sort_by(|a, b| b.2.total_cmp(&a.2));
@@ -1250,15 +1296,80 @@ impl Engine {
         Ok((v.into_iter().map(|t| t as u32).collect(), t_pp, t_tg))
     }
 
-    // not available yet on Metal
+    /// The kernel micro-benchmarks of the CUDA engine (readbw, host reads of experts in RAM, kernel variants): CUDA
+    /// only. On a Mac `profile` and `pprof` give the time of every kernel, and `metal-test` checks them.
     pub fn kbench(&self) -> Result<()> {
-        bail!("kbench: CUDA only")
+        bail!("kbench: CUDA only (on a Mac use profile, pprof and metal-test)")
     }
-    pub fn profile_chunk(&self, _toks: &[u32]) -> Result<()> {
-        bail!("profile: CUDA only")
+
+    /// Print a profile as the CUDA engine does: time, launches, time per launch, name; the costliest first.
+    fn print_prof(v: &[(String, usize, f64)], top: usize) {
+        for (k, n, t) in v.iter().take(top) {
+            println!("{:>8.3} ms {:5}x {:>8.1} us  {k}", t * 1e3, n, t / *n as f64 * 1e6);
+        }
     }
-    pub fn profile(&self, _tok: u32) -> Result<()> {
-        bail!("profile: CUDA only")
+
+    /// One chunk of prompt at the current position with every kernel timed, as gpu.rs `profile_chunk`; the position
+    /// is put back afterwards. Also the wall time of the same chunk without the profile, to check the sum.
+    pub fn profile_chunk(&self, toks: &[u32]) -> Result<()> {
+        let p0 = self.pos()?;
+        let t = std::time::Instant::now();
+        self.chunk(toks, false)?;
+        self.sync()?;
+        let plain = t.elapsed().as_secs_f64();
+        self.set_pos(p0)?;
+        self.prof_start()?;
+        let t = std::time::Instant::now();
+        self.chunk(toks, false)?;
+        self.sync()?;
+        let total = t.elapsed().as_secs_f64();
+        let method = self.prof_method();
+        let v = self.prof_take();
+        self.set_pos(p0)?;
+        let sum: f64 = v.iter().map(|x| x.2).sum();
+        println!(
+            "eager chunk of {}: {:.2} ms (kernels {:.2} ms in {} launches; without the profile {:.2} ms; {method})",
+            toks.len(),
+            total * 1e3,
+            sum * 1e3,
+            v.iter().map(|x| x.1).sum::<usize>(),
+            plain * 1e3
+        );
+        Self::print_prof(&v, 25);
+        Ok(())
+    }
+
+    /// One decode step at the current position with every kernel timed, as gpu.rs `profile`; the position and the
+    /// token are put back afterwards. Also the wall time of a step without the profile, to check the sum.
+    pub fn profile(&self, tok: u32) -> Result<()> {
+        let p0 = self.pos()?;
+        let mut plain = f64::MAX;
+        for _ in 0..3 {
+            self.set_pos(p0)?;
+            self.set_tok(tok)?;
+            let t = std::time::Instant::now();
+            self.step()?;
+            plain = plain.min(t.elapsed().as_secs_f64());
+        }
+        self.set_pos(p0)?;
+        self.set_tok(tok)?;
+        self.prof_start()?;
+        let t = std::time::Instant::now();
+        self.step()?;
+        let total = t.elapsed().as_secs_f64();
+        let method = self.prof_method();
+        let v = self.prof_take();
+        self.set_pos(p0)?;
+        let sum: f64 = v.iter().map(|x| x.2).sum();
+        println!(
+            "eager token: {:.2} ms (kernels {:.2} ms in {} launches; a step without the profile {:.2} ms; {method})",
+            total * 1e3,
+            sum * 1e3,
+            v.iter().map(|x| x.1).sum::<usize>(),
+            plain * 1e3
+        );
+        Self::print_prof(&v, 30);
+        Ok(())
     }
     /// Turn the console telemetry on or off. Metal encodes every token anew, so the telemetry kernels are
     /// simply encoded or not from the next token on; while it is off, nothing of it runs.
