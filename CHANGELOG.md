@@ -22,6 +22,23 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   every push to main (issue #62). Before, only the release workflow built macOS, which is how PR #48 broke the macOS
   build unnoticed (fixed in PR #53).
 
+### Hostile input: model file, disk cache, HTTP
+- **GGUF parser** (issue #82): every count, length and offset of the header is checked before it sizes an allocation
+  or a slice (versions 2-3, counts bounded by the bytes left, arrays nested at most 8 deep, alignment a power of two,
+  1-4 non-zero dimensions, whole blocks per row, every tensor aligned, inside the file and not overlapping another,
+  no duplicate keys or tensors). A damaged or tampered file is an error, never a panic.
+- **Disk KV cache** (issue #83): files are checked against their size at startup and against the engine before a
+  load; new files (`INKV0002`) carry XXH64 checksums of the tokens, of every checkpoint and of the rows each checkpoint
+  reads, verified while reading (23 GB/s on the M5 Pro: about 0.13 s for a 3 GB file). A file that fails is deleted
+  and the prompt is read again instead of failing the request. Files are synced before the rename. `INKV0001` files
+  of v0.7.4 still load, without checksums.
+- **HTTP server** (issue #81): a non-loopback `--host` needs `--api-key` (or `INKWELL_API_KEY`), sent as
+  `Authorization: Bearer` or `x-api-key`; without the key, only this machine with a `Host` of `localhost` or an IP
+  address (against DNS rebinding); requests with an `Origin` only from Inkwell's own pages or `--cors-origin` (CORS
+  names the origin, no longer `*`); bodies up to 32 MB (`--max-body-mb`, 413 beyond); at most 64 open requests (503
+  beyond). The GUI and the console ask for the key on a 401. **Breaking**: a server started with `--host 0.0.0.0`
+  and no key now refuses to start.
+
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
   of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand

@@ -687,7 +687,11 @@ Options of `serve`:
 
 | option | default | meaning |
 |---|---|---|
-| `--host`, `--port` | `127.0.0.1`, `8085` | listening address |
+| `--host`, `--port` | `127.0.0.1`, `8085` | listening address; any address that is not a loopback one (`0.0.0.0`, a LAN address) needs `--api-key` ([access from other machines](#access-from-other-machines)) |
+| `--api-key` | none (or `INKWELL_API_KEY`) | key the clients send as `Authorization: Bearer KEY` or `x-api-key: KEY`; at least 16 characters |
+| `--cors-origin` | none | web origins allowed besides the server's own pages, comma-separated (`*`: any) |
+| `--allowed-host` | none | names, besides `localhost` and IP addresses, accepted in the `Host` header of requests without the key |
+| `--max-body-mb` | `32` | largest request body; larger ones get 413 |
 | `--model` | auto-discovered IQ3_XXS | weights of the fast mode |
 | `--model-precise` | auto-discovered official NVFP4, else Q4_K_XL | weights of the precise mode (if missing: fast only) |
 | `--model-ultra-fast` | auto-discovered IQ2_XXS | weights of the ultra-fast mode (used when the fast ones do not fit) |
@@ -714,6 +718,24 @@ against a saved reference; flags `--model`, `--corpus`, `--n`, `--kv`, `--save`,
 configuration), `bench`, `dbench`, `profile`, `pprof` (per-kernel times of one prompt chunk), `vbench`, `specbench`,
 `gpu-check` and `pcheck` (GPU against the CPU reference), `ref` (CPU reference), `inspect`, `dequant`, `dequant-raw`.
 On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS](#macos-apple-silicon)).
+
+### Access from other machines
+
+By default Inkwell listens on `127.0.0.1` and only this machine reaches it. To use it from the local network (an agent
+on another PC, a phone), listen on the network and give it a key; without the key it does not start:
+
+```
+openssl rand -hex 24          # once: a random key
+inkwell serve --host 0.0.0.0 --api-key KEY
+```
+
+Clients send the key as `Authorization: Bearer KEY` (OpenAI and Ollama clients: it is their "API key" field) or as
+`x-api-key: KEY` (Anthropic). The GUI and the console ask for it the first time the API answers 401 and keep it in
+the browser. Requests from this machine need no key, as long as their `Host` is `localhost` or an IP address: a site
+whose name points to 127.0.0.1 (DNS rebinding) is refused. A request from a web page (it carries an `Origin`) is
+accepted only from the pages of Inkwell itself or from the origins given with `--cors-origin`; any other page is
+refused before the server does anything. At most 64 requests are open at once (503 beyond), and a body may be at most
+32 MB (`--max-body-mb`). The key travels in clear over HTTP: on a network you do not trust, put a TLS proxy in front.
 
 ### HTTP endpoints
 

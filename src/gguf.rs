@@ -426,7 +426,7 @@ mod tests {
             b.extend_from_slice(&off.to_le_bytes());
         }
         b.resize(b.len().div_ceil(32) * 32, 0);
-        b.extend((0..64u8).map(|i| i));
+        b.extend(0..64u8);
         b
     }
 

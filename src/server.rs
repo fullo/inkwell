@@ -1211,10 +1211,16 @@ fn header(k: &str, v: &str) -> tiny_http::Header {
     tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
 }
 
-fn cors(mut r: tiny_http::Response<impl Read>) -> tiny_http::Response<impl Read> {
-    r.add_header(header("Access-Control-Allow-Origin", "*"));
-    r.add_header(header("Access-Control-Allow-Headers", "*"));
-    r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+/// CORS headers for an Origin that `Access` already allowed (none without an Origin: same machine, not a browser).
+const CORS_HEADERS: &str = "Authorization, Content-Type, x-api-key, anthropic-version, anthropic-beta";
+
+fn cors(mut r: tiny_http::Response<impl Read>, origin: Option<&str>) -> tiny_http::Response<impl Read> {
+    if let Some(o) = origin {
+        r.add_header(header("Access-Control-Allow-Origin", o));
+        r.add_header(header("Vary", "Origin"));
+        r.add_header(header("Access-Control-Allow-Headers", CORS_HEADERS));
+        r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+    }
     r
 }
 
@@ -1265,6 +1271,8 @@ struct Ctx {
     status: Arc<Mutex<Value>>,
     /// measured profile of this machine (benchmarks), from the --profile file
     profile: Value,
+    /// who may send requests (key, Host, Origin, body size)
+    access: crate::access::Access,
 }
 
 /// Guidance for agent harnesses, served with the profile.
@@ -2020,12 +2028,56 @@ fn model_info(g: &Gguf) -> Value {
     })
 }
 
+/// The value of a request header.
+fn req_header(req: &tiny_http::Request, k: &str) -> Option<String> {
+    req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(k)).map(|h| h.value.as_str().to_string())
+}
+
 fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
     let method = req.method().clone();
     let url = req.url().split('?').next().unwrap_or("").to_string();
     let query = req.url().split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+    let origin = req_header(&req, "Origin");
+    {
+        use crate::access::Verdict;
+        use tiny_http::Method::{Get, Options};
+        let public = matches!(method, Options)
+            || (matches!(method, Get) && matches!(url.as_str(), "/" | "/index.html" | "/console" | "/console.html"));
+        let peer_loopback = req.remote_addr().is_some_and(|a| a.ip().is_loopback());
+        let verdict = ctx.access.check(
+            public,
+            peer_loopback,
+            req_header(&req, "Host").as_deref(),
+            origin.as_deref(),
+            req_header(&req, "Authorization").as_deref(),
+            req_header(&req, "x-api-key").as_deref(),
+        );
+        let refuse = |req: tiny_http::Request, code: u16, msg: &str, origin: Option<&str>| {
+            let mut r = json_response(code, &json!({"error": {"message": msg, "type": "invalid_request_error"}}));
+            if code == 401 {
+                r.add_header(header("WWW-Authenticate", "Bearer"));
+            }
+            let _ = req.respond(cors(r, origin));
+        };
+        match verdict {
+            Verdict::Allow => {}
+            // a refused Origin gets no CORS header: the page cannot even read why
+            Verdict::Forbidden(why) => return refuse(req, 403, why, None),
+            Verdict::Unauthorized => {
+                return refuse(req, 401, "API key required: send 'Authorization: Bearer KEY' or 'x-api-key: KEY'", origin.as_deref());
+            }
+        }
+        if req.body_length().is_some_and(|n| n > ctx.access.max_body) {
+            return refuse(req, 413, "request body too large (see --max-body-mb)", origin.as_deref());
+        }
+    }
     let mut raw = Vec::new();
-    let _ = req.as_reader().read_to_end(&mut raw);
+    let _ = req.as_reader().take(ctx.access.max_body as u64 + 1).read_to_end(&mut raw);
+    if raw.len() > ctx.access.max_body {
+        let r = json_response(413, &json!({"error": {"message": "request body too large (see --max-body-mb)", "type": "invalid_request_error"}}));
+        let _ = req.respond(cors(r, origin.as_deref()));
+        return;
+    }
     let body = String::from_utf8_lossy(&raw).into_owned();
     let parse = || serde_json::from_str::<Value>(if body.trim().is_empty() { "{}" } else { &body });
     use tiny_http::Method::*;
@@ -2130,10 +2182,10 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
         h.field.equiv("Content-Type") && matches!(h.value.as_str(), "text/event-stream" | "application/x-ndjson")
     });
     if streaming {
-        stream_response(req, r);
+        stream_response(req, r, origin.as_deref());
         return;
     }
-    let _ = req.respond(cors(r));
+    let _ = req.respond(cors(r, origin.as_deref()));
 }
 
 /// A streamed answer (SSE or NDJSON), every event sent the moment it is produced. tiny_http's own chunked writer
@@ -2141,14 +2193,18 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
 /// its end (an Anthropic stream with hidden reasoning: nothing for the whole reasoning, then everything at once).
 /// Here the chunks are written by hand, one per event, each followed by a flush; the terminating chunk keeps the
 /// connection usable for the next request.
-fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read + Send>>) {
+fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read + Send>>, origin: Option<&str>) {
     use std::io::Write;
     let code = r.status_code().0;
     let mut head = format!("HTTP/1.1 {code} OK\r\n");
     for h in r.headers() {
         head += &format!("{}: {}\r\n", h.field, h.value);
     }
-    head += "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+    if let Some(o) = origin {
+        head += &format!(
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: {CORS_HEADERS}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        );
+    }
     head += "Transfer-Encoding: chunked\r\n\r\n";
     let mut reader = r.into_reader();
     let mut w = req.into_writer();
@@ -2174,6 +2230,7 @@ fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read 
     let _ = w.write_all(b"0\r\n\r\n").and_then(|_| w.flush());
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn serve(
     models: Models,
     host: &str,
@@ -2183,6 +2240,7 @@ pub fn serve(
     profile_path: std::path::PathBuf,
     max_tokens_default: usize,
     loop_guard: Option<LoopConfig>,
+    access: crate::access::Access,
 ) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
@@ -2217,11 +2275,33 @@ pub fn serve(
         loop_guard,
         status,
         profile,
+        access,
     });
-    eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api)");
+    let auth = if ctx.access.has_key() { ", API key required from other machines" } else { "" };
+    eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api{auth})");
+    // every request holds a thread until it is answered (most of them wait for the GPU): at most MAX_OPEN at once
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    struct Open(Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for Open {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, Ordering::SeqCst);
+        }
+    }
     for req in server.incoming_requests() {
+        if open.fetch_add(1, Ordering::SeqCst) >= crate::access::MAX_OPEN {
+            open.fetch_sub(1, Ordering::SeqCst);
+            let r = json_response(503, &json!({"error": {"message": "too many open requests, retry later", "type": "server_busy"}}));
+            let mut r = r;
+            r.add_header(header("Retry-After", "5"));
+            let _ = req.respond(r);
+            continue;
+        }
         let ctx = ctx.clone();
-        std::thread::spawn(move || handle(&ctx, g, req));
+        let guard = Open(open.clone());
+        std::thread::spawn(move || {
+            let _guard = guard;
+            handle(&ctx, g, req)
+        });
     }
     Ok(())
 }
@@ -2261,7 +2341,7 @@ mod tests {
                 let reader = ChanReader { rx, buf: Vec::new(), pos: 0, cancel: Arc::new(AtomicBool::new(false)) };
                 let hs = vec![header("Content-Type", "text/event-stream")];
                 let r = tiny_http::Response::new(200.into(), hs, Box::new(reader) as Box<dyn Read + Send>, None, None);
-                stream_response(req, r);
+                stream_response(req, r, None);
             }
         });
         let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();

@@ -709,7 +709,11 @@ Opzioni di `serve`:
 
 | opzione | default | significato |
 |---|---|---|
-| `--host`, `--port` | `127.0.0.1`, `8085` | indirizzo di ascolto |
+| `--host`, `--port` | `127.0.0.1`, `8085` | indirizzo di ascolto; un indirizzo che non è di loopback (`0.0.0.0`, un indirizzo della rete locale) richiede `--api-key` ([accesso da altre macchine](#accesso-da-altre-macchine)) |
+| `--api-key` | nessuna (o `INKWELL_API_KEY`) | chiave che i client mandano come `Authorization: Bearer CHIAVE` o `x-api-key: CHIAVE`; almeno 16 caratteri |
+| `--cors-origin` | nessuna | origini web ammesse oltre alle pagine del server, separate da virgole (`*`: qualunque) |
+| `--allowed-host` | nessuno | nomi accettati nell'header `Host` delle richieste senza chiave, oltre a `localhost` e agli indirizzi IP |
+| `--max-body-mb` | `32` | corpo massimo di una richiesta; oltre si riceve 413 |
 | `--model` | IQ3_XXS trovata da sola | pesi della modalità veloce |
 | `--model-precise` | NVFP4 ufficiale trovata da sola, altrimenti Q4_K_XL | pesi della modalità precisa (se manca: solo veloce) |
 | `--model-ultra-fast` | IQ2_XXS trovata da sola | pesi della modalità ultra-veloce (usati se quelli veloci non ci stanno) |
@@ -736,6 +740,25 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 `bench`, `dbench`, `profile`, `pprof` (tempi per kernel di un blocco di prompt), `vbench`, `specbench`, `gpu-check` e
 `pcheck` (GPU contro la reference CPU), `ref` (reference CPU), `inspect`, `dequant`, `dequant-raw`. Su macOS anche
 `metal-test`, `metal-gen`, `metal-prefill` e `metal-ppl` ([macOS](#macos-apple-silicon)).
+
+### Accesso da altre macchine
+
+Di default Inkwell ascolta su `127.0.0.1` e lo raggiunge solo questa macchina. Per usarlo dalla rete locale (un agente
+su un altro PC, un telefono) fatelo ascoltare sulla rete e dategli una chiave; senza chiave non parte:
+
+```
+openssl rand -hex 24          # una volta: una chiave casuale
+inkwell serve --host 0.0.0.0 --api-key CHIAVE
+```
+
+I client mandano la chiave come `Authorization: Bearer CHIAVE` (client OpenAI e Ollama: è il loro campo "API key") o
+come `x-api-key: CHIAVE` (Anthropic). La GUI e la console la chiedono la prima volta che l'API risponde 401 e la
+tengono nel browser. Le richieste da questa macchina non hanno bisogno della chiave, purché il loro `Host` sia
+`localhost` o un indirizzo IP: un sito il cui nome punta a 127.0.0.1 (DNS rebinding) viene rifiutato. Una richiesta da
+una pagina web (porta un `Origin`) è accettata solo dalle pagine di Inkwell stesso o dalle origini date con
+`--cors-origin`; qualunque altra pagina viene rifiutata prima che il server faccia qualcosa. Al massimo 64 richieste
+aperte insieme (oltre: 503) e un corpo di al massimo 32 MB (`--max-body-mb`). La chiave viaggia in chiaro su HTTP: su
+una rete di cui non vi fidate, mettete davanti un proxy TLS.
 
 ### Endpoint HTTP
 

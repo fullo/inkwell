@@ -187,6 +187,19 @@
 
 </main>
 <script>
+// API key (servers started with --api-key, asked for when the API answers 401; kept in this browser only)
+let keyAsked = false;
+async function api(url, opt = {}) {
+  const withKey = () => { const k = localStorage.getItem('inkwell_key'); return Object.assign({}, opt, {headers: Object.assign({}, opt.headers || {}, k ? {'Authorization': 'Bearer ' + k} : {})}); };
+  let r = await fetch(url, withKey());
+  if (r.status === 401 && !keyAsked) {
+    keyAsked = true;
+    const k = prompt('This Inkwell server needs its API key (--api-key):');
+    if (k) { localStorage.setItem('inkwell_key', k.trim()); keyAsked = false; r = await fetch(url, withKey()); }
+  }
+  return r;
+}
+
 "use strict";
 const $ = id => document.getElementById(id);
 const GB = 1073741824, MB = 1048576;
@@ -203,7 +216,7 @@ let mode = "cumulative";
 let pathBuilt = "";
 
 async function post(body) {
-  const r = await fetch("/v1/inkwell/console", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+  const r = await api("/v1/inkwell/console", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
   return r.json();
 }
 function setMode(m, send = true) {
@@ -461,7 +474,7 @@ $("resume").onclick = () => {
 async function poll() {
   if (Date.now() - lastInput > IDLE_MS) { pause(); return; }
   try {
-    const r = await fetch("/v1/inkwell/telemetry?since=" + lastSeq);
+    const r = await api("/v1/inkwell/telemetry?since=" + lastSeq);
     T = await r.json();
     if (T.config.mode !== mode) setMode(T.config.mode, false);
     if (document.activeElement !== $("delay")) { $("delay").value = T.config.delay_ms; $("delay-v").textContent = T.config.delay_ms + " ms"; }
