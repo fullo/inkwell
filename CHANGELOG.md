@@ -9,10 +9,11 @@ as 0.7.4.
 
 - **Breaking:** a server started with `--host 0.0.0.0` (or any address other than loopback) needs `--api-key`; with a
   key, programs of the same machine need it too, unless `--local-no-key` (details below).
-- **Mac, M5 Pro, fast mode:** prompt reading 395 → 545 tokens/s at 2,000 tokens (matrix-unit GEMMs), and a further
-  +11% at 32,000 tokens with the prompt attention on the matrix units
-  ([docs/measurements/2026-12-12_metal-tensor-gemm](docs/measurements/2026-12-12_metal-tensor-gemm/results.md),
-  [docs/measurements/2026-12-13_v0.8-mac-m5](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)).
+- **Mac, M5 Pro:** prompt reading at 2,000 tokens 395.3 → 573.9 tokens/s (fast) and 398.8 → 555.0 (ultra-fast),
+  from the GEMMs and the prompt attention on the matrix units of M5 and later; writing unchanged (52.3 and 56.4). With
+  16-bit KV Inkwell now also reads faster than llama.cpp on the same Mac (1.28 times at 2,020 tokens, 1.41 at 32,021),
+  where v0.7.3 read 1.14 times slower at 2,020 tokens
+  ([docs/measurements/2026-12-13_v0.8-mac-m5/readme](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)).
 - **CUDA, RTX 5060 Ti:** speed within 1% of 0.7.4 in the 32K-256K tests; the gpu-check and pcheck limits, a one-time
   comparison with llama.cpp (same tokens in 6 of 6 cases, same top-1 token in 96.9-100% of the positions) and the key
   with the console, pi and Inkpen ([docs/measurements/2026-12-13_v0.8-cuda](docs/measurements/2026-12-13_v0.8-cuda/results.md)).
@@ -51,6 +52,10 @@ as 0.7.4.
   `DELETE /v1/inkwell/sessions/{name}`.
 
 ### Mac measurements for 0.8 (docs/measurements/2026-12-13_v0.8-mac-m5)
+- **README, macOS**: the Mac numbers measured again with 0.8 on the M5 Pro: prompt reading 573.9 tokens/s (fast) and
+  555.0 (ultra-fast) instead of 395.3 and 398.8, writing unchanged (52.3 and 56.4); against llama.cpp with KV in 16
+  bits Inkwell now also reads faster (1.28 times at 2,020 tokens, 1.41 at 32,021). The needle at 262K keeps the v0.7.3
+  result ([measurements](docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md)).
 - **Prompt attention on the matrix units on by default** (M5 and later, issue #65): A/B on the M5 Pro, a 32,000-token
   prompt reads at 400 tokens/s instead of 360 (+11%), 2,000 tokens +3%; the perplexity of 32,000 tokens moves from
   3.4399 to 3.4403 and the KL against one token at a time stays of the size already seen. `INKWELL_METAL_ATTN_T=0`
