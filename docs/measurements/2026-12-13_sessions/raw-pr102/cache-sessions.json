@@ -1,0 +1,30 @@
+{
+  "sessions": {
+    "project-A": {
+      "files": [
+        "9b1cfac1afa5a186-69013.inkv",
+        "507378c08fadf02b-71596.inkv",
+        "72d893950d1091fc-74193.inkv"
+      ],
+      "last_used": 1797152031,
+      "pinned": false
+    },
+    "project-B": {
+      "files": [
+        "38115108258d1970-63900.inkv",
+        "b3ec567aff8699f1-66721.inkv",
+        "f3c0b9e9f44e5378-70022.inkv"
+      ],
+      "last_used": 1797152049,
+      "pinned": false
+    },
+    "project-C": {
+      "files": [
+        "2ce062d6c9416ff5-59356.inkv",
+        "755ed79187f5d3a1-61858.inkv"
+      ],
+      "last_used": 1797152015,
+      "pinned": false
+    }
+  }
+}
