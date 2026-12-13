@@ -1,0 +1,22 @@
+kernels compiled in 1.10s
+uploaded 10.61 GiB of weights in 35.66s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.67 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\rt79\work\cache_switch_named (0 usable files)
+Fast mode ready in 37.2s (context 140000)
+inkwell listening on http://127.0.0.1:8087  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 69013 tokens, 3 checkpoints, 7.6s
+KV saved to disk: 63900 tokens, 3 checkpoints, 7.1s
+KV saved to disk: 59356 tokens, 3 checkpoints, 6.9s
+KV from disk: 69013 tokens in 3.60s (F:\Claude-Data\rt79\work\cache_switch_named\9b1cfac1afa5a186-69013.inkv)
+KV saved to disk: 71572 tokens, 3 checkpoints, 7.2s
+KV from disk: 63900 tokens in 3.23s (F:\Claude-Data\rt79\work\cache_switch_named\38115108258d1970-63900.inkv)
+KV saved to disk: 66697 tokens, 3 checkpoints, 7.1s
+KV from disk: 59356 tokens in 3.08s (F:\Claude-Data\rt79\work\cache_switch_named\2ce062d6c9416ff5-59356.inkv)
+KV saved to disk: 61834 tokens, 3 checkpoints, 6.5s
+KV from disk: 71572 tokens in 3.48s (F:\Claude-Data\rt79\work\cache_switch_named\50eb0809a2b80578-71572.inkv)
+KV saved to disk: 74169 tokens, 3 checkpoints, 7.5s
+KV from disk: 66697 tokens in 3.47s (F:\Claude-Data\rt79\work\cache_switch_named\c1a9433bcb0adbbe-66697.inkv)
+KV saved to disk: 69998 tokens, 3 checkpoints, 6.9s
+KV from disk: 61834 tokens in 3.07s (F:\Claude-Data\rt79\work\cache_switch_named\4b106e169349accb-61834.inkv)
