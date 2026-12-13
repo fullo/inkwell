@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Metal: prompt attention on the matrix units (issue #65, off by default)
+- `INKWELL_METAL_ATTN_T=1` on M5 and later: `gemmt_attn_b`, the prompt attention with both products (Q·K and P·V)
+  on the Metal 4 matrix units with f32 operands and sums, the softmax, sink and gate unchanged. The half-operand
+  attempts lost quality; f32 keeps it: `metal-test` (check 9) finds it within 2.3e-7 of `attn_mma_b`. Older GPUs and
+  the default path run `attn_mma_b` as before. Off until measured at 2,000 and 32,000 tokens.
+
 ### Metal: per-kernel profile (issue #61)
 - `profile <model> [pos]` and `pprof <model> [tokens before]` work on the Mac, with the output of the CUDA engine
   (time, launches, time per launch, name), plus the wall time of the same step or chunk without the profile.
