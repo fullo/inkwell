@@ -1,0 +1,34 @@
+2026-12-13 17:29:20 metal-test IQ3 | 1.23 1.56 1.70
+2026-12-13 17:29:23 gpu-check IQ3 | 1.29 1.56 1.70
+2026-12-13 17:29:27 metal-prefill IQ3 | 1.29 1.56 1.70
+2026-12-13 17:30:14 metal-gen IQ3 | 1.04 1.47 1.66
+2026-12-13 17:30:23 metal-ppl IQ3 f16 | 1.04 1.45 1.65
+2026-12-13 17:32:11 metal-ppl IQ3 q8 | 0.67 1.24 1.54
+2026-12-13 17:33:57 metal-test IQ2 | 0.92 1.16 1.47
+2026-12-13 17:33:59 gpu-check IQ2 | 0.92 1.15 1.47
+2026-12-13 17:34:04 metal-prefill IQ2 | 1.89 1.35 1.54
+2026-12-13 17:34:48 metal-gen IQ2 | 1.27 1.26 1.49
+2026-12-13 17:34:56 metal-ppl IQ2 f16 | 1.07 1.22 1.48
+2026-12-13 17:36:32 metal-ppl IQ2 q8 | 0.80 1.08 1.39
+2026-12-13 17:38:12 serve | 0.66 1.03 1.34
+2026-12-13 17:38:16 serve --ctx auto | 0.77 1.05 1.34
+2026-12-13 17:38:20 serve --kv q8 --ctx auto | 1.11 1.11 1.37
+2026-12-13 17:38:24 serve --ctx-ultra-fast auto | 1.10 1.11 1.36
+2026-12-13 17:38:28 serve --mode ultra_fast --ctx-ultra-fast auto | 1.10 1.11 1.36
+2026-12-13 17:38:32 niah 32k q8 | 1.17 1.12 1.37
+2026-12-13 17:43:09 niah 32k mix | 1.27 1.26 1.36
+2026-12-13 17:47:38 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run1) | 1.73 1.34 1.35
+2026-12-13 17:49:17 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run1) | 1.67 1.44 1.39
+2026-12-13 17:51:00 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run1) | 1.21 1.31 1.34
+2026-12-13 17:52:38 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run1) | 1.01 1.18 1.28
+2026-12-13 17:54:20 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run2) | 1.03 1.14 1.24
+2026-12-13 17:56:00 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run2) | 1.37 1.20 1.25
+2026-12-13 17:57:43 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run2) | 0.82 1.04 1.18
+2026-12-13 17:59:21 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run2) | 1.06 1.05 1.17
+2026-12-13 18:01:03 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (speed-IQ3-inkwell-f16-run3) | 1.76 1.32 1.25
+2026-12-13 18:02:43 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (speed-IQ3-inkwell-q8-run3) | 1.07 1.24 1.23
+2026-12-13 18:04:25 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv f16 --kv-cache-gb 0 (speed-IQ2-inkwell-f16-run3) | 1.47 1.36 1.27
+2026-12-13 18:09:15 inkwell serve --mode ultra_fast --ctx-ultra-fast 33792 --kv q8 --kv-cache-gb 0 (speed-IQ2-inkwell-q8-run3) | 1.32 1.39 1.30
+2026-12-13 18:10:58 inkwell serve --mode fast --ctx 33792 --kv q8 --kv-cache-gb 0 (niah-inkwell-q8) | 1.81 1.48 1.34
+2026-12-13 18:15:56 inkwell serve --mode fast --ctx 33792 --kv f16 --kv-cache-gb 0 (niah-inkwell-f16) | 0.89 1.38 1.37
+2026-12-13 18:29:34 niah 262k q8 | 1.37 1.13 1.22
