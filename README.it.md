@@ -354,7 +354,10 @@ reference CPU del motore CUDA.
   parte (il valore che macOS indica come `recommendedMaxWorkingSetSize`: 17,76 GiB sull'M5 Pro con 24 GB). Con 24 GB
   entrano sia il modello veloce (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11,7 GB) sia l'ultra-veloce. Con 16 GB entra solo
   il modello ultra-veloce (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8,5 GB): vedete la [configurazione minima di
-  riferimento](#configurazione-minima-di-riferimento-16-gb). Il modello preciso non è stato provato su Mac.
+  riferimento](#configurazione-minima-di-riferimento-16-gb). Il modello preciso (15,6 GB) non è ancora stato provato
+  su Mac. Secondo la formula di `--ctx auto` entra nei 17,76 GiB dell'M5 Pro con 24 GB, con un contesto di circa
+  96K token con `--kv q8` o 174K con la KV mista (una stima, [#63](https://github.com/fullo/inkwell/issues/63); il
+  motore Metal tiene ogni esperto in quella memoria, quindi con 16 GB il modello preciso non entra).
 
 **1. Scaricate il programma.** Scaricate `inkwell-v<versione>-aarch64-apple-darwin.tar.gz` dalle
 [Release](https://github.com/fullo/inkwell/releases) ed estraetelo. L'eseguibile non è firmato da Apple, quindi macOS
@@ -1086,7 +1089,7 @@ sono state provate, adottate o lasciate da parte è in
 - Tutte le misure di questo README sono state fatte su Windows 11, tranne quelle della sezione macOS, fatte su un
   M5 Pro (e, come riferimento minimo, su un M1 Pro con la v0.7.1). Gli eseguibili per Linux sono pubblicati, ma su
   Linux non è stata fatta nessuna misura.
-- Su Mac: la modalità precisa non è stata provata; la v0.7.3 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
+- Su Mac: la modalità precisa non è stata provata (secondo la stima entra con 24 GB, vedete i requisiti); la v0.7.3 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
   veloce e ultra-veloce fino a 32K token; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 

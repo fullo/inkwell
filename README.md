@@ -340,7 +340,10 @@ CPU reference as the CUDA one.
   of it (the value macOS reports as `recommendedMaxWorkingSetSize`: 17.76 GiB on the M5 Pro with 24 GB). With 24 GB
   both the fast model (`Inkling-2-Mini-UD-IQ3_XXS.gguf`, 11.7 GB) and the ultra-fast one fit. With 16 GB only the
   ultra-fast model fits (`Inkling-2-Mini-UD-IQ2_XXS.gguf`, 8.5 GB): see the [minimum reference
-  setup](#minimum-reference-setup-16-gb). The precise model has not been tested on a Mac.
+  setup](#minimum-reference-setup-16-gb). The precise model (15.6 GB) has not been tested on a Mac yet. By the
+  formula of `--ctx auto` it fits in the 17.76 GiB of the M5 Pro with 24 GB, with a context of about 96K tokens
+  with `--kv q8` or 174K with the mixed KV (an estimate, [#63](https://github.com/fullo/inkwell/issues/63); the
+  Metal engine keeps every expert in that memory, so with 16 GB the precise model does not fit).
 
 **1. Get the program.** Download `inkwell-v<version>-aarch64-apple-darwin.tar.gz` from
 [Releases](https://github.com/fullo/inkwell/releases) and unpack it. The binary is not signed by Apple, so macOS
@@ -1056,7 +1059,7 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
 - Every measurement in this README was taken on Windows 11, except those of the macOS section, taken on an M5 Pro
   (and, as a minimum reference, on an M1 Pro with v0.7.1).
   Linux binaries are published, but no measurement was taken on Linux.
-- On a Mac: the precise mode was not tested; v0.7.3 was measured on an M5 Pro only; llama.cpp was compared there with the fast and ultra-fast
+- On a Mac: the precise mode was not tested (by the estimate it fits on 24 GB, see the requirements); v0.7.3 was measured on an M5 Pro only; llama.cpp was compared there with the fast and ultra-fast
   models up to 32K tokens; the binary is not signed by Apple.
 - The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 
