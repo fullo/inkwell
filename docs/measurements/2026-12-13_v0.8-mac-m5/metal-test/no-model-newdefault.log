@@ -1,0 +1,21 @@
+1. device: Apple M5 Pro
+   unified memory: true, Metal 3: true
+   memory the GPU may use (recommendedMaxWorkingSetSize): 19.07 GB
+   largest single buffer (maxBufferLength): 14.30 GB
+2. MSL kernels compiled in 36 ms (math mode: safe)
+3. table of GPU addresses followed by a kernel: ok
+4. kernels against the CPU
+  rmsnorm without weight: 8 rows of 2304, largest relative difference from the CPU 9.33e-7
+5. no model given (--model FILE): file mapping not checked
+8. quantized KV cache against the CPU (stored by kv_store, read by kv_load4)
+   q8                72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.004 of the largest value
+   q4                72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.071 of the largest value
+   mix (ring of 16)  72 positions x 8 heads x 128, K and V: 0 values differ from the CPU; largest quantization error 0.071 of the largest value
+9. attention on the matrix units, 301 tokens, 16 heads on 2, window 0: largest difference 2.19e-7 of the largest value
+9. attention on the matrix units, 301 tokens, 16 heads on 2, window 128: largest difference 2.31e-7 of the largest value
+9. attention on the matrix units, 301 tokens, 8 heads on 2, window 0: largest difference 2.19e-7 of the largest value
+   top_alts (201024 logits, softcap 30): ids equal, largest probability difference 1.7e-10
+   route_hist_b (16384 assignments, 128 experts): equal
+   route_trace (visit 2 of 3): equal
+memory allocated on the GPU by this test: 0.03 GB
+all checks passed in 0.1 s

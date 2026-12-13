@@ -683,7 +683,7 @@ fn kv_checks(dev: &Dev) -> Result<()> {
 }
 
 /// Check 9 (Metal 4 matrix units only): the prompt attention with its products on the matrix units (gemmt_attn_b,
-/// INKWELL_METAL_ATTN_T=1) against attn_mma_b on the same random inputs, global and sliding-window. Both sum in
+/// the default on M5 and later) against attn_mma_b on the same random inputs, global and sliding-window. Both sum in
 /// f32 in a different order, so the outputs agree to f32 rounding, not bit for bit.
 fn attn_t_checks(dev: &Dev) -> Result<()> {
     if !dev.has_tensor() {

@@ -707,6 +707,9 @@ pulsante Riprendi la riattiva). Con la console chiusa non cambia nulla, e non si
 Misurato in modalità precisa con un prompt di 929 token e 256 token generati, mediana di 3 richieste
 ([costo della console](docs/measurements/2026-12-12_v0.7.4-release/results.md#console-cost)): console chiusa 74,1 token/s, aperta in modalità
 cumulativa 73,1 (−1,3%), aperta in modalità token per token senza pausa 70,8 (−4,5%).
+Sul Mac (M5 Pro, modalità veloce, prompt di 1.342 token, 256 token, mediana di 3,
+[misure](docs/measurements/2026-12-13_v0.8-mac-m5/results.md#5-console-on-the-mac-60)): console chiusa 44,68 token/s,
+aperta in modalità cumulativa 44,46 (−0,5%), aperta in modalità token per token senza pausa 43,86 (−1,8%).
 
 ## Riferimento
 
@@ -828,8 +831,8 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 | `INKWELL_METAL_FLUSH` | macOS: quando il lavoro di un token parte verso la GPU mentre lo si sta ancora preparando: se non indicato dopo il secondo strato, `1` dopo ogni strato, `0` solo alla fine (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (più lento: ogni kernel gira da solo); `profile` e `pprof` lo fanno sempre |
 | `INKWELL_METAL_PROF` | macOS: come il profilo misura i kernel: se non indicato con i timestamp della GPU all'inizio e alla fine di un encoder per kernel, `cb` un command buffer per kernel (prima della 0.7.5: aggiunge a ogni kernel il costo di un command buffer) |
-| `INKWELL_METAL_ATTN_T` | macOS, M5 e successivi: `1` calcola l'attenzione dei prompt sulle unità di matrice di Metal 4 con operandi f32 (`gemmt_attn_b`); spento se non indicato, finché non è misurato |
-| `INKWELL_METAL_ICB` | macOS: `1` prepara una volta sola i kernel di un token (indirect command buffer) e li ripete per ogni token, come fa il grafo CUDA; spento se non indicato, finché non è misurato |
+| `INKWELL_METAL_ATTN_T` | macOS, M5 e successivi: l'attenzione dei prompt gira sulle unità di matrice di Metal 4 con operandi f32 (`gemmt_attn_b`), il default dalla 0.8 (prompt di 32.000 token +11%, [misure](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)); `0` usa `attn_mma_b` come prima |
+| `INKWELL_METAL_ICB` | macOS: `1` prepara una volta sola i kernel di un token (indirect command buffer) e li ripete per ogni token, come fa il grafo CUDA; spento se non indicato: sul M5 Pro scrive l'1-2% più lento con la stessa NLL ([misure](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
 | altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
 | `INKWELL_CTX` | contesto del comando `bench` |

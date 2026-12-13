@@ -684,6 +684,9 @@ keyboard input the page goes to standby and stops polling (a Resume button bring
 nothing changes, and the token-by-token pause does not apply either. Measured in precise mode with a 929-token
 prompt and 256 generated tokens, median of 3 requests ([console cost](docs/measurements/2026-12-12_v0.7.4-release/results.md#console-cost)): console closed 74.1
 tokens/s, open in cumulative mode 73.1 (−1.3%), open in token-by-token mode with no pause 70.8 (−4.5%).
+On the Mac (M5 Pro, fast mode, 1,342-token prompt, 256 tokens, median of 3,
+[measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md#5-console-on-the-mac-60)): console closed 44.68 tokens/s,
+open in cumulative mode 44.46 (−0.5%), open in token-by-token mode with no pause 43.86 (−1.8%).
 
 ## Reference
 
@@ -804,8 +807,8 @@ ask for it the first time the API answers 401 and keep it in the browser.
 | `INKWELL_METAL_FLUSH` | macOS: when a token's work is sent to the GPU while it is still being encoded: default after the second layer, `1` after every layer, `0` only at the end (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slower: each kernel runs alone); `profile` and `pprof` always do |
 | `INKWELL_METAL_PROF` | macOS: how the profile times the kernels: by default GPU timestamps at the start and end of each kernel's own encoder, `cb` one command buffer per kernel (before 0.7.5: adds the cost of a command buffer to every kernel) |
-| `INKWELL_METAL_ATTN_T` | macOS, M5 and later: `1` computes the prompt attention on the Metal 4 matrix units with f32 operands (`gemmt_attn_b`); off by default until measured |
-| `INKWELL_METAL_ICB` | macOS: `1` encodes the kernels of a token once (indirect command buffer) and replays them for every token, as the CUDA graph does; off by default until measured |
+| `INKWELL_METAL_ATTN_T` | macOS, M5 and later: the prompt attention runs on the Metal 4 matrix units with f32 operands (`gemmt_attn_b`), the default since 0.8 (32,000-token prompt +11%, [measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)); `0` runs `attn_mma_b` as before |
+| `INKWELL_METAL_ICB` | macOS: `1` encodes the kernels of a token once (indirect command buffer) and replays them for every token, as the CUDA graph does; off by default: on the M5 Pro it wrote 1-2% slower with the same NLL ([measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md)) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
 | other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
 | `INKWELL_CTX` | context of the `bench` command |

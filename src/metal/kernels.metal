@@ -1803,7 +1803,7 @@ kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[thread
 // mpp::tensor_ops::matmul2d with f32 operands and f32 sums (no half: the half attempts of
 // docs/measurements/2026-12-12_metal-tensor-gemm/attention-attempts.md lost quality), the online softmax, the
 // sink and the gate unchanged. Same arguments, grid and threads as attn_mma_b; named gemmt_ so it comes from the
-// library compiled with language 4.0 (dev.rs `pipe`). Used with INKWELL_METAL_ATTN_T=1 (off until measured).
+// library compiled with language 4.0 (dev.rs `pipe`). The default on M5 and later; INKWELL_METAL_ATTN_T=0 runs attn_mma_b.
 kernel void gemmt_attn_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
                        uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
                        uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {

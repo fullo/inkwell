@@ -1,0 +1,5 @@
+Metal: Apple M5 Pro kernels compiled in 31.03ms
+Metal: model file mapped in 1 view(s) in 228.88µs
+Metal: weights 7.90 GiB (mapped file), engine memory 1.64 GiB (prompt chunk 2048: 1.14 GiB), context 278, KV F16
+Metal: the kernels of a token recorded once (1745 kernels), replayed for every token
+generation: 128 tokens after a prompt of 22 in 2.32 s = 55.09 tok/s (per token: median 18.1 ms, fastest 17.9, slowest 24.0)
