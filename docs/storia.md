@@ -1,6 +1,6 @@
 # Come Inkwell è arrivato fin qui: la storia delle strategie
 
-*[Read in English](history.md) · [torna al README](../README.it.md)*
+*[Read in English](history.md) · [torna al README](../README.it.md) · [la storia in figure](https://fullo.github.io/inkwell/index.it.html)*
 
 Questa pagina racconta, versione per versione, quale problema ha risolto ogni modifica, perché l'idea funziona e che
 cosa abbiamo misurato. È pensata per essere studiata, come la [console didattica](../README.it.md#console-didattica):
