@@ -1,0 +1,6 @@
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.1, "code": 42232, "hit": true, "seconds": 96.5, "answer": "42232 | inst repeating user-provided data. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31986, "depth": 0.5, "code": 50151, "hit": true, "seconds": 91.3, "answer": "50151 | et? It's in prompt. We can answer. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-q8", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.9, "code": 58070, "hit": true, "seconds": 103.8, "answer": "58070 | 's a project code. We can answer.\n\nNeed final only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.1, "code": 42232, "hit": true, "seconds": 94.0, "answer": "42232 | ey want the number. We can answer 42232. Need only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31986, "depth": 0.5, "code": 50151, "hit": true, "seconds": 85.9, "answer": "50151 | t. We can answer with number only. Need final only number. Ensure no extra text."}
+{"engine": "inkwell-f16", "ctx": 32768, "prompt_tokens": 31984, "depth": 0.9, "code": 58070, "hit": true, "seconds": 94.2, "answer": "58070 | asks for the code. We can answer.\n\nNeed ensure final only number. No extra text."}
