@@ -206,4 +206,17 @@ mod tests {
         assert_eq!(l.iter().map(|x| x.0).collect::<Vec<_>>(), vec![PT_MAX, 1024, PT]);
         assert!(l[0].1 < l[1].1 && l[1].1 < l[2].1);
     }
+
+    /// The estimate of issue #63 (README, Mac requirements): the precise model (15.6 GB) on an M5 Pro with 24 GB,
+    /// where Metal may use 17.76 GiB, with the 64 MiB margin of `serve --ctx auto` and chunks of 512 tokens.
+    #[test]
+    fn precise_model_fits_the_m5_pro_24gb() {
+        let free = (17.76 * GIB as f64) as usize;
+        let w = 15_600_000_000;
+        let q8 = auto_ctx(&plan(KvMode::Q8), w, free, None, 4096, 262144, 64 << 20);
+        let mix = auto_ctx(&plan(KvMode::Mix(4096)), w, free, None, 4096, 262144, 64 << 20);
+        assert!(q8.all_in_vram && mix.all_in_vram);
+        assert!((90_000..100_000).contains(&q8.ctx), "q8 {}", q8.ctx);
+        assert!((165_000..180_000).contains(&mix.ctx), "mix {}", mix.ctx);
+    }
 }
