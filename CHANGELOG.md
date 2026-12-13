@@ -25,9 +25,10 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   likely tokens now work on the Metal engine, with the same JSON as on CUDA; the telemetry kernels are encoded only
   while a console polls. The memory label names the loaded KV (it said f16 with Q8). The video card panel shows the
   memory Metal allows the GPU and what Inkwell has allocated; load, power, temperature and frequencies are marked as
-  not available on Apple GPUs. `metal-test` checks the three telemetry kernels against the CPU, and the `check`
-  workflow runs `metal-test` (no model) on macOS, so an error in the Metal shaders, compiled only at startup, is
-  seen before merging. Cost with the console open: not measured yet.
+  not available on Apple GPUs. `metal-test` checks the three telemetry kernels against the CPU, and
+  `metal-test --compile-only` compiles the Metal shaders and builds every pipeline on any Metal device: the `check`
+  workflow runs it on macOS (the runner's virtual GPU has no Metal 3, so the engine cannot run there), so an error in
+  the shaders, compiled only at startup, is seen before merging. Cost with the console open: not measured yet.
 
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
