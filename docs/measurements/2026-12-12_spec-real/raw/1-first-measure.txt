@@ -1,0 +1,43 @@
+# Measure 1, 2026-12-12 22:04-22:09 (PC local time). Code: v0.7.4 (7536051) + INKWELL_PPROF_T in the pprof command
+# (block length). Binary md5 54149591f2a3f29884a090c1125b7079. Model UD-IQ3_XXS sha256 fd9cced...1657
+# (unsloth/Inkling-2-Mini-GGUF revision 8078d149). All weights in VRAM, global KV F16, prefill block 2048.
+# VRAM of other programs before each run 1264-1501 MiB. Transcribed from F:\claude\spec074\*.out (outputs on the PC).
+# commands (run.sh):
+#   inkwell profile <model> 4096                       (eager decode step at pos 4096)
+#   INKWELL_PPROF_T=9 inkwell pprof <model> 4096        (eager block of 9 rows after 4096 prompt tokens)
+#   inkwell specbench <model> kvdisk.rs 0               (x3; kvdisk.rs and loopguard.rs = files of Inkwell 0.7pre)
+
+== d_specbench1
+max_draft 0: 1500 token in 20.18s = 74.3 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 42.43s = 35.4 tok/s | verify 249 drafted 1980 accepted 906 (46%) steps 345
+identical prefix: 541 / 1500 tokens
+== d_specbench2
+max_draft 0: 1500 token in 20.17s = 74.4 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 42.40s = 35.4 tok/s | verify 250 drafted 1990 accepted 917 (46%) steps 333
+identical prefix: 29 / 1500 tokens
+== d_specbench3
+max_draft 0: 1500 token in 20.19s = 74.3 tok/s | verify 0 drafted 0 accepted 0 (0%) steps 1499
+max_draft 8: 1500 token in 42.62s = 35.2 tok/s | verify 249 drafted 1986 accepted 899 (45%) steps 351
+identical prefix: 10 / 1500 tokens
+
+== a_profile (eager decode step, first lines)
+eager token: 42.88 ms (kernels incl. launch+sync 29.91 ms)
+   3.423 ms   120x     28.5 us  mix3
+   3.116 ms    40x     77.9 us  gemv_multi g269x1
+   3.103 ms    29x    107.0 us  moe_q8s_iq3_xxs
+   2.908 ms    48x     60.6 us  attn_split
+   2.246 ms    44x     51.0 us  moe_q8s_nvfp4
+   1.225 ms    17x     72.1 us  moe_q8s_iq2_s
+
+== b_pprof9 (second, measured pass; first lines)
+eager chunk of 9: 178.58 ms
+  39.233 ms    44x    891.7 us  gemvt_nvfp4_16
+  29.096 ms   336x     86.6 us  gemvt_f32_16
+  25.121 ms    29x    866.2 us  gemvt_iq3_xxs_16
+  17.521 ms    17x   1030.7 us  gemvt_iq2_s_16
+  15.151 ms    48x    315.7 us  attn_tc_b
+  12.737 ms   234x     54.4 us  gemvt_q8_0_16
+== c_pprof2 / 5 / 512 (warm-up, measure)
+eager chunk of 2: 76.37 ms / 80.37 ms
+eager chunk of 5: 107.61 ms / 105.40 ms
+eager chunk of 512: 383.16 ms / 395.44 ms
