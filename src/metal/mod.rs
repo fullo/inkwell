@@ -132,7 +132,7 @@ impl Weights {
     }
 }
 
-/// What one decoded token did (the console's telemetry); not filled on Metal yet.
+/// What one decoded token did (the console's telemetry), read after the step while a console polls.
 pub struct TokenTrace {
     pub ids: Vec<i32>,
     pub w: Vec<f32>,

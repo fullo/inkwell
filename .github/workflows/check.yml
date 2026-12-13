@@ -1,0 +1,42 @@
+name: check
+
+# Builds and runs the unit tests on Linux, Windows and macOS for every pull request and every push to main, so a
+# change that breaks one engine (CUDA on Linux/Windows, Metal on macOS) is seen before it is merged. The hosted
+# runners have no NVIDIA GPU: gpu-check stays manual. Their macOS GPU is virtual and has no Metal 3, so the engine
+# and `metal-test` cannot run there; `metal-test --compile-only` compiles every MSL shader (compiled only when the
+# engine starts, so `cargo build` does not see their errors) and builds a pipeline for each kernel.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # x86-64: any CPU with AVX2, instead of the target-cpu=znver2 of .cargo/config.toml (the runners may be Intel)
+          - os: ubuntu-22.04
+            rustflags: -C target-cpu=x86-64-v3
+          - os: windows-latest
+            rustflags: -C target-cpu=x86-64-v3
+          - os: macos-latest
+            rustflags: ""
+    runs-on: ${{ matrix.os }}
+    env:
+      RUSTFLAGS: ${{ matrix.rustflags }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust toolchain
+        run: rustup update stable && rustup default stable
+      - name: Build
+        run: cargo build --release --locked
+      - name: Unit tests
+        run: cargo test --release --locked
+      - name: Metal shaders compile (metal-test --compile-only)
+        if: runner.os == 'macOS'
+        run: ./target/release/inkwell metal-test --compile-only

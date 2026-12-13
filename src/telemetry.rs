@@ -473,9 +473,15 @@ fn start_sensors() {
         return;
     }
     std::thread::spawn(|| {
+        #[cfg(not(target_os = "macos"))]
         let nv = Nvml::open();
+        #[cfg(target_os = "macos")]
+        let mac = apple::Gpu::open();
         loop {
+            #[cfg(not(target_os = "macos"))]
             let v = nv.as_ref().map_or_else(|| json!({"error": "NVML not available"}), |n| n.read());
+            #[cfg(target_os = "macos")]
+            let v = mac.as_ref().map_or_else(|| json!({"error": "no Metal device"}), |g| g.read());
             {
                 let mut c = lock();
                 c.gpu = v;
@@ -489,6 +495,7 @@ fn start_sensors() {
     });
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[repr(C)]
 #[derive(Default)]
 struct Util {
@@ -496,6 +503,7 @@ struct Util {
     mem: u32,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 #[repr(C)]
 #[derive(Default)]
 struct Mem {
@@ -504,8 +512,10 @@ struct Mem {
     used: u64,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 type Dev = *mut std::ffi::c_void;
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 struct Nvml {
     _lib: libloading::Library,
     dev: Dev,
@@ -520,6 +530,7 @@ struct Nvml {
     width: unsafe extern "C" fn(Dev, *mut u32) -> i32,
 }
 
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 impl Nvml {
     fn open() -> Option<Nvml> {
         let names: &[&str] = if cfg!(windows) {
@@ -596,3 +607,35 @@ impl Nvml {
 
 // the device handle is only used from the sensor thread
 unsafe impl Send for Nvml {}
+
+// ------------------------------------------------------------------------------------------------ Apple GPU
+// NVML exists only for NVIDIA cards. On the Mac, Metal gives the memory the GPU may use for this process
+// (recommendedMaxWorkingSetSize) and what this process has allocated on it (currentAllocatedSize). Load, power, temperature and frequencies have no public API without root
+// (powermetrics must run as root), so they are reported as not available.
+#[cfg(target_os = "macos")]
+mod apple {
+    use objc2::rc::Retained;
+    use objc2::runtime::ProtocolObject;
+    use objc2_metal::{MTLCreateSystemDefaultDevice, MTLDevice};
+    use serde_json::{Value, json};
+
+    pub struct Gpu(Retained<ProtocolObject<dyn MTLDevice>>);
+
+    // the device object is only used from the sensor thread; Metal device objects are thread-safe
+    unsafe impl Send for Gpu {}
+
+    impl Gpu {
+        pub fn open() -> Option<Gpu> {
+            MTLCreateSystemDefaultDevice().map(Gpu)
+        }
+        pub fn read(&self) -> Value {
+            let d = &self.0;
+            json!({
+                "apple": true,
+                "name": d.name().to_string(),
+                "working_set": d.recommendedMaxWorkingSetSize(),
+                "allocated": d.currentAllocatedSize() as u64,
+            })
+        }
+    }
+}

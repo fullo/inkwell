@@ -1,0 +1,12 @@
+Metal: Apple M5 Pro kernels compiled in 34.55ms
+Metal: model file mapped in 1 view(s) in 359.79µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.69 GiB (prompt chunk 2048: 1.14 GiB), context 2064, KV F16
+prompt of 2000 tokens, chunk 2048 tokens
+  one token at a time: 42.14 s (47.5 tok/s)
+  in chunks:           3.08 s (650.3 tok/s), 13.7x
+  KL(one by one || chunks) 1.76e-4, p_top 0.9966 / 0.9973, margin top1-top2 0.9955
+  logits after the prompt: max|dlogit| 1.5339, argmax 149876 / 149876, non-finite in chunks: 0
+  16 greedy tokens: 9 identical from the start
+    one by one: [149876, 155682, 149879, 149876, 153176, 149884, 192575, 13, 220, 42054, 1508, 167479, 149878, 152084, 151052, 149918]
+    chunks:     [149876, 155682, 149879, 149876, 153176, 149884, 192575, 13, 220, 1377, 68014, 42054, 1508, 68014, 32, 150368]
+    text: " the cache of the attention is compressed. \u{a0}\n\nInkwell\n\nA local"

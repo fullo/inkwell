@@ -1,0 +1,71 @@
+# Server chat, 2026-12-13 00:43-01:11 (PC local time). Code b6faea0 (branch claude/spec-verify-fast), binary
+# F:\claude\spec074\target2\release\inkwell.exe md5 42E5CCD1DC29A34ADCE9FDFB0AA05121. Script ../scripts/specreal.py
+# (md5 3dd1d3f84714abd08627effd4e250f35), runner runall.ps1: six runs one after the other, each with its own server.
+# Server: serve --port 8099 --mode fast --kv q8 --kv-cache-gb 0 (cwd F:\GitHub\Inference, model UD-IQ3_XXS
+# sha256 fd9cced...1657). Startup log, identical in the six runs except times:
+#   weights in RAM (PCIe): 312 least used experts (33 in the looped layers; profile: built-in, prefill weight 4), 0.97 GiB
+#   expert cache on the GPU: 2760 places in VRAM, 312 in RAM, least recently used out
+#   KV cache of the global-attention layers: Q8 | prefill chunk: 512 tokens | Fast mode ready (context 204800)
+# Columns from the JSON lines of runall.log (server "timings"): turn, prompt_tokens, cached, completion_tokens,
+# gen_tok_s, prompt_tok_s, finish. Then the server's "speculative (prompt lookup)" lines, one per turn.
+
+== a off, temperature 0
+1 1806 0    2000 71.996 1419.98 length
+2 2481 0    2000 71.954 1144.87 length
+3 7545 2447 2000 71.479 1295.76 length
+4 7594 3737 1699 72.052 1161.12 length   (server: "loop guard: the thinking repeats itself, generation stopped after 1699 tokens")
+5 9319 7549 2000 69.896  991.31 length
+6 9358 7598 1186 70.683 1007.16 stop
+== b on (INKWELL_SPEC=8), temperature 0
+1 1806 0    2000 74.836 1415.50 length
+2 2822 0    2000 75.071 1204.08 length
+3 6634 2788 2000 83.537 1231.16 length
+4 6683 2826 2000 76.996 1227.04 length
+5 8408 6638 2000 72.294  996.23 length
+6 9641 6687 1059 67.863 1160.29 stop
+speculative: 355 verifications, 978 of 1301 drafts accepted (75%), 2000 tokens
+speculative: 345 verifications, 934 of 1254 drafts accepted (74%), 2000 tokens
+speculative: 308 verifications, 1174 of 1388 drafts accepted (85%), 2000 tokens
+speculative: 343 verifications, 974 of 1277 drafts accepted (76%), 2000 tokens
+speculative: 412 verifications, 1053 of 1433 drafts accepted (73%), 2000 tokens
+speculative: 81 verifications, 67 of 150 drafts accepted (45%), 1059 tokens
+== c on (INKWELL_SPEC=8), temperature 0
+1 1806 0    2000 74.627 1422.18 length
+2 2674 0    2000 72.229 1174.59 length
+3 6486 2640 2000 69.554 1238.27 length
+4 6535 2678 2000 68.953 1209.02 length
+5 8260 6490 2000 69.622 1002.33 length
+6 8299 6539  847 68.836  996.10 stop
+speculative: 351 verifications, 902 of 1223 drafts accepted (74%), 2000 tokens
+speculative: 387 verifications, 868 of 1240 drafts accepted (70%), 2000 tokens
+speculative: 378 verifications, 594 of 965 drafts accepted (62%), 2000 tokens
+speculative: 364 verifications, 605 of 962 drafts accepted (63%), 2000 tokens
+speculative: 364 verifications, 613 of 979 drafts accepted (63%), 2000 tokens
+speculative: 51 verifications, 37 of 90 drafts accepted (41%), 847 tokens
+== d off, temperature 0
+1 1806 0     2000 71.983 1422.09 length
+2 2895 0     2000 71.740 1207.75 length
+3 7291 2861  2000 71.848 1267.80 length
+4 7340 3483  2000 71.729 1223.30 length
+5 9065 7295  2000 70.316 1021.29 length
+6 10425 7344  893 70.405 1175.79 stop
+== e off, temperature 0.7
+1 1806 0    2000 71.673 1421.66 length
+2 3064 0    2000 71.422 1219.93 length
+3 7719 3030 2000 71.402 1305.91 length
+4 7768 3911 2000 71.298 1207.91 length
+5 9493 7723 2000 70.586  927.54 length
+6 9532 7772 1384 70.501  954.46 stop
+== f on (INKWELL_SPEC=8), temperature 0.7
+1 1806 0    2000 75.072 1420.53 length
+2 2137 0    2000 75.058 1077.12 length
+3 6876 2103 2000 63.609 1295.80 length
+4 6925 3068 2000 66.568 1164.68 length
+5 8650 6880 2000 68.437  895.20 length
+6 8689 6929  856 68.302  937.05 stop
+speculative: 290 verifications, 783 of 1027 drafts accepted (76%), 2000 tokens
+speculative: 312 verifications, 977 of 1241 drafts accepted (79%), 2000 tokens
+speculative: 373 verifications, 341 of 715 drafts accepted (48%), 2000 tokens
+speculative: 357 verifications, 590 of 942 drafts accepted (63%), 2000 tokens
+speculative: 299 verifications, 621 of 906 drafts accepted (69%), 2000 tokens
+speculative: 28 verifications, 31 of 59 drafts accepted (53%), 856 tokens

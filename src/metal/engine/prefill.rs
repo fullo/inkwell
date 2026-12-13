@@ -169,7 +169,15 @@ impl Engine {
             }
             return self.gemv(w, p.ids, xs, w.cols, y, w.rows, n);
         }
-        let name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
+        let mut name = gemm_name(w.ty).with_context(|| format!("no gemm for {:?}", w.ty))?;
+        if self.dev.has_tensor() {
+            // the same tiles on the Metal 4 matrix units, f32 values as two halves (kernels.metal, gemmt_impl);
+            // INKWELL_METAL_TENSOR_HALF=1: plain half operands
+            name = name.replacen("gemm_", "gemmt_", 1);
+            if std::env::var_os("INKWELL_METAL_TENSOR_HALF").is_some() {
+                name += "_half";
+            }
+        }
         // grouped: at most n/32 full tiles plus one partial tile per expert
         let (alist, off, tiles, gy) = if grouped {
             (p.alist, p.off, p.tiles, n / 32 + self.cfg.n_expert.min(n))
@@ -415,6 +423,17 @@ impl Engine {
             0,
             &[A::P(p.rlog), A::P(l.exp_probs_b), A::P(p.ids), A::P(p.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
         )?;
+        if self.trace_on.get() {
+            // the console: how many of the chunk's (token, expert) pairs go to each expert of this visit
+            let ne = c.n_expert;
+            self.launch(
+                "route_hist_b",
+                (((t * k).div_ceil(256) as u32).clamp(1, 64), 1),
+                256,
+                0,
+                &[A::P(p.ids), A::I((t * k) as i32), A::I(ne as i32), A::P(self.tr.hist_pre + (4 * ne * slot) as u64)],
+            )?;
+        }
         self.launch(
             "moe_sort",
             (1, 1),

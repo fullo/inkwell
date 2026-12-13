@@ -1,0 +1,76 @@
+Metal: Apple M5 Pro kernels compiled in 37.42ms
+Metal: model file mapped in 1 view(s) in 348.17µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.69 GiB (prompt chunk 2048: 1.14 GiB), context 4064, KV Q8
+/private/tmp/claude-501/s/184164335530/scratchpad/storia-7536051.md: 4000 tokens, chunk 2048
+  in chunks:           ppl 3.7140  (14.2 s)
+  one token at a time: ppl 3.7198  (91.6 s)
+  mean |dNLL| 4.28e-2, top token the same at 3936 of 3999 positions (98.42%)
+  by row inside the chunk (dNLL = chunks - one token):
+    rows    0..  31: n    64  mean dNLL -2.742e-4  mean |dNLL| 1.790e-2  top differs 0
+    rows   32..  63: n    64  mean dNLL -8.849e-3  mean |dNLL| 2.602e-2  top differs 2
+    rows   64..  95: n    64  mean dNLL +4.279e-3  mean |dNLL| 3.784e-2  top differs 1
+    rows   96.. 127: n    64  mean dNLL +2.470e-3  mean |dNLL| 4.636e-2  top differs 1
+    rows  128.. 159: n    64  mean dNLL -4.772e-3  mean |dNLL| 5.444e-2  top differs 0
+    rows  160.. 191: n    64  mean dNLL -7.281e-3  mean |dNLL| 7.756e-2  top differs 1
+    rows  192.. 223: n    64  mean dNLL -1.799e-2  mean |dNLL| 4.859e-2  top differs 2
+    rows  224.. 255: n    64  mean dNLL +2.524e-2  mean |dNLL| 5.109e-2  top differs 2
+    rows  256.. 287: n    64  mean dNLL -1.627e-2  mean |dNLL| 6.453e-2  top differs 3
+    rows  288.. 319: n    64  mean dNLL -2.027e-4  mean |dNLL| 3.792e-2  top differs 2
+    rows  320.. 351: n    64  mean dNLL +7.971e-4  mean |dNLL| 6.029e-2  top differs 1
+    rows  352.. 383: n    64  mean dNLL +5.336e-3  mean |dNLL| 3.929e-2  top differs 2
+    rows  384.. 415: n    64  mean dNLL +7.623e-3  mean |dNLL| 5.494e-2  top differs 0
+    rows  416.. 447: n    64  mean dNLL -4.821e-3  mean |dNLL| 2.158e-2  top differs 0
+    rows  448.. 479: n    64  mean dNLL +9.986e-3  mean |dNLL| 3.278e-2  top differs 0
+    rows  480.. 511: n    64  mean dNLL -1.276e-2  mean |dNLL| 3.736e-2  top differs 1
+    rows  512.. 543: n    64  mean dNLL +1.014e-2  mean |dNLL| 6.264e-2  top differs 0
+    rows  544.. 575: n    64  mean dNLL -4.139e-3  mean |dNLL| 4.068e-2  top differs 2
+    rows  576.. 607: n    64  mean dNLL +9.868e-3  mean |dNLL| 3.454e-2  top differs 0
+    rows  608.. 639: n    64  mean dNLL -8.688e-4  mean |dNLL| 4.506e-2  top differs 0
+    rows  640.. 671: n    64  mean dNLL -7.674e-3  mean |dNLL| 3.653e-2  top differs 2
+    rows  672.. 703: n    64  mean dNLL +2.362e-3  mean |dNLL| 3.940e-2  top differs 2
+    rows  704.. 735: n    64  mean dNLL +5.395e-3  mean |dNLL| 3.684e-2  top differs 1
+    rows  736.. 767: n    64  mean dNLL -1.314e-3  mean |dNLL| 7.575e-2  top differs 2
+    rows  768.. 799: n    64  mean dNLL +3.797e-3  mean |dNLL| 4.264e-2  top differs 1
+    rows  800.. 831: n    64  mean dNLL -4.974e-3  mean |dNLL| 4.766e-2  top differs 1
+    rows  832.. 863: n    64  mean dNLL +9.391e-3  mean |dNLL| 2.163e-2  top differs 2
+    rows  864.. 895: n    64  mean dNLL -9.578e-3  mean |dNLL| 4.634e-2  top differs 0
+    rows  896.. 927: n    64  mean dNLL +1.568e-2  mean |dNLL| 4.064e-2  top differs 1
+    rows  928.. 959: n    64  mean dNLL +1.250e-2  mean |dNLL| 1.838e-2  top differs 0
+    rows  960.. 991: n    64  mean dNLL -1.062e-2  mean |dNLL| 4.738e-2  top differs 1
+    rows  992..1023: n    64  mean dNLL -1.459e-2  mean |dNLL| 5.201e-2  top differs 1
+    rows 1024..1055: n    64  mean dNLL -2.080e-3  mean |dNLL| 6.554e-2  top differs 0
+    rows 1056..1087: n    64  mean dNLL +1.646e-2  mean |dNLL| 5.753e-2  top differs 2
+    rows 1088..1119: n    64  mean dNLL -9.090e-3  mean |dNLL| 1.928e-2  top differs 0
+    rows 1120..1151: n    64  mean dNLL -2.069e-4  mean |dNLL| 2.432e-2  top differs 0
+    rows 1152..1183: n    64  mean dNLL -9.537e-3  mean |dNLL| 2.648e-2  top differs 2
+    rows 1184..1215: n    64  mean dNLL -1.491e-2  mean |dNLL| 2.646e-2  top differs 0
+    rows 1216..1247: n    64  mean dNLL -1.203e-3  mean |dNLL| 5.419e-2  top differs 1
+    rows 1248..1279: n    64  mean dNLL +6.498e-3  mean |dNLL| 2.831e-2  top differs 1
+    rows 1280..1311: n    64  mean dNLL -1.013e-2  mean |dNLL| 4.531e-2  top differs 0
+    rows 1312..1343: n    64  mean dNLL -1.673e-2  mean |dNLL| 4.344e-2  top differs 1
+    rows 1344..1375: n    64  mean dNLL -1.871e-2  mean |dNLL| 6.212e-2  top differs 1
+    rows 1376..1407: n    64  mean dNLL -8.438e-3  mean |dNLL| 2.753e-2  top differs 1
+    rows 1408..1439: n    64  mean dNLL -2.987e-3  mean |dNLL| 3.980e-2  top differs 2
+    rows 1440..1471: n    64  mean dNLL -2.193e-3  mean |dNLL| 4.203e-2  top differs 0
+    rows 1472..1503: n    64  mean dNLL +9.377e-3  mean |dNLL| 2.823e-2  top differs 2
+    rows 1504..1535: n    64  mean dNLL +2.078e-3  mean |dNLL| 5.890e-2  top differs 1
+    rows 1536..1567: n    64  mean dNLL +1.389e-2  mean |dNLL| 7.813e-2  top differs 2
+    rows 1568..1599: n    64  mean dNLL -4.680e-3  mean |dNLL| 4.262e-2  top differs 1
+    rows 1600..1631: n    64  mean dNLL -1.943e-2  mean |dNLL| 5.345e-2  top differs 1
+    rows 1632..1663: n    64  mean dNLL -1.312e-2  mean |dNLL| 4.837e-2  top differs 2
+    rows 1664..1695: n    64  mean dNLL +7.971e-3  mean |dNLL| 5.353e-2  top differs 0
+    rows 1696..1727: n    64  mean dNLL -2.744e-3  mean |dNLL| 4.437e-2  top differs 1
+    rows 1728..1759: n    64  mean dNLL +1.563e-2  mean |dNLL| 4.588e-2  top differs 1
+    rows 1760..1791: n    64  mean dNLL +1.978e-3  mean |dNLL| 2.825e-2  top differs 2
+    rows 1792..1823: n    64  mean dNLL -2.575e-3  mean |dNLL| 1.458e-2  top differs 0
+    rows 1824..1855: n    64  mean dNLL -2.889e-3  mean |dNLL| 3.345e-2  top differs 0
+    rows 1856..1887: n    64  mean dNLL -1.655e-2  mean |dNLL| 5.304e-2  top differs 2
+    rows 1888..1919: n    64  mean dNLL -1.426e-2  mean |dNLL| 2.743e-2  top differs 2
+    rows 1920..1951: n    63  mean dNLL -8.647e-3  mean |dNLL| 3.827e-2  top differs 0
+    rows 1952..1983: n    32  mean dNLL +2.794e-2  mean |dNLL| 5.323e-2  top differs 0
+    rows 1984..2015: n    32  mean dNLL +7.605e-3  mean |dNLL| 3.423e-2  top differs 1
+    rows 2016..2047: n    32  mean dNLL -1.091e-2  mean |dNLL| 4.283e-2  top differs 0
+    last row of a chunk: n     1  mean dNLL -3.987e-2  mean |dNLL| 3.987e-2  top differs 0
+  by chunk:
+    chunk   0: n  2048  mean dNLL -1.082e-3  mean |dNLL| 4.062e-2  top differs 26
+    chunk   1: n  1951  mean dNLL -2.043e-3  mean |dNLL| 4.501e-2  top differs 37

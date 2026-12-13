@@ -15,6 +15,32 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   tokens/s); ultra-fast keeps the 0.7.0 measurements, the same code.
 - **History, chapter 11** (`docs/storia.md`, `docs/history.md`): the expert cache, why and how it was measured.
 
+- **`/v1/models`** gives each model name the context of the mode that runs for it (issue #64): it used to give the
+  largest context of any mode to every name, for example 262,144 (ultra-fast) on a Mac whose fast mode was loaded with
+  131,072, so a client could take the wrong limit.
+- **CI**: a `check` workflow builds and runs the unit tests on Linux, Windows and macOS for every pull request and
+  every push to main (issue #62). Before, only the release workflow built macOS, which is how PR #48 broke the macOS
+  build unnoticed (fixed in PR #53).
+- **Console on the Mac** (issue #60): the routing map, the token path and the token-by-token view with the 5 most
+  likely tokens now work on the Metal engine, with the same JSON as on CUDA; the telemetry kernels are encoded only
+  while a console polls. The memory label names the loaded KV (it said f16 with Q8). The video card panel shows the
+  memory Metal allows the GPU and what Inkwell has allocated; load, power, temperature and frequencies are marked as
+  not available on Apple GPUs. `metal-test` checks the three telemetry kernels against the CPU, and
+  `metal-test --compile-only` compiles the Metal shaders and builds every pipeline on any Metal device: the `check`
+  workflow runs it on macOS (the runner's virtual GPU has no Metal 3, so the engine cannot run there), so an error in
+  the shaders, compiled only at startup, is seen before merging. Cost with the console open: not measured yet.
+
+### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
+- On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
+  of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand
+  goes in as two halves, three products with f32 sums, so the results stay as close to the one-token path as before.
+  M5 Pro, 2,000-token prompt: 395 → 545 tokens/s (IQ3_XXS), 399 → 558 (IQ2_XXS); writing unchanged.
+  Measurements: [docs/measurements/2026-12-12_metal-tensor-gemm](docs/measurements/2026-12-12_metal-tensor-gemm/results.md).
+- The tensor kernels compile in a second library (language 4.0) alongside the main one. `INKWELL_METAL_NO_TENSOR=1`
+  turns them off, `INKWELL_METAL_TENSOR=1` tries them on other Metal 4 GPUs, `INKWELL_METAL_TENSOR_HALF=1` uses plain
+  half operands (+64% instead of +38%, with a larger difference from the one-token path).
+- `metal-test` checks the tensor GEMMs of every weight type against the CPU.
+
 ## v0.7.4 (2026-12-12)
 
 The CUDA engine gets a cache of experts managed by the GPU: when the weights do not fit in VRAM, the experts that the

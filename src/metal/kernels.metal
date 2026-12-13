@@ -6,6 +6,10 @@
 //  - a GPU address of 0 is a null pointer (as in CUDA: `w ? w[i] : 1.0f`).
 
 #include <metal_stdlib>
+#ifdef INKWELL_TENSOR
+#include <metal_tensor>
+#include <MetalPerformancePrimitives/MetalPerformancePrimitives.h>
+#endif
 using namespace metal;
 
 typedef uchar u8;
@@ -1488,6 +1492,152 @@ GEMM_KERNEL(gemm_q2_0, T_Q2_0)
 GEMM_KERNEL(gemm_iq1_s, T_IQ1_S)
 GEMM_KERNEL(gemm_iq4_xs, T_IQ4_XS)
 
+#ifdef INKWELL_TENSOR
+// ---------------------------------------------------------------------------------------------------------
+// The GEMM above on the matrix units of Metal 4 (M5 and later: the neural accelerators of the GPU cores), as
+// llama.cpp does on these chips (kernel_mul_mm_id_tensor of ggml-metal, llama.cpp v1.1.0,
+// ggml/src/ggml-metal/kernels/mul_mm_tensor.metal): weights and activations in half in threadgroup memory,
+// products summed in f32 by mpp::tensor_ops::matmul2d. Same tiles, grid and arguments as gemm_impl; the token
+// tile runs as two halves of 16, the second skipped when the expert has no more than 16 tokens in it.
+// SPLIT (the default): each operand as two halves, v = hi + lo (lo = the rounding error of hi), and the product
+// as hi.hi + lo.hi + hi.lo (three matmuls into the same f32 sums; one matmul over K = 3 GK with the halves side
+// by side read prompts slower on the M5 Pro).
+// The dropped lo.lo term is about 2^-22 of a product, so the sums come out as close to the f32 GEMM as the f32
+// GEMM is to the one-token path. Without SPLIT (INKWELL_METAL_TENSOR_HALF=1) plain half operands: faster, with
+// a larger difference from the one-token path. Compiled only in the second library (language 4.0).
+template <int T, bool SPLIT>
+inline void gemmt_impl(constant GemmArgs& a, threadgroup half* sa, threadgroup half* sb, threadgroup int* arow,
+                       threadgroup u64* s64, threadgroup u32* s32, threadgroup u8* ssg, uint3 bid, uint tid) {
+    int e = 0, n0 = bid.y * GM, r0 = bid.x * GN;
+    int cnt = a.N, base = 0;
+    if (a.alist) {
+        if ((int)bid.y >= a.tiles[0]) return;
+        int tl = a.tiles[1 + bid.y];
+        e = tl & 0xffff;
+        n0 = (tl >> 16) * GM;
+        base = a.off[e];
+        cnt = a.off[e + 1] - base;
+    }
+    if (n0 >= cnt) return;
+    int nn = min(GM, cnt - n0);
+    if (tid < GM) arow[tid] = (int)tid < nn ? (a.alist ? a.alist[base + n0 + tid] : n0 + (int)tid) : -1;
+    if (n64(T) > 1) {
+        constant u64* src = grid64(T);
+        for (int i = tid; i < n64(T); i += 128) s64[i] = src[i];
+    }
+    if (n32(T) > 1) for (int i = tid; i < 256; i += 128) s32[i] = IQ3XXS_GRID[i];
+    if (nsg(T) > 1) for (int i = tid; i < 128; i += 128) ssg[i] = KSIGNS_IQ2XS[i];
+    device const u8* Wm = expert_w(a.W, a.ms, a.alist ? e : 0);
+    // sa: GN weight rows x GK, then (SPLIT) their lo halves; sb: GM activation rows x GK, then their lo halves
+    threadgroup half* sal = sa + GN * GK;
+    threadgroup half* sbl = sb + GM * GK;
+    auto tA = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sa, dextents<int32_t, 2>(GK, GN));
+    auto tAl = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sal, dextents<int32_t, 2>(GK, GN));
+    auto tB0 = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sb, dextents<int32_t, 2>(GK, GM / 2));
+    auto tB1 = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sb + GM / 2 * GK, dextents<int32_t, 2>(GK, GM / 2));
+    auto tB0l = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sbl, dextents<int32_t, 2>(GK, GM / 2));
+    auto tB1l = tensor<threadgroup half, dextents<int32_t, 2>, tensor_inline>(sbl + GM / 2 * GK, dextents<int32_t, 2>(GK, GM / 2));
+    mpp::tensor_ops::matmul2d<
+        mpp::tensor_ops::matmul2d_descriptor(GM / 2, GN, GK, false, true, false,
+                                             mpp::tensor_ops::matmul2d_descriptor::mode::multiply_accumulate),
+        execution_simdgroups<4>> mm;
+    auto c0 = mm.get_destination_cooperative_tensor<decltype(tB0), decltype(tA), float>();
+    auto c1 = mm.get_destination_cooperative_tensor<decltype(tB1), decltype(tA), float>();
+    for (short i = 0; i < c0.get_capacity(); ++i) c0[i] = 0.0f;
+    for (short i = 0; i < c1.get_capacity(); ++i) c1[i] = 0.0f;
+    const bool hi = nn > GM / 2;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int k0 = 0; k0 < a.cols; k0 += GK) {
+        for (int gi = tid; gi < GN * (GK / 8); gi += 128) {
+            int rr = gi >> 2, gg = gi & 3;
+            float v[8];
+            int r = r0 + rr;
+            if (r < a.rows)
+                deq8<T>(Wm + (long)r * a.rb, (k0 >> 3) + gg, v, (threadgroup const u64*)s64,
+                        (threadgroup const u32*)s32, (threadgroup const u8*)ssg);
+            else for (int j = 0; j < 8; ++j) v[j] = 0.0f;
+            float4 v0 = float4(v[0], v[1], v[2], v[3]), v1 = float4(v[4], v[5], v[6], v[7]);
+            half4 h0 = half4(v0), h1 = half4(v1);
+            threadgroup half4* dst = (threadgroup half4*)(sa + rr * GK + gg * 8);
+            dst[0] = h0;
+            dst[1] = h1;
+            if (SPLIT) {
+                threadgroup half4* dl = (threadgroup half4*)(sal + rr * GK + gg * 8);
+                dl[0] = half4(v0 - float4(h0));
+                dl[1] = half4(v1 - float4(h1));
+            }
+        }
+        for (int i = tid; i < GM * GK / 4; i += 128) {
+            int c = i / (GK / 4), k4 = i % (GK / 4);
+            int ar = arow[c];
+            float4 x = ar >= 0 ? ((device const float4*)(a.X + (long)(ar / a.x_div) * a.cols + k0))[k4] : float4(0.0f);
+            half4 xh = half4(x);
+            ((threadgroup half4*)sb)[i] = xh;
+            if (SPLIT) ((threadgroup half4*)sbl)[i] = half4(x - float4(xh));
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        mm.run(tB0, tA, c0);
+        if (SPLIT) {
+            mm.run(tB0l, tA, c0);
+            mm.run(tB0, tAl, c0);
+        }
+        if (hi) {
+            mm.run(tB1, tA, c1);
+            if (SPLIT) {
+                mm.run(tB1l, tA, c1);
+                mm.run(tB1, tAl, c1);
+            }
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+    // sc (over sa, free now): GM activation rows x GN weight rows
+    threadgroup float* sc = (threadgroup float*)sa;
+    auto tC0 = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(sc, dextents<int32_t, 2>(GN, GM / 2));
+    c0.store(tC0);
+    if (hi) {
+        auto tC1 = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(sc + GM / 2 * GN, dextents<int32_t, 2>(GN, GM / 2));
+        c1.store(tC1);
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int i = tid; i < nn * GN; i += 128) {
+        int c = i / GN, rr = i % GN;
+        int ar = arow[c], r = r0 + rr;
+        if (r < a.rows) a.Y[(long)ar * a.rows + r] = sc[c * GN + rr];
+    }
+}
+
+// sa holds the weight tile (GN x GK halves, twice with SPLIT) and later the result (GM x GN floats)
+#define GEMMT_KERNEL1(NAME, T, SPLIT)                                                                          \
+    kernel void NAME(constant GemmArgs& a [[buffer(0)]], uint3 bid [[threadgroup_position_in_grid]],           \
+                     uint3 tid [[thread_position_in_threadgroup]]) {                                           \
+        constexpr int NS = SPLIT ? 2 : 1;                                                                      \
+        threadgroup half sa[NS * GN * GK > 2 * GM * GN ? NS * GN * GK : 2 * GM * GN];                          \
+        threadgroup half sb[NS * GM * GK];                                                                     \
+        threadgroup int arow[GM];                                                                              \
+        threadgroup u64 s64[n64(T)];                                                                           \
+        threadgroup u32 s32[n32(T)];                                                                           \
+        threadgroup u8 ssg[nsg(T)];                                                                            \
+        gemmt_impl<T, SPLIT>(a, sa, sb, arow, s64, s32, ssg, bid, tid.x);                                      \
+    }
+#define GEMMT_KERNEL(NAME, T) GEMMT_KERNEL1(NAME, T, true) GEMMT_KERNEL1(NAME##_half, T, false)
+GEMMT_KERNEL(gemmt_f32, T_F32)
+GEMMT_KERNEL(gemmt_f16, T_F16)
+GEMMT_KERNEL(gemmt_bf16, T_BF16)
+GEMMT_KERNEL(gemmt_q8_0, T_Q8_0)
+GEMMT_KERNEL(gemmt_q4_k, T_Q4_K)
+GEMMT_KERNEL(gemmt_q5_k, T_Q5_K)
+GEMMT_KERNEL(gemmt_q6_k, T_Q6_K)
+GEMMT_KERNEL(gemmt_iq2_xxs, T_IQ2_XXS)
+GEMMT_KERNEL(gemmt_iq2_xs, T_IQ2_XS)
+GEMMT_KERNEL(gemmt_iq2_s, T_IQ2_S)
+GEMMT_KERNEL(gemmt_iq3_xxs, T_IQ3_XXS)
+GEMMT_KERNEL(gemmt_iq4_nl, T_IQ4_NL)
+GEMMT_KERNEL(gemmt_nvfp4, T_NVFP4)
+GEMMT_KERNEL(gemmt_q2_0, T_Q2_0)
+GEMMT_KERNEL(gemmt_iq1_s, T_IQ1_S)
+GEMMT_KERNEL(gemmt_iq4_xs, T_IQ4_XS)
+#endif
+
 // out[a][i] = x[a / rep][i] (the input of every expert assignment, for the GEMV fallback of the experts)
 struct RepeatArgs { device const float* x; device float* out; int n; int rep; int rows; };
 kernel void rows_repeat(constant RepeatArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
@@ -1672,4 +1822,99 @@ kernel void selftest_kv_load(constant KvTestArgs& a [[buffer(0)]], uint gid [[th
     int isv = w & 1, ph = w >> 1, pos = a.pos0 + ph / a.nkv, h = ph % a.nkv;
     float4 f = kv_load4(a.kvd, isv, pos, a.last, h, lane * 4);
     for (int j = 0; j < 4; ++j) a.out[(((long)isv * a.ntot + pos) * a.nkv + h) * 128 + lane * 4 + j] = f[j];
+}
+
+// ---------------------------------------------------------------------------------------------------------
+// telemetry for the console (/console), kernels12.cu: encoded only while a console polls (Engine::set_trace),
+// so serving and benchmarks without a console run exactly the kernels they ran before.
+
+// decode: copy the experts chosen at one visit (slot) and their weights out of the per-layer scratch
+struct RouteTraceArgs { device const int* ids; device const float* w; device int* tids; device float* tw; int slot, k; };
+kernel void route_trace(constant RouteTraceArgs& a [[buffer(0)]], uint tid [[thread_position_in_threadgroup]]) {
+    if ((int)tid < a.k) {
+        a.tids[a.slot * a.k + tid] = a.ids[tid];
+        a.tw[a.slot * a.k + tid] = a.w[tid];
+    }
+}
+
+// prefill: count how many (token, expert) assignments of a chunk go to each expert of one visit
+struct RouteHistArgs { device const int* ids; int n, n_exp; device atomic_int* hist; };
+kernel void route_hist_b(constant RouteHistArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                         uint gsz [[threads_per_grid]]) {
+    for (int i = gid; i < a.n; i += gsz) {
+        int e = a.ids[i];
+        if (e >= 0 && e < a.n_exp) atomic_fetch_add_explicit(&a.hist[e], 1, memory_order_relaxed);
+    }
+}
+
+// the 5 most likely next tokens and their probabilities (softcapped logits, temperature 1), before sampling
+// (logits_sample softcaps the logits in place, so this runs first). out: 5 ids (as int) then 5 probabilities.
+struct AltsArgs { device const float* logits; int n; float cap; device float* out; };
+kernel void top_alts(constant AltsArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float sv[32];
+    threadgroup int si[32];
+    threadgroup float s_mx, s_sum;
+    threadgroup int picked[5];
+    int n = a.n;
+    float mx = -1e30f;
+    for (int i = tid; i < n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+        mx = max(mx, v);
+    }
+    mx = simd_max(mx);
+    if (lane == 0) sv[sg] = mx;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float m = sv[0];
+        for (int j = 1; j < (int)nsg; ++j) m = max(m, sv[j]);
+        s_mx = m;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float sum = 0.0f;
+    for (int i = tid; i < n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+        sum += exp(v - s_mx);
+    }
+    sum = simd_sum(sum);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0) sv[sg] = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float s = 0.0f;
+        for (int j = 0; j < (int)nsg; ++j) s += sv[j];
+        s_sum = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // five rounds of argmax, skipping the ids already picked
+    for (int r = 0; r < 5; ++r) {
+        float best = -1e30f;
+        int bi = 0x7fffffff;
+        for (int i = tid; i < n; i += nt) {
+            bool skip = false;
+            for (int j = 0; j < r; ++j) skip |= picked[j] == i;
+            if (skip) continue;
+            float v = a.logits[i];
+            if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+            if (v > best || (v == best && i < bi)) { best = v; bi = i; }
+        }
+        for (ushort o = 16; o > 0; o >>= 1) {
+            float ov = simd_shuffle_xor(best, o);
+            int oi = simd_shuffle_xor(bi, o);
+            if (ov > best || (ov == best && oi < bi)) { best = ov; bi = oi; }
+        }
+        if (lane == 0) { sv[sg] = best; si[sg] = bi; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0) {
+            float b = sv[0];
+            int ib = si[0];
+            for (int j = 1; j < (int)nsg; ++j)
+                if (sv[j] > b || (sv[j] == b && si[j] < ib)) { b = sv[j]; ib = si[j]; }
+            picked[r] = ib;
+            ((device int*)a.out)[r] = ib;
+            a.out[5 + r] = exp(b - s_mx) / s_sum;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
 }

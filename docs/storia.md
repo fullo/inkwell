@@ -42,6 +42,8 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
 7. Il [capitolo 10](#10-la-071073-inkwell-sul-mac): il secondo motore, per i Mac con chip Apple.
 8. Il [capitolo 11](#11-la-074-gli-esperti-si-spostano-mentre-il-modello-scrive): la 0.7.4, la cache degli esperti che
    segue la conversazione.
+9. Il [capitolo 12](#12-un-esperimento-fermato-scrivere-più-token-in-un-passo): un'idea provata e fermata, la
+   decodifica speculativa, e perché con un modello a esperti rende poco.
 
 Tutti i numeri, tranne quelli del capitolo 10 (misurati su un Mac, come vi è indicato), vengono da misure fatte su
 una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, con il file del modello UD-IQ3_XXS quando non è indicato altro. Quando un numero è calcolato a
@@ -1216,6 +1218,172 @@ Dipende da quanto i tuoi testi sono lontani dalle 48 richieste del profilo. Lo s
 ogni richiesta dice quanti esperti la cache ha portato dalla RAM, o nella console, che mostra i MB per token
 attraverso il bus. Nelle sessioni di prova con la cache dalla RAM arrivava dallo 0,22 allo 0,60% delle scelte, da 3,8 a
 10,4 MB per token.
+</details>
+
+## 12. Un esperimento fermato: scrivere più token in un passo
+
+Questo capitolo non racconta una versione: racconta un'idea che abbiamo provato e poi fermato perché non portava il
+guadagno chiesto. Il codice non è entrato in nessuna versione; resta nel branch
+[`claude/spec-verify-fast`](https://github.com/fullo/inkwell/tree/claude/spec-verify-fast). Le misure sono in
+[measurements/2026-12-12_spec-real](measurements/2026-12-12_spec-real/results.md).
+
+### L'idea: indovinare, poi controllare tutto insieme
+
+Il capitolo 1 spiega che scrivere un token è un problema di memoria: per ogni token la scheda rilegge i pesi che
+servono, e i calcoli sono pochi. Se la scheda potesse controllare **più token con una sola lettura dei pesi**, ogni
+token costerebbe meno.
+
+È l'idea della *decodifica speculativa*:
+
+1. qualcuno propone i prossimi token (una *bozza*);
+2. il modello li controlla tutti in un passo solo, come se fossero un pezzetto di prompt;
+3. tiene i token della bozza finché coincidono con quello che avrebbe scelto lui; al primo errore mette il suo token
+   e butta il resto.
+
+Un paragone: un insegnante corregge un dettato. Invece di ascoltare lo studente parola per parola, gli fa scrivere
+una riga intera e la controlla in un colpo d'occhio. Se le prime cinque parole sono giuste e la sesta no, tiene le
+cinque, corregge la sesta e si riparte da lì. Conviene solo se controllare la riga costa poco più che controllare una
+parola.
+
+Il controllo è esatto: con la temperatura 0 si tiene un token solo se è quello più probabile; con la temperatura più
+alta c'è una regola di accettazione che dà le stesse probabilità della generazione normale. Quindi la qualità in
+teoria non cambia: cambia solo la velocità.
+
+### Da dove vengono le bozze
+
+Abbiamo guardato tre fonti:
+
+- **una piccola rete di bozza** fornita con il modello (MTP, *multi-token prediction*) o addestrata a parte: può proporre
+  anche su testo nuovo, ma i suoi pesi occupano VRAM, cioè tolgono posto alla memoria del contesto. Francesco
+  aveva posto un limite: la bozza non può costare più del 10% del contesto massimo, in nessuna modalità;
+- **addestrare una rete nostra**: servirebbero molti esempi generati dal modello stesso, troppi per questa macchina;
+- **cercare nel prompt** (*prompt lookup*): se gli ultimi token scritti compaiono già nel contesto, la bozza è quello
+  che li seguiva lì. Non costa VRAM e funziona quando il modello copia: modificare un file, citare, convertire un
+  formato.
+
+Tutte e tre hanno bisogno della stessa cosa: un controllo veloce di pochi token. Per questo abbiamo deciso di fare
+prima solo quello, con la ricerca nel prompt, e di misurare. Il patto era: se sulle richieste vere non arriva almeno
++10% in scrittura, a parità di qualità, ci si ferma.
+
+### La prima misura: il controllo costava più di quanto faceva risparmiare
+
+Il motore aveva già un controllo, ma passava per la strada della lettura del prompt, pensata per blocchi di centinaia
+di token. Su un compito di copia (riscrivere un file sorgente) la generazione normale andava a 74,3 token/s, quella
+speculativa a 35,2-35,4: la metà.
+
+Il costo di un controllo di 9 token, calcolato dalla stessa prova: in tutto 42,43 s, con 345 passi normali da
+13,46 ms e 249 controlli, quindi (42,43 − 345 × 0,01346) / 249 = 0,152 s per controllo, cioè 11,3 passi normali.
+Per guadagnare, un controllo avrebbe dovuto costare meno dei token che fa tenere.
+
+### La sorpresa: con 128 esperti, nove token non leggono gli stessi pesi
+
+Il ragionamento "una lettura dei pesi per più token" vale per un modello denso, dove tutti i token usano tutti i pesi.
+Inkling-2-Mini sceglie 8 esperti su 128 per ogni token e per ogni passaggio (vedi
+[il modello in un disegno](#il-modello-in-un-disegno)). Token diversi scelgono esperti diversi, e un esperto in più
+è un pezzo di peso in più da leggere.
+
+Lo abbiamo misurato con `unionbench`: su testo generato, quanti esperti diversi usano T token consecutivi, rispetto
+a uno solo ([misura](measurements/2026-12-12_spec-real/results.md#2-how-many-experts-t-tokens-use-raw2-unionbenchtxt)).
+
+| token insieme (T) | esperti diversi, rispetto a 1 token |
+|---|---|
+| 2 | 1,56-1,64 |
+| 3 | 2,02-2,15 |
+| 5 | 2,76-2,99 |
+| 9 | 3,92-4,27 |
+
+Nove token leggono circa quattro volte gli esperti di un token. Gli esperti sono solo una parte del passo, quindi il
+controllo di 9 token non può costare quanto un passo solo.
+
+### Quattro giri sui kernel
+
+Abbiamo riscritto i kernel usati dal controllo, misurando dopo ogni giro con `speccheck` (quanti passi normali costa
+un controllo, e se sceglie lo stesso token della generazione normale;
+[misure](measurements/2026-12-12_spec-real/results.md#3-kernel-rounds-raw3-kernel-roundstxt)):
+
+| giro | cosa è cambiato | costo di un controllo, in passi normali |
+|---|---|---|
+| partenza | strada della lettura del prompt | 8 bozze: 14,1 |
+| 1 | esperti letti una volta ogni due token, attenzione divisa anche negli strati a finestra | 8 bozze: 8,8 |
+| 2 | più *warp* (gruppi di 32 thread) sulla stessa riga nelle matrici piccole | 8 bozze: 6,7 |
+| 3 | misura per lunghezza della bozza | con 1, 2, 3, 4 e 6 bozze: 2,30 / 2,96 / 3,53 / 4,26 / 5,38 |
+| 4 | righe degli esperti in memoria condivisa, come nel kernel della generazione | 3 bozze: 3,30 → 3,22 |
+
+(Il 14,1 della partenza e l'11,3 della prima misura sono la stessa strada misurata in due modi: `speccheck` controlla
+sempre 8 bozze, la prova di copia bozze di lunghezza variabile.)
+
+Il giro 3 dice la cosa più importante. Una retta per i cinque punti dà: un controllo costa circa **1,7 passi fissi
+più 0,62 passi per ogni token di bozza**. Anche se la bozza fosse sempre giusta, con 8 token il controllo ne darebbe 9
+al prezzo di 1,7 + 0,62 × 8 = 6,7 passi: al massimo 1,35 volte più veloce (calcolo dai costi del giro 3, non una
+misura). Con bozze giuste solo in parte, il margine si riduce in fretta.
+
+Durante questi giri abbiamo trovato anche perché il motore, a temperatura 0, non ripeteva sempre lo stesso testo:
+nella lettura del prompt alcune somme sono divise tra più blocchi (*split-K*) e l'ordine delle somme cambia da una
+prova all'altra. Con `INKWELL_NO_SPLITK=1` la stessa prova dà lo stesso risultato cifra per cifra.
+
+### L'ultima misura, sulle richieste vere
+
+Con bozza di lunghezza adattiva e ricerca nel prompt solo su almeno 4 token uguali, la prova di copia passava da 74,4
+a 76,6 token/s (+2,9%) su un file e da 75,2 a 80,5 (+7,1%) su un altro. Poi abbiamo collegato la speculazione al
+server (spenta di default, `INKWELL_SPEC=8` per accenderla) e l'abbiamo provata su una chat di 6 richieste di modifica
+al codice di Inkwell, con lo stesso testo per tutte le prove, alternando speculazione spenta e accesa. Il server
+usava le impostazioni normali della modalità veloce: contesto di 204.800 token, KV a 8 bit, 312 esperti in RAM con la
+cache della 0.7.4.
+
+| | temperatura 0 | temperatura 0,7 |
+|---|---|---|
+| spenta | 71,4 e 71,4 | 71,2 |
+| accesa | 75,5 e 70,8 | 69,4 |
+
+Velocità di scrittura in token/s, media pesata sui 6 turni. Il modello ha tenuto dal 41 all'85% delle bozze; il turno
+migliore è andato a +17%, quelli con meno di circa due terzi di bozze tenute sono andati più piano che senza
+speculazione. In media: +2,4% a temperatura 0, −2,6% a 0,7. Lontano dal +10%, quindi ci siamo fermati.
+
+Il confronto della qualità non è riuscito: con la speculazione spenta, due prove identiche a temperatura 0 hanno
+prodotto testi diversi dopo circa 850 caratteri, quindi non si poteva attribuire una differenza alla speculazione.
+Non l'abbiamo verificato, ma la causa più probabile è quella delle somme divise vista sopra: il server girava senza
+`INKWELL_NO_SPLITK`.
+
+### Cosa ci ha insegnato
+
+- **Un'idea nata per i modelli densi non vale allo stesso modo per un modello a esperti.** Il guadagno della
+  speculazione viene dal leggere i pesi una volta sola; con 128 esperti nove token leggono quattro volte tanto.
+- **Prima misurare il tetto, poi scrivere i kernel.** `unionbench` ha detto in pochi minuti quanto si poteva
+  guadagnare al massimo; i giri sui kernel si sono avvicinati a quel tetto, ma il tetto era basso.
+- **Un cancello deciso prima evita di continuare per inerzia.** "+10% sulle richieste vere" era scritto prima delle
+  misure; quando il numero è arrivato, la decisione era già presa.
+- **Le prove ripetute vanno pulite.** Un giro di misure è stato rifatto perché lo script lasciava attive le variabili
+  `INKWELL_*` della prova precedente.
+
+### Cosa non abbiamo fatto, e perché
+
+- **La rete di bozza MTP e le reti di bozza addestrate a parte:** tutte avrebbero usato lo stesso controllo, che
+  costa circa 1,7 passi più 0,62 per token. Una bozza migliore farebbe tenere più token, ma resterebbe sotto il
+  tetto di 1,35 volte calcolato sopra, e i suoi pesi toglierebbero posto al contesto.
+- **Un controllo con meno esperti per token** cambierebbe il modello, e quindi la qualità: fuori dalle regole del
+  progetto ("spostare i pesi, non cambiarli").
+
+<details><summary><b>Domanda 12.1</b> Perché la speculazione, in teoria, non cambia la qualità?</summary>
+
+Perché il modello controlla ogni token della bozza con le sue probabilità: a temperatura 0 tiene solo il token che
+avrebbe scelto comunque; a temperatura più alta la regola di accettazione dà le stesse probabilità della generazione
+normale. La bozza decide solo quanti token si controllano insieme, non quali si tengono.
+</details>
+
+<details><summary><b>Domanda 12.2</b> Con un modello denso, controllare 9 token costa poco più di un passo. Perché
+con Inkling-2-Mini no?</summary>
+
+Perché ogni token sceglie i suoi 8 esperti su 128, e nove token consecutivi ne usano circa quattro volte tanti
+quanti uno solo. Gli esperti in più sono pesi in più da leggere dalla memoria, e scrivere è limitato proprio dalla
+memoria.
+</details>
+
+<details><summary><b>Domanda 12.3</b> Un controllo costa 1,7 passi più 0,62 per token di bozza. Con una bozza di 3
+token sempre giusta, quanto si guadagna?</summary>
+
+Si tengono 3 token della bozza più quello del modello, cioè 4 token, al prezzo di 1,7 + 0,62 × 3 = 3,56 passi:
+4 / 3,56 ≈ 1,12 volte più veloce. Se la bozza sbaglia, il guadagno scende, e sotto un certo numero di token tenuti si
+va più piano che senza speculazione.
 </details>
 
 ## Prova tu

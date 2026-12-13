@@ -56,6 +56,9 @@ pub struct Dev {
     pub device: Retained<ProtocolObject<dyn MTLDevice>>,
     queue: Retained<ProtocolObject<dyn MTLCommandQueue>>,
     lib: Retained<ProtocolObject<dyn MTLLibrary>>,
+    /// the same source compiled again with language 4.0 and INKWELL_TENSOR: the `gemmt_` kernels on the matrix
+    /// units of Metal 4 (M5 and later); None elsewhere or with INKWELL_METAL_NO_TENSOR=1
+    lib_t: Option<Retained<ProtocolObject<dyn MTLLibrary>>>,
     pipes: RefCell<HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>>,
     /// every buffer the kernels may reach through an address
     bufs: RefCell<Vec<Buf>>,
@@ -84,14 +87,71 @@ impl Dev {
             bail!("this GPU does not support Metal 3 (GPU addresses in buffers)");
         }
         let queue = device.newCommandQueue().ok_or_else(|| anyhow!("no Metal command queue"))?;
-        let opts = MTLCompileOptions::new();
-        opts.setLanguageVersion(MTLLanguageVersion::Version3_1);
-        opts.setMathMode(if fast_math { MTLMathMode::Fast } else { MTLMathMode::Safe });
-        let lib = device
-            .newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
-            .map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
+        let compile = |src: &str, v: MTLLanguageVersion| {
+            let opts = MTLCompileOptions::new();
+            opts.setLanguageVersion(v);
+            opts.setMathMode(if fast_math { MTLMathMode::Fast } else { MTLMathMode::Safe });
+            device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+        };
+        // the tensor kernels: on the chips with matrix units in every GPU core (M5, M6, A19, A20), as llama.cpp
+        // enables its tensor kernels (ggml-metal-device.m); INKWELL_METAL_TENSOR=1 tries on any Metal 4 GPU.
+        // Compiled on a second thread while the main library compiles, so the start takes about as long as before.
+        let name = device.name().to_string();
+        let want_t = std::env::var_os("INKWELL_METAL_NO_TENSOR").is_none()
+            && device.supportsFamily(MTLGPUFamily::Metal4)
+            && (std::env::var_os("INKWELL_METAL_TENSOR").is_some() || ["M5", "M6", "A19", "A20"].iter().any(|m| name.contains(m)));
+        let (lib, lib_t) = std::thread::scope(|sc| {
+            let t = want_t.then(|| {
+                sc.spawn(|| compile(&format!("#define INKWELL_TENSOR 1\n{src}"), MTLLanguageVersion::Version4_0).map_err(|e| e.localizedDescription().to_string()))
+            });
+            let lib = compile(src, MTLLanguageVersion::Version3_1);
+            let lib_t = t.and_then(|h| match h.join().unwrap_or_else(|_| Err("panic".into())) {
+                Ok(l) => Some(l),
+                Err(e) => {
+                    eprintln!("Metal: tensor kernels not available ({e}), prompt GEMMs on the simdgroup units");
+                    None
+                }
+            });
+            (lib, lib_t)
+        });
+        let lib = lib.map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
         let event = device.newEvent().ok_or_else(|| anyhow!("no Metal event"))?;
-        Ok(Dev { device, queue, lib, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()), event, event_n: std::cell::Cell::new(0) })
+        Ok(Dev { device, queue, lib, lib_t, pipes: RefCell::new(HashMap::new()), bufs: RefCell::new(Vec::new()), event, event_n: std::cell::Cell::new(0) })
+    }
+
+    /// `metal-test --compile-only`: compile `src` on any Metal device, even one without Metal 3 (the virtual GPU of
+    /// the CI runners), and build a pipeline for every kernel. Returns (kernels, pipelines that failed with their
+    /// error, the tensor library: Some(error) if it did not compile, None if compiled or not tried).
+    pub fn compile_check(src: &str) -> Result<(String, usize, Vec<(String, String)>, Option<String>)> {
+        let device = MTLCreateSystemDefaultDevice().ok_or_else(|| anyhow!("no Metal device"))?;
+        let compile = |src: &str, v: MTLLanguageVersion| {
+            let opts = MTLCompileOptions::new();
+            opts.setLanguageVersion(v);
+            opts.setMathMode(MTLMathMode::Safe);
+            device.newLibraryWithSource_options_error(&NSString::from_str(src), Some(&opts))
+        };
+        let lib = compile(src, MTLLanguageVersion::Version3_1).map_err(|e| anyhow!("MSL compile error:\n{}", e.localizedDescription()))?;
+        let names = lib.functionNames();
+        let mut failed = Vec::new();
+        for i in 0..names.count() {
+            let n = names.objectAtIndex(i).to_string();
+            let r = lib
+                .newFunctionWithName(&NSString::from_str(&n))
+                .ok_or_else(|| "no function".to_string())
+                .and_then(|f| device.newComputePipelineStateWithFunction_error(&f).map_err(|e| e.localizedDescription().to_string()));
+            if let Err(e) = r {
+                failed.push((n, e));
+            }
+        }
+        let tensor = compile(&format!("#define INKWELL_TENSOR 1\n{src}"), MTLLanguageVersion::Version4_0)
+            .err()
+            .map(|e| e.localizedDescription().to_string());
+        Ok((device.name().to_string(), names.count(), failed, tensor))
+    }
+
+    /// The `gemmt_` kernels (Metal 4 matrix units) are compiled.
+    pub fn has_tensor(&self) -> bool {
+        self.lib_t.is_some()
     }
 
     pub fn info(&self) -> Info {
@@ -111,7 +171,11 @@ impl Dev {
         if let Some(p) = self.pipes.borrow().get(name) {
             return Ok(p.clone());
         }
-        let f = self.lib.newFunctionWithName(&NSString::from_str(name)).with_context(|| format!("no kernel {name}"))?;
+        let lib = match &self.lib_t {
+            Some(l) if name.starts_with("gemmt_") => l,
+            _ => &self.lib,
+        };
+        let f = lib.newFunctionWithName(&NSString::from_str(name)).with_context(|| format!("no kernel {name}"))?;
         let p = self
             .device
             .newComputePipelineStateWithFunction_error(&f)

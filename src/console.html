@@ -176,6 +176,7 @@
   <details class="why"><summary>Cosa stai guardando</summary>
     <p>Letture dei sensori del driver NVIDIA (NVML), una volta al secondo e solo mentre questa pagina è aperta. Il traffico PCIe è quello reale misurato dal driver;
     accanto c'è quello atteso dagli esperti in RAM scelti dal router.</p>
+    <p>Sul Mac non c'è NVML: Metal dice solo quanta memoria la GPU può usare e quanta ne ha allocata Inkwell.</p>
   </details>
   <div class="kv" id="gpu"></div>
 </section>
@@ -372,7 +373,8 @@ function renderMem() {
   const coldExperts = coldTotals(T.model), otherHost = Math.max(0, (mem.host_weight_bytes || 0) - coldExperts.bytes);
   const lastReq = T.state.request || (T.requests && T.requests[0]);
   const decPcie = decodePcie(T.model, T.routing && T.routing.request_decode, lastReq);
-  const total = gpu.vram_total || 16 * GB;
+  // on the Mac (Metal) the bar is the memory the GPU may use for this process; other programs are not visible
+  const total = gpu.apple ? gpu.working_set : (gpu.vram_total || 16 * GB);
   const kvr = mem.kv_reserved, ours = mem.vram_used;
   const weights = Math.max(0, ours - kvr);
   const other = gpu.vram_used ? Math.max(0, gpu.vram_used - ours) : 0;
@@ -380,7 +382,8 @@ function renderMem() {
   $("vram-bar").innerHTML = seg(weights, "var(--accent)") + seg(kvr, "var(--global)") + seg(other, "var(--muted)");
   $("vram-leg").innerHTML = `<span><span class="sw" style="background:var(--accent)"></span>pesi e buffer ${fmtB(weights)}</span>` +
     `<span><span class="sw" style="background:var(--global)"></span>KV riservata ${fmtB(kvr)}</span>` +
-    (gpu.vram_used ? `<span><span class="sw" style="background:var(--muted)"></span>altri programmi ${fmtB(other)}</span><span>libera ${fmtB(total - gpu.vram_used)}</span>` : "");
+    (gpu.apple ? `<span>libera nel limite di Metal ${fmtB(Math.max(0, total - ours))}</span>` :
+     gpu.vram_used ? `<span><span class="sw" style="background:var(--muted)"></span>altri programmi ${fmtB(other)}</span><span>libera ${fmtB(total - gpu.vram_used)}</span>` : "");
   kv($("mem"), [
     ["Cache KV", `${mem.kv_type} · ${fmtB(mem.kv_per_token)} per token · in uso ${fmtB(mem.kv_used)}`],
     ["Esperti in RAM", coldExperts.n ? `${fmtN(coldExperts.n)} esperti, ${fmtB(coldExperts.bytes)}` : "nessuno: tutti in VRAM"],
@@ -393,7 +396,17 @@ function renderMem() {
 
 function renderGpu() {
   const g = T.gpu || {};
-  if (g.error) { kv($("gpu"), [["NVML", g.error]]); return; }
+  if (g.error) { kv($("gpu"), [["Sensori", g.error]]); return; }
+  if (g.apple) {
+    const na = "non disponibile su GPU Apple (macOS lo dà solo a powermetrics, che va avviato come amministratore)";
+    kv($("gpu"), [
+      ["Scheda", esc(g.name)],
+      ["Memoria", `${fmtB(g.allocated)} allocati da Inkwell con Metal, su ${fmtB(g.working_set)} che Metal consente alla GPU`],
+      ["Carico", na], ["Potenza", na], ["Temperatura", na], ["Frequenze", na],
+      ["PCIe", "nessuno: CPU e GPU usano la stessa memoria"],
+    ]);
+    return;
+  }
   const r = T.state.request, last = tokens[tokens.length - 1];
   kv($("gpu"), [
     ["Carico", g.util == null ? "–" : `${g.util} % calcolo · ${g.mem_util} % memoria`],
