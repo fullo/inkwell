@@ -10,6 +10,12 @@
   command buffer of its own, whose cost was added to each kernel; `INKWELL_METAL_PROF=cb` keeps that way.
 - `kbench` stays CUDA only, now said in its message.
 
+### Metal: a token encoded once, replayed (issue #66, off by default)
+- `INKWELL_METAL_ICB=1`: the ~1,700 kernels of a token are encoded once into an indirect command buffer (arguments
+  in a buffer of their own, barriers on the commands, threadgroup memory per command) and replayed for every token,
+  the counterpart of the CUDA graph. Recorded again when the console tracing changes the kernels; if a token cannot
+  be recorded, every token is encoded as before. Off until measured against the default path (A/B, NLL).
+
 Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
 
 - **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,

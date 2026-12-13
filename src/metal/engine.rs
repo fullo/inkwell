@@ -17,6 +17,9 @@ use std::cell::RefCell;
 mod prefill;
 use prefill::PBufs;
 
+/// Kernels a recorded token may hold (about 1,700 on Inkling-2-Mini, more with the console tracing).
+const ICB_CAP: usize = 4096;
+
 /// Threadgroups a GEMV aims at (INKWELL_METAL_GEMV_TG, default 512): see `gemv`. With 2 rows per simdgroup, on an
 /// M5 Pro the ultra-fast model wrote 48.9 tok/s with 512 against 48.4 with 256 (not measured again on the M1 Pro:
 /// INKWELL_METAL_GEMV_TG=256 INKWELL_METAL_GEMV_R=1 is the GEMV of v0.7.2).
@@ -206,6 +209,11 @@ pub struct Engine {
     prof: RefCell<Option<std::collections::HashMap<String, (usize, f64)>>>,
     /// the profile names of the kernels launched under the timestamp profile, in launch order
     prof_keys: RefCell<Vec<String>>,
+    /// INKWELL_METAL_ICB: the recorded token, with the (tracing, alternatives) it was recorded for
+    icb: RefCell<Option<((bool, bool), super::dev::Recording)>>,
+    icb_failed: std::cell::Cell<bool>,
+    /// a token is being recorded (flush sends nothing)
+    recording: std::cell::Cell<bool>,
     /// `together`: 0 outside, 1 before its first kernel, 2 after it (no barrier)
     group: std::cell::Cell<u8>,
     /// the last batch sent by `flush` and not waited for
@@ -565,6 +573,9 @@ impl Engine {
             eval_buf: RefCell::new(None),
             prof: RefCell::new(None),
             prof_keys: RefCell::new(Vec::new()),
+            icb: RefCell::new(None),
+            icb_failed: std::cell::Cell::new(false),
+            recording: std::cell::Cell::new(false),
             group: std::cell::Cell::new(0),
             pending: RefCell::new(None),
             fcount: std::cell::Cell::new(0),
@@ -609,6 +620,9 @@ impl Engine {
         });
         let k = self.fcount.get();
         self.fcount.set(k + 1);
+        if self.recording.get() {
+            return;
+        }
         if mode == 0 || (mode == 2 && k != 1) {
             return;
         }
@@ -1181,8 +1195,60 @@ impl Engine {
     }
 
     fn step(&self) -> Result<()> {
+        if Self::icb_on() && self.prof.borrow().is_none() {
+            return self.step_replayed();
+        }
         self.record()?;
         self.sync()
+    }
+
+    /// INKWELL_METAL_ICB=1: the kernels of a token are encoded once (indirect command buffer) and replayed for every
+    /// token instead of being encoded again (issue #66). Off by default until measured.
+    fn icb_on() -> bool {
+        static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+        *ON.get_or_init(|| std::env::var("INKWELL_METAL_ICB").as_deref() == Ok("1"))
+    }
+
+    /// A token from the recording, made at the first token and again whenever the console tracing changes the
+    /// kernels of a token; if a token cannot be recorded, every token is encoded as before.
+    fn step_replayed(&self) -> Result<()> {
+        // what is queued runs before the token
+        self.sync()?;
+        let key = (self.trace_on.get(), self.alts_on.get());
+        let stale = self.icb.borrow().as_ref().is_none_or(|(k, _)| *k != key);
+        if stale && !self.icb_failed.get() {
+            self.sync()?;
+            *self.icb.borrow_mut() = None;
+            self.dev.rec_start(ICB_CAP)?;
+            self.recording.set(true);
+            let r = self.record();
+            self.recording.set(false);
+            let rec = self.dev.rec_finish();
+            // the batch opened while recording holds no kernel
+            if let Some(b) = self.batch.borrow_mut().take() {
+                b.discard();
+            }
+            match (r, rec) {
+                (Ok(()), Some(rec)) => {
+                    eprintln!("Metal: the kernels of a token recorded once ({} kernels), replayed for every token", rec.n);
+                    *self.icb.borrow_mut() = Some((key, rec));
+                }
+                (r, _) => {
+                    eprintln!("Metal: the kernels of a token cannot be recorded ({:?}), encoded for every token", r.err());
+                    self.icb_failed.set(true);
+                }
+            }
+        }
+        let icb = self.icb.borrow();
+        let Some((_, rec)) = icb.as_ref() else {
+            drop(icb);
+            self.record()?;
+            return self.sync();
+        };
+        let b = self.dev.batch()?;
+        self.dev.replay(&b, rec);
+        drop(icb);
+        b.wait()
     }
 
     fn set_tok(&self, tok: u32) -> Result<()> {

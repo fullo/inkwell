@@ -68,7 +68,26 @@ pub struct Dev {
     event_n: std::cell::Cell<u64>,
     /// with the timestamp profile on: every kernel in an encoder of its own, its start and end sampled by the GPU
     stamps: RefCell<Option<Stamps>>,
+    /// pipelines that may go in an indirect command buffer (built at their first recorded use)
+    icb_pipes: RefCell<HashMap<String, Retained<ProtocolObject<dyn MTLComputePipelineState>>>>,
+    /// while a recording is open (`rec_start`): the kernels launched go into it instead of a batch
+    rec: RefCell<Option<Recording>>,
 }
+
+/// The kernels of a token encoded once into an indirect command buffer and replayed for every token (issue #66),
+/// the counterpart of the CUDA graph: the arguments live in a buffer of their own, the barriers are set on the
+/// commands. Valid as long as no kernel argument changes between tokens (everything that does is read by the
+/// kernels from GPU memory, as for the CUDA graph).
+pub struct Recording {
+    icb: Retained<ProtocolObject<dyn MTLIndirectCommandBuffer>>,
+    args: Buf,
+    args_off: usize,
+    cap: usize,
+    pub n: usize,
+}
+
+/// Bytes of argument block per recorded kernel (offsets of constant buffers stay 256-aligned).
+const ARG_SLOT: usize = 256;
 
 /// GPU timestamps of the kernels launched since `stamps_start` (issue #61). Apple GPUs sample counters only at
 /// stage boundaries (start and end of an encoder), not between dispatches: each kernel gets its own encoder of the
@@ -147,6 +166,8 @@ impl Dev {
             event,
             event_n: std::cell::Cell::new(0),
             stamps: RefCell::new(None),
+            icb_pipes: RefCell::new(HashMap::new()),
+            rec: RefCell::new(None),
         })
     }
 
@@ -213,6 +234,101 @@ impl Dev {
             .map_err(|e| anyhow!("pipeline {name}: {}", e.localizedDescription()))?;
         self.pipes.borrow_mut().insert(name.to_string(), p.clone());
         Ok(p)
+    }
+
+    /// The pipeline of kernel `name` for indirect command buffers.
+    fn icb_pipe(&self, name: &str) -> Result<Retained<ProtocolObject<dyn MTLComputePipelineState>>> {
+        if let Some(p) = self.icb_pipes.borrow().get(name) {
+            return Ok(p.clone());
+        }
+        let lib = match &self.lib_t {
+            Some(l) if name.starts_with("gemmt_") => l,
+            _ => &self.lib,
+        };
+        let f = lib.newFunctionWithName(&NSString::from_str(name)).with_context(|| format!("no kernel {name}"))?;
+        let d = MTLComputePipelineDescriptor::new();
+        d.setComputeFunction(Some(&f));
+        d.setSupportIndirectCommandBuffers(true);
+        let p = self
+            .device
+            .newComputePipelineStateWithDescriptor_options_reflection_error(&d, MTLPipelineOption::None, None)
+            .map_err(|e| anyhow!("pipeline {name} (indirect): {}", e.localizedDescription()))?;
+        self.icb_pipes.borrow_mut().insert(name.to_string(), p.clone());
+        Ok(p)
+    }
+
+    /// Start recording: until `rec_finish`, `launch` puts the kernels (at most `cap`) into an indirect command
+    /// buffer instead of the batch it is given.
+    pub fn rec_start(&self, cap: usize) -> Result<()> {
+        let d = MTLIndirectCommandBufferDescriptor::new();
+        d.setCommandTypes(MTLIndirectCommandType::ConcurrentDispatch);
+        d.setInheritPipelineState(false);
+        d.setInheritBuffers(false);
+        d.setMaxKernelBufferBindCount(1);
+        unsafe { d.setMaxKernelThreadgroupMemoryBindCount(1) };
+        let icb = unsafe { self.device.newIndirectCommandBufferWithDescriptor_maxCommandCount_options(&d, cap, MTLResourceOptions::StorageModeShared) }
+            .context("Metal: cannot create an indirect command buffer")?;
+        let (args, _) = self.alloc(cap * ARG_SLOT)?;
+        *self.rec.borrow_mut() = Some(Recording { icb, args, args_off: 0, cap, n: 0 });
+        Ok(())
+    }
+
+    pub fn recording(&self) -> bool {
+        self.rec.borrow().is_some()
+    }
+
+    /// Stop recording and return what was recorded.
+    pub fn rec_finish(&self) -> Option<Recording> {
+        self.rec.borrow_mut().take()
+    }
+
+    /// Queue a recorded token in a batch, between barriers.
+    pub fn replay(&self, b: &Batch, r: &Recording) {
+        let enc = b.enc.borrow();
+        if b.n.get() > 0 {
+            enc.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+        }
+        let res: &ProtocolObject<dyn MTLResource> = ProtocolObject::from_ref(&*r.icb);
+        enc.useResource_usage(res, MTLResourceUsage::Read);
+        unsafe { enc.executeCommandsInBuffer_withRange(&r.icb, objc2_foundation::NSRange { location: 0, length: r.n }) };
+        enc.memoryBarrierWithScope(MTLBarrierScope::Buffers);
+        b.n.set(b.n.get() + r.n);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn record_kernel(&self, r: &mut Recording, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A], after_previous: bool) -> Result<()> {
+        if r.n >= r.cap {
+            bail!("Metal: more than {} kernels to record", r.cap);
+        }
+        let p = self.icb_pipe(name)?;
+        if block as usize > p.maxTotalThreadsPerThreadgroup() {
+            bail!("kernel {name}: {block} threads per threadgroup, at most {}", p.maxTotalThreadsPerThreadgroup());
+        }
+        let bytes = pack(args);
+        if bytes.len() > ARG_SLOT {
+            bail!("kernel {name}: {} bytes of arguments, at most {ARG_SLOT} in a recording", bytes.len());
+        }
+        let off = r.args_off;
+        unsafe { std::ptr::copy_nonoverlapping(bytes.as_ptr(), (r.args.contents().as_ptr() as *mut u8).add(off), bytes.len()) };
+        let cmd = unsafe { r.icb.indirectComputeCommandAtIndex(r.n) };
+        cmd.reset();
+        cmd.setComputePipelineState(&p);
+        unsafe {
+            cmd.setKernelBuffer_offset_atIndex(&r.args, off, 0);
+            if smem > 0 {
+                cmd.setThreadgroupMemoryLength_atIndex((smem as usize).div_ceil(16) * 16, 0);
+            }
+        }
+        if after_previous && r.n > 0 {
+            cmd.setBarrier();
+        }
+        cmd.concurrentDispatchThreadgroups_threadsPerThreadgroup(
+            MTLSize { width: grid.0 as usize, height: grid.1 as usize, depth: grid.2 as usize },
+            MTLSize { width: block as usize, height: 1, depth: 1 },
+        );
+        r.args_off += ARG_SLOT;
+        r.n += 1;
+        Ok(())
     }
 
     /// A new zeroed buffer in unified memory; returns its GPU address. A batch already started does not see it
@@ -380,6 +496,9 @@ impl Dev {
     /// nor write what they read or write, so it may run alongside them.
     #[allow(clippy::too_many_arguments)]
     pub fn launch_after(&self, b: &Batch, name: &str, grid: (u32, u32, u32), block: u32, smem: u32, args: &[A], after_previous: bool) -> Result<()> {
+        if let Some(r) = self.rec.borrow_mut().as_mut() {
+            return self.record_kernel(r, name, grid, block, smem, args, after_previous);
+        }
         let p = self.pipe(name)?;
         self.stamp_encoder(b)?;
         let enc = b.enc.borrow();
@@ -445,6 +564,11 @@ impl Batch {
             bail!("Metal command buffer failed: {}", e.localizedDescription());
         }
         Ok(self.cb.GPUEndTime() - self.cb.GPUStartTime())
+    }
+
+    /// Drop a batch without sending it (it holds no kernel: those of a recording go elsewhere).
+    pub fn discard(self) {
+        self.enc.borrow().endEncoding();
     }
 
     pub fn wait(self) -> Result<()> {
@@ -520,5 +644,71 @@ kernel void add1(constant AddArgs& a [[buffer(0)]], uint i [[thread_position_in_
         assert!(v.iter().all(|&x| x == k as f32), "kernels overlapped: {} {}", v[0], v[n - 1]);
         eprintln!("{timed} of {k} kernels timed, {:.3} ms in all", total * 1e3);
         assert!(!dev.stamping());
+    }
+}
+
+#[cfg(test)]
+mod icb_tests {
+    use super::*;
+
+    const SRC: &str = r#"
+#include <metal_stdlib>
+using namespace metal;
+struct AddArgs { device float* p; int n; float v; };
+kernel void addv(constant AddArgs& a [[buffer(0)]], uint i [[thread_position_in_grid]]) {
+    if ((int)i < a.n) a.p[i] += a.v;
+}
+struct DblArgs { device float* p; int n; };
+kernel void dbl_smem(constant DblArgs& a [[buffer(0)]], threadgroup float* t [[threadgroup(0)]],
+                     uint i [[thread_position_in_grid]], uint l [[thread_position_in_threadgroup]]) {
+    if ((int)i < a.n) { t[l] = a.p[i]; a.p[i] = 2.0f * t[l]; }
+}
+"#;
+
+    /// A recording replayed three times gives what three encoded runs give: arguments per kernel, barriers between
+    /// dependent kernels, dynamic threadgroup memory.
+    #[test]
+    fn recording_replays_like_encoding() {
+        // a GPU without Metal 3 (the virtual GPU of the CI runners): nothing to test
+        let Ok(dev) = Dev::new(SRC, false) else { return };
+        let n = 4096usize;
+        let (buf, addr) = dev.alloc(4 * n).unwrap();
+        let (buf2, addr2) = dev.alloc(4 * n).unwrap();
+        let grid = ((n / 256) as u32, 1, 1);
+        let run = |b: &Batch, p: u64| {
+            for k in 0..500 {
+                dev.launch(b, "addv", grid, 256, 0, &[A::P(p), A::I(n as i32), A::F(1.0 + (k % 3) as f32)]).unwrap();
+                if k % 100 == 99 {
+                    dev.launch(b, "dbl_smem", grid, 256, 4 * 256, &[A::P(p), A::I(n as i32)]).unwrap();
+                }
+            }
+        };
+        // reference: encoded three times
+        for _ in 0..3 {
+            let b = dev.batch().unwrap();
+            run(&b, addr2);
+            b.wait().unwrap();
+        }
+        dev.rec_start(1024).unwrap();
+        let b = dev.batch().unwrap();
+        run(&b, addr);
+        b.discard();
+        let rec = dev.rec_finish().unwrap();
+        assert_eq!(rec.n, 505);
+        for _ in 0..3 {
+            let b = dev.batch().unwrap();
+            dev.replay(&b, &rec);
+            b.wait().unwrap();
+        }
+        let v = unsafe { std::slice::from_raw_parts(buf.contents().as_ptr() as *const f32, n) };
+        let w = unsafe { std::slice::from_raw_parts(buf2.contents().as_ptr() as *const f32, n) };
+        assert!(w[0] > 1e6, "reference {}", w[0]);
+        assert_eq!(v, w);
+        // too many kernels for the recording: an error, not a crash
+        dev.rec_start(10).unwrap();
+        let b = dev.batch().unwrap();
+        let r: Result<Vec<()>> = (0..11).map(|_| dev.launch(&b, "addv", grid, 256, 0, &[A::P(addr), A::I(n as i32), A::F(1.0)])).collect();
+        b.discard();
+        assert!(r.is_err() && dev.rec_finish().is_some());
     }
 }
