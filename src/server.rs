@@ -267,6 +267,8 @@ pub struct Job {
     loop_guard: Option<LoopConfig>,
     /// the logical session (project) named by the client with the X-Inkwell-Session header
     session: Option<String>,
+    /// not a request: save the named session now if it is the one in VRAM (POST /v1/inkwell/sessions/{name}/suspend)
+    suspend_only: bool,
     queued: Instant,
     tx: Sender<Ev>,
     cancel: Arc<AtomicBool>,
@@ -332,8 +334,25 @@ pub struct DiskCache {
     pub dir: std::path::PathBuf,
     pub max_bytes: u64,
     pub min_tokens: usize,
+    /// named sessions whose files the eviction keeps before the others (--sessions-keep)
+    pub keep: usize,
     pub sig: String,
     entries: Vec<gpu::kvdisk::Entry>,
+    /// which files belong to which named session (sessions.json), shared with the HTTP side
+    index: Arc<Mutex<crate::sessions::Index>>,
+}
+
+/// Disk cache settings from the command line.
+#[derive(Clone)]
+pub struct DiskConf {
+    pub dir: std::path::PathBuf,
+    pub max_bytes: u64,
+    pub min_tokens: usize,
+    pub keep: usize,
+}
+
+fn file_name(p: &std::path::Path) -> String {
+    p.file_name().map(|f| f.to_string_lossy().to_string()).unwrap_or_default()
 }
 
 fn common_prefix(a: &[u32], b: &[u32]) -> usize {
@@ -561,7 +580,7 @@ struct PendingSave {
     ckpts: Vec<gpu::kvdisk::Ckpt>,
 }
 
-fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave) -> Result<()> {
+fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave, name: Option<&str>) -> Result<()> {
     let Some(dc) = &mut sess.disk else { return Ok(()) };
     let (toks, ckpts) = (ps.toks, ps.ckpts);
     let n = toks.len();
@@ -577,7 +596,28 @@ fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave) -> Result<()>
     gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &eng.row_streams(), &rows, &ckpts)?;
     drop(rows);
     eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
-    gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
+    let mut idx = dc.index.lock().unwrap();
+    if let Some(name) = name {
+        let new = file_name(&path);
+        idx.add_file(name, &new);
+        // an older file of the same session that the new one contains whole (its tokens and every checkpoint) only
+        // takes disk space
+        for e in &dc.entries {
+            let f = file_name(&e.path);
+            if f != new
+                && idx.owner(&f) == Some(name)
+                && common_prefix(&e.tokens, &toks) >= e.lmax
+                && e.ckpts.iter().all(|c| ckpts.iter().any(|x| x.pos == c.0))
+                && std::fs::remove_file(&e.path).is_ok()
+            {
+                idx.remove_file(&f);
+                eprintln!("session {name}: {f} replaced by {new}");
+            }
+        }
+    }
+    crate::sessions::evict(&dc.dir, dc.max_bytes, &mut idx, dc.keep);
+    idx.save();
+    drop(idx);
     dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
     Ok(())
 }
@@ -586,7 +626,7 @@ fn save_to_disk(eng: &Engine, sess: &mut Session, ps: PendingSave) -> Result<()>
 /// holds go to the disk cache, with the checkpoints still kept in memory for it (the client's marks), unless the
 /// disk already holds that state or less than 2,048 tokens would be lost (reading them again costs less than the
 /// save, about 3 s per GB: docs/measurements/2026-12-13_sessions). Returns the seconds spent, if it saved.
-fn suspend(eng: &Engine, sess: &mut Session) -> Result<Option<f64>> {
+fn suspend(eng: &Engine, sess: &mut Session, name: Option<&str>) -> Result<Option<f64>> {
     let p = sess.cached.len();
     let Some(dc) = &sess.disk else { return Ok(None) };
     if p < dc.min_tokens {
@@ -621,7 +661,7 @@ fn suspend(eng: &Engine, sess: &mut Session) -> Result<Option<f64>> {
     ckpts.dedup_by_key(|c| c.pos);
     ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
     let toks = sess.cached.clone();
-    save_to_disk(eng, sess, PendingSave { toks, ckpts })?;
+    save_to_disk(eng, sess, PendingSave { toks, ckpts }, name)?;
     Ok(Some(t.elapsed().as_secs_f64()))
 }
 
@@ -739,6 +779,16 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 Ok(()) => {
                     eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
                     let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+                    if let Some(name) = &job.session {
+                        // a session that resumes from a file no session owns (an anonymous one, or one saved before
+                        // the session had a name) takes it
+                        let f = file_name(&dc.entries[ei].path);
+                        let mut idx = dc.index.lock().unwrap();
+                        if idx.owner(&f).is_none() {
+                            idx.add_file(name, &f);
+                            idx.save();
+                        }
+                    }
                     Some(p)
                 }
                 Err(e) => {
@@ -1152,7 +1202,7 @@ fn engine_status(mode: Mode, eng: &Engine) -> Value {
     })
 }
 
-fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64, usize)>) -> Result<Loaded> {
+fn load_mode(models: &Models, mode: Mode, disk: &Option<DiskConf>, index: &Option<Arc<Mutex<crate::sessions::Index>>>) -> Result<Loaded> {
     let t = Instant::now();
     let (g, ctx) = match mode {
         Mode::Fast => (models.fast, models.ctx_fast),
@@ -1166,20 +1216,21 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
     eng.capture()?;
     let gname = g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or(MODEL_NAME).to_string();
     crate::telemetry::engine_ready(&gname, &mode_name, &eng);
-    let disk = disk.clone().map(|(dir, max_bytes, min_tokens)| {
+    let disk = disk.clone().map(|DiskConf { dir, max_bytes, min_tokens, keep }| {
         let _ = std::fs::create_dir_all(&dir);
         let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
         let sig = eng.kv_signature(&model_id);
-        gpu::kvdisk::evict(&dir, max_bytes); // also the .tmp files a killed server left
+        let index = index.clone().unwrap_or_else(|| Arc::new(Mutex::new(crate::sessions::Index::load(&dir))));
+        crate::sessions::evict(&dir, max_bytes, &mut index.lock().unwrap(), keep); // also the .tmp files a killed server left
         let entries = gpu::kvdisk::scan(&dir, &sig);
-        eprintln!("disk KV cache: {} ({} usable files)", dir.display(), entries.len());
-        DiskCache { dir, max_bytes, min_tokens, sig, entries }
+        eprintln!("disk KV cache: {} ({} usable files, {} named sessions)", dir.display(), entries.len(), index.lock().unwrap().map.len());
+        DiskCache { dir, max_bytes, min_tokens, keep, sig, entries, index }
     });
     eprintln!("{mode:?} mode ready in {:.1}s (context {ctx})", t.elapsed().as_secs_f64());
     Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk, mem: Vec::new() } })
 }
 
-fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<(std::path::PathBuf, u64, usize)>, status: Arc<Mutex<Value>>) {
+fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<DiskConf>, index: Option<Arc<Mutex<crate::sessions::Index>>>, status: Arc<Mutex<Value>>) {
     let set_status = |l: &Option<Loaded>| {
         let mut st = status.lock().unwrap();
         st["current_mode"] = json!(l.as_ref().map(|l| l.mode.name()));
@@ -1200,7 +1251,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         "ultra" | "ultra_fast" | "ultra-fast" => models.available(Mode::UltraFast),
         _ => models.available(Mode::Precise),
     };
-    let mut cur = match load_mode(&models, first, &disk) {
+    let mut cur = match load_mode(&models, first, &disk, &index) {
         Ok(l) => {
             let _ = ready.send(Ok(()));
             Some(l)
@@ -1217,12 +1268,36 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
     // the logical session whose KV is in VRAM (None: no name was given)
     let mut active: Option<String> = None;
     for job in rx {
+        if let Some(dc) = cur.as_mut().and_then(|l| l.sess.disk.as_mut()) {
+            // a session deleted through the API: its files are gone
+            let dirty = std::mem::take(&mut dc.index.lock().unwrap().dirty);
+            if dirty {
+                dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
+            }
+        }
+        if job.suspend_only {
+            let msg = match cur.as_mut() {
+                Some(l) if job.session.is_some() && active == job.session => {
+                    activity(Some(format!("saving session {} ({} tokens)", active.as_deref().unwrap_or(""), l.sess.cached.len())));
+                    let r = suspend(&l.eng, &mut l.sess, active.as_deref());
+                    activity(None);
+                    match r {
+                        Ok(Some(s)) => format!("saved in {s:.1}s"),
+                        Ok(None) => "nothing to save: the disk already holds it, or it is short".to_string(),
+                        Err(e) => format!("not saved: {e:#}"),
+                    }
+                }
+                _ => "not the session in VRAM: nothing to save".to_string(),
+            };
+            let _ = job.tx.send(Ev::Text(msg));
+            continue;
+        }
         let toks = tok.encode(&job.prompt);
         // another session is about to overwrite the KV in VRAM: save it first (also before a weights switch)
         if let Some(l) = cur.as_mut() {
             if switches_session(&active, &job.session, &l.sess.cached, &toks) {
                 activity(Some(format!("saving session {} ({} tokens)", active.as_deref().unwrap_or("(no name)"), l.sess.cached.len())));
-                match suspend(&l.eng, &mut l.sess) {
+                match suspend(&l.eng, &mut l.sess, active.as_deref()) {
                     Ok(Some(s)) => eprintln!("session {} suspended in {s:.1}s", active.as_deref().unwrap_or("(no name)")),
                     Ok(None) => {}
                     Err(e) => eprintln!("session {} not suspended: {e:#}", active.as_deref().unwrap_or("(no name)")),
@@ -1232,6 +1307,9 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         }
         active = job.session.clone();
         status.lock().unwrap()["session"] = json!(active);
+        if let (Some(name), Some(dc)) = (&active, cur.as_ref().and_then(|l| l.sess.disk.as_ref())) {
+            dc.index.lock().unwrap().touch(name);
+        }
         let mut want = models.choose(&job, toks.len());
         // a conversation that continues on the fast weights stays there (no reload, the cache is reused)
         if let Some(l) = &cur {
@@ -1245,11 +1323,11 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         if cur.as_ref().map(|l| l.mode) != Some(want) {
             // free the VRAM of the current weights before loading the others
             cur = None;
-            match load_mode(&models, want, &disk) {
+            match load_mode(&models, want, &disk, &index) {
                 Ok(l) => cur = Some(l),
                 Err(e) => {
                     let _ = job.tx.send(Ev::Error(format!("mode switch failed: {e:#}")));
-                    cur = load_mode(&models, models.base(), &disk).ok();
+                    cur = load_mode(&models, models.base(), &disk, &index).ok();
                     continue;
                 }
             }
@@ -1274,7 +1352,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         drop(job);
         if let Some(ps) = pending {
             activity(Some(format!("saving session {} ({} tokens)", active.as_deref().unwrap_or("(no name)"), ps.toks.len())));
-            if let Err(e) = save_to_disk(&l.eng, &mut l.sess, ps) {
+            if let Err(e) = save_to_disk(&l.eng, &mut l.sess, ps, active.as_deref()) {
                 eprintln!("KV not saved to disk: {e:#}");
             }
             activity(None);
@@ -1330,7 +1408,7 @@ fn cors(mut r: tiny_http::Response<impl Read>, origin: Option<&str>) -> tiny_htt
         r.add_header(header("Access-Control-Allow-Origin", o));
         r.add_header(header("Vary", "Origin"));
         r.add_header(header("Access-Control-Allow-Headers", CORS_HEADERS));
-        r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+        r.add_header(header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS"));
     }
     r
 }
@@ -1384,6 +1462,8 @@ struct Ctx {
     profile: Value,
     /// who may send requests (key, Host, Origin, body size)
     access: crate::access::Access,
+    /// the index of the named sessions of the disk cache, and --sessions-keep
+    sessions: Option<(Arc<Mutex<crate::sessions::Index>>, usize)>,
 }
 
 /// Guidance for agent harnesses, served with the profile.
@@ -1429,6 +1509,7 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
         marks: p.marks,
         loop_guard: p.loop_guard,
         session: p.session,
+        suspend_only: false,
         queued: Instant::now(),
         tx,
         cancel: cancel.clone(),
@@ -2313,6 +2394,56 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 v["model_info"] = json!({"general.architecture": "inkling2", "inkling2.context_length": ctx.max_ctx});
                 boxed(json_response(200, &v))
             }
+            (Get, "/v1/inkwell/sessions") => {
+                let Some((idx, keep)) = &ctx.sessions else { return Ok(boxed(json_response(404, &json!({"error": "no disk cache (--kv-cache-gb 0)"})))) };
+                let active = ctx.status.lock().unwrap().get("session").and_then(Value::as_str).map(String::from);
+                let tokens_of = |f: &str| f.strip_suffix(".inkv").and_then(|s| s.rsplit('-').next()).and_then(|n| n.parse().ok());
+                let list = crate::sessions::listing(&idx.lock().unwrap(), &tokens_of, active.as_deref(), *keep);
+                boxed(json_response(200, &json!({"object": "list", "data": list, "keep": keep, "active": active,
+                    "note": "one user: sessions keep the projects of one person apart, they do not isolate people"})))
+            }
+            (m, u) if u.starts_with("/v1/inkwell/sessions/") => {
+                let Some((idx, _)) = &ctx.sessions else { return Ok(boxed(json_response(404, &json!({"error": "no disk cache (--kv-cache-gb 0)"})))) };
+                let rest = &u["/v1/inkwell/sessions/".len()..];
+                let (name, action) = rest.split_once('/').unwrap_or((rest, ""));
+                if !crate::sessions::valid_name(name) {
+                    return Ok(boxed(json_response(400, &json!({"error": "session name: 1-64 letters, digits, '.', '_' or '-'"}))));
+                }
+                match (m, action) {
+                    (Post, "pin") => {
+                        let pinned = parse()?.get("pinned").and_then(Value::as_bool).unwrap_or(true);
+                        let mut i = idx.lock().unwrap();
+                        if !i.map.contains_key(name) {
+                            return Ok(boxed(json_response(404, &json!({"error": format!("no session {name}")}))));
+                        }
+                        i.map.get_mut(name).unwrap().pinned = pinned;
+                        i.save();
+                        boxed(json_response(200, &json!({"name": name, "pinned": pinned})))
+                    }
+                    (Delete, "") => {
+                        let mut i = idx.lock().unwrap();
+                        let files = i.forget(name);
+                        let dir = i.dir().to_path_buf();
+                        let deleted = files.iter().filter(|f| std::fs::remove_file(dir.join(f)).is_ok()).count();
+                        i.dirty = true;
+                        i.save();
+                        boxed(json_response(200, &json!({"name": name, "files_deleted": deleted})))
+                    }
+                    (Post, "suspend") => {
+                        let (tx, rx) = channel();
+                        let job = Job { prompt: String::new(), model: String::new(), max_tokens: 0, temp: 1.0, top_p: 1.0, seed: 0,
+                            stop: Vec::new(), marks: Vec::new(), loop_guard: None, session: Some(name.to_string()), suspend_only: true,
+                            queued: Instant::now(), tx, cancel: Arc::new(AtomicBool::new(false)) };
+                        let _ = ctx.jobs.lock().unwrap().send(job);
+                        let msg = match rx.recv() {
+                            Ok(Ev::Text(t)) => t,
+                            _ => "no answer from the engine".to_string(),
+                        };
+                        boxed(json_response(200, &json!({"name": name, "result": msg})))
+                    }
+                    _ => boxed(json_response(404, &json!({"error": format!("not found: {url}")}))),
+                }
+            }
             (Post, "/api/chat") => ollama(ctx, &parse()?, false, sess_hdr()?)?,
             (Post, "/api/generate") => ollama(ctx, &parse()?, true, sess_hdr()?)?,
             _ => boxed(json_response(
@@ -2359,7 +2490,7 @@ fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read 
     }
     if let Some(o) = origin {
         head += &format!(
-            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: {CORS_HEADERS}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: {CORS_HEADERS}\r\nAccess-Control-Allow-Methods: GET, POST, DELETE, OPTIONS\r\n"
         );
     }
     head += "Transfer-Encoding: chunked\r\n\r\n";
@@ -2419,7 +2550,7 @@ pub fn serve(
     host: &str,
     port: u16,
     effort: f32,
-    disk: Option<(std::path::PathBuf, u64, usize)>,
+    disk: Option<DiskConf>,
     profile_path: std::path::PathBuf,
     max_tokens_default: usize,
     loop_guard: Option<LoopConfig>,
@@ -2445,7 +2576,12 @@ pub fn serve(
     })));
     let status_w = status.clone();
     let profile: Value = std::fs::read_to_string(&profile_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
-    std::thread::spawn(move || worker(models, jrx, rtx, disk, status_w));
+    let index = disk.as_ref().map(|d| {
+        let _ = std::fs::create_dir_all(&d.dir);
+        Arc::new(Mutex::new(crate::sessions::Index::load(&d.dir)))
+    });
+    let sessions = index.clone().zip(disk.as_ref().map(|d| d.keep));
+    std::thread::spawn(move || worker(models, jrx, rtx, disk, index, status_w));
     rrx.recv()?.map_err(|e| anyhow!(e))?;
     let _ = has_precise;
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
@@ -2459,6 +2595,7 @@ pub fn serve(
         status,
         profile,
         access,
+        sessions,
     });
     let auth = match (ctx.access.has_key(), ctx.access.local_is_open()) {
         (false, _) => "",
@@ -2680,6 +2817,10 @@ mod access_flow {
     const KEY: &str = "0123456789abcdef0123";
 
     fn start(access: Access) -> u16 {
+        start_with(access, None)
+    }
+
+    fn start_with(access: Access, sessions: Option<(Arc<Mutex<crate::sessions::Index>>, usize)>) -> u16 {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let mmap = memmap2::MmapOptions::new().len(4096).map_anon().unwrap().make_read_only().unwrap();
@@ -2696,6 +2837,7 @@ mod access_flow {
             status: Arc::new(Mutex::new(json!({}))),
             profile: Value::Null,
             access,
+            sessions,
         });
         std::thread::spawn(move || accept_loop(&server, ctx, g));
         port
@@ -2740,6 +2882,33 @@ mod access_flow {
 
     fn post(port: u16, path: &str, headers: &str, body: &str) -> String {
         send(port, &format!("POST {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+    }
+
+    // ---- sessions (issue #79): list, pin, delete ----
+    #[test]
+    fn sessions_routes() {
+        let d = std::env::temp_dir().join(format!("inkwell-sessions-http-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        std::fs::write(d.join("00ab-60253.inkv"), vec![0u8; 1000]).unwrap();
+        let mut idx = crate::sessions::Index::load(&d);
+        idx.add_file("book", "00ab-60253.inkv");
+        let idx = Arc::new(Mutex::new(idx));
+        let p = start_with(Access::new("127.0.0.1", None, None, None, 1 << 20).unwrap(), Some((idx.clone(), 3)));
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        let r = get(p, "/v1/inkwell/sessions", &host);
+        assert_eq!(status(&r), 200, "{r}");
+        assert!(r.contains("\"name\":\"book\"") && r.contains("\"tokens\":60253") && r.contains("\"bytes\":1000"), "{r}");
+        assert_eq!(status(&post(p, "/v1/inkwell/sessions/book/pin", &host, "{\"pinned\": true}")), 200);
+        assert!(idx.lock().unwrap().map["book"].pinned);
+        assert_eq!(status(&post(p, "/v1/inkwell/sessions/nobody/pin", &host, "{}")), 404);
+        assert_eq!(status(&get(p, "/v1/inkwell/sessions/..%2Fx", &host)), 400);
+        let r = send(p, &format!("DELETE /v1/inkwell/sessions/book HTTP/1.1\r\n{host}Connection: close\r\n\r\n"));
+        assert_eq!(status(&r), 200, "{r}");
+        assert!(r.contains("\"files_deleted\":1"), "{r}");
+        assert!(!d.join("00ab-60253.inkv").exists());
+        assert!(idx.lock().unwrap().dirty && !idx.lock().unwrap().map.contains_key("book"));
+        let _ = std::fs::remove_dir_all(&d);
     }
 
     // ---- DNS rebinding: the Host of a request without key ----

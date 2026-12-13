@@ -14,6 +14,7 @@ mod model;
 mod modelhash;
 mod quant;
 mod server;
+mod sessions;
 mod shared;
 mod spec;
 mod tables;
@@ -428,12 +429,12 @@ fn main() -> Result<()> {
             policy: mode,
         };
         let gb: f64 = get("kv-cache-gb", "40").parse()?;
-        let disk = (gb > 0.0).then(|| {
-            (
-                PathBuf::from(get("kv-cache-dir", "kvcache")),
-                (gb * 1073741824.0) as u64,
-                get("kv-cache-min", "8192").parse().unwrap_or(8192),
-            )
+        let keep: usize = get("sessions-keep", "3").parse()?;
+        let disk = (gb > 0.0).then(|| server::DiskConf {
+            dir: PathBuf::from(get("kv-cache-dir", "kvcache")),
+            max_bytes: (gb * 1073741824.0) as u64,
+            min_tokens: get("kv-cache-min", "8192").parse().unwrap_or(8192),
+            keep,
         });
         return server::serve(
             models,

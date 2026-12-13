@@ -743,6 +743,7 @@ Opzioni di `serve`:
 | `--kv-cache-dir` | `kvcache` | cartella della cache della KV su disco |
 | `--kv-cache-gb` | `40` | spazio massimo della cache (si cancellano prima i file usati meno di recente); `0` la disattiva |
 | `--kv-cache-min` | `8192` | i prompt più corti non vengono salvati |
+| `--sessions-keep` | `3` | sessioni con nome usate per ultime i cui file la cache tiene prima degli altri: quando è piena se ne vanno prima i file anonimi, poi le altre sessioni, dalla usata meno di recente; mai le sessioni fissate |
 | `--profile` | `inkwell-profile.json` | profilo misurato servito agli harness (vedi [Per chi scrive harness](#per-chi-scrive-harness)) |
 
 Opzioni di `chat` e `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1,0;
@@ -799,6 +800,10 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 | `POST /api/chat`, `POST /api/generate` | Ollama: streaming NDJSON, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version` | metadati Ollama |
 | `GET /v1/inkwell/profile` | profilo misurato e stato attuale, per gli harness |
+| `GET /v1/inkwell/sessions` | sessioni con nome della cache su disco: file, byte, token, ultimo uso, fissata, protetta, nella VRAM |
+| `POST /v1/inkwell/sessions/{nome}/suspend` | salva subito quella sessione, se è quella nella VRAM (per esempio prima di chiudere il client) |
+| `POST /v1/inkwell/sessions/{nome}/pin` | `{"pinned": true}` tiene i suoi file qualunque cosa decida la pulizia; `false` li libera |
+| `DELETE /v1/inkwell/sessions/{nome}` | cancella i file di quella sessione |
 | `GET /console` | la [console didattica](#console-didattica) |
 | `GET /v1/inkwell/telemetry?since=N` | tutto ciò che la console disegna, in JSON; solo i token successivi a `N` |
 | `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
