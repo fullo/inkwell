@@ -82,6 +82,18 @@ Found while checking v0.7.4 on Windows with the console and Inkpen. The engine c
   same machine that send no key need it, or `--local-no-key`. Inkpen sends the key from `INKWELL_API_KEY` (Inkpen
   PR #16).
 
+### Tests on several levels (issue #84)
+- **Dequantization against llama.cpp**: the CPU dequantization of 14 block types (F16, BF16, Q8_0, Q4_K, Q5_K,
+  Q6_K, IQ2_XXS, IQ2_XS, IQ2_S, IQ3_XXS, IQ4_NL, IQ4_XS, IQ1_S, NVFP4) is compared in CI with gguf-py 0.19.0, the
+  Python reference of llama.cpp, on random blocks (`tools/gen_dequant_golden.py`); Q2_0, which gguf-py does not
+  have, with a block written by hand. All match within 1e-6 (relative).
+- **Fuzzing in CI**: a coverage-guided fuzz target of the GGUF parser (`fuzz/`, `cargo +nightly fuzz run gguf`),
+  one minute on every pull request.
+- **`inkwell verify [FILE...]`**: SHA-256 of the model files, compared with the files Inkwell was measured with
+  (`docs/measurements/2026-12-09_v0.7-release/models.md`), plus the header check (issue #82).
+- **`docs/testing.md`** (and `.it.md`): the levels, and the rule that every kernel change comes with a numerical
+  test (`gpu-check`, `pcheck`, `metal-test`) in its pull request; a pull request template asks for it.
+
 ### Metal: prompt GEMMs on the matrix units of Metal 4 (M5 and later)
 - On M5, M6, A19 and A20 chips the GEMMs of prompt reading (experts and dense projections) run on the matrix units
   of the GPU cores with the Metal 4 tensor API, as llama.cpp does there (`kernel_mul_mm_id_tensor`). Each f32 operand

@@ -353,3 +353,70 @@ pub fn row_bytes(ty: GgmlType, n: usize) -> usize {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Every block type against the reference of llama.cpp (gguf-py `gguf.quants.dequantize`, version 0.19.0):
+    /// random blocks and the values that reference gives for them, written by tools/gen_dequant_golden.py.
+    #[test]
+    fn dequant_matches_the_gguf_py_reference() {
+        let g: serde_json::Value = serde_json::from_str(include_str!("testdata/dequant_golden.json")).unwrap();
+        let types = g["types"].as_object().unwrap();
+        assert_eq!(types.len(), 14);
+        for (name, t) in types {
+            let ty = match name.as_str() {
+                "F16" => GgmlType::F16,
+                "BF16" => GgmlType::BF16,
+                "Q8_0" => GgmlType::Q8_0,
+                "Q4_K" => GgmlType::Q4_K,
+                "Q5_K" => GgmlType::Q5_K,
+                "Q6_K" => GgmlType::Q6_K,
+                "IQ2_XXS" => GgmlType::IQ2_XXS,
+                "IQ2_XS" => GgmlType::IQ2_XS,
+                "IQ2_S" => GgmlType::IQ2_S,
+                "IQ3_XXS" => GgmlType::IQ3_XXS,
+                "IQ4_NL" => GgmlType::IQ4_NL,
+                "IQ4_XS" => GgmlType::IQ4_XS,
+                "IQ1_S" => GgmlType::IQ1_S,
+                "NVFP4" => GgmlType::NVFP4,
+                o => panic!("type {o} not mapped"),
+            };
+            let hex = t["bytes"].as_str().unwrap();
+            let src: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+            let want: Vec<f32> = t["values"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+            assert_eq!(row_bytes(ty, want.len()), src.len(), "{name}: block layout");
+            let mut y = vec![0f32; want.len()];
+            dequant(ty, &src, &mut y);
+            for (i, (a, b)) in y.iter().zip(&want).enumerate() {
+                let tol = 1e-6 * b.abs().max(1e-6);
+                assert!((a - b).abs() <= tol, "{name} value {i}: {a} here, {b} in gguf-py");
+            }
+        }
+    }
+
+    /// Q2_0 (Unsloth's llama.cpp, not in gguf-py): 64 values, f16 scale, 2-bit codes 4 per byte from the low
+    /// bits, code q means (q - 1) * d. A block written by hand.
+    #[test]
+    fn q2_0_by_hand() {
+        let mut b = vec![0u8; 18];
+        b[0..2].copy_from_slice(&0x4000u16.to_le_bytes()); // d = 2.0
+        b[2] = 0b11_10_01_00; // codes 0, 1, 2, 3 -> -2, 0, 2, 4
+        let mut y = vec![0f32; 64];
+        dequant(GgmlType::Q2_0, &b, &mut y);
+        assert_eq!(&y[..4], &[-2.0, 0.0, 2.0, 4.0]);
+        assert!(y[4..].iter().all(|&v| v == -2.0), "code 0 elsewhere");
+    }
+
+    #[test]
+    fn half_floats() {
+        // IEEE 754 binary16: 1.0, -2.0, the smallest subnormal, the largest normal, infinity
+        assert_eq!(f16_to_f32(0x3c00), 1.0);
+        assert_eq!(f16_to_f32(0xc000), -2.0);
+        assert_eq!(f16_to_f32(0x0001), 2f32.powi(-24));
+        assert_eq!(f16_to_f32(0x7bff), 65504.0);
+        assert!(f16_to_f32(0x7c00).is_infinite());
+        assert_eq!(bf16_to_f32(0x3f80), 1.0);
+    }
+}

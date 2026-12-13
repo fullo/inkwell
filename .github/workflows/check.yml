@@ -40,3 +40,20 @@ jobs:
       - name: Metal shaders compile (metal-test --compile-only)
         if: runner.os == 'macOS'
         run: ./target/release/inkwell metal-test --compile-only
+
+  # Coverage-guided fuzzing of the GGUF parser (issue #82), one minute per run: a crash fails the job and leaves
+  # the input that caused it in the job's artifacts.
+  fuzz:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Rust nightly and cargo-fuzz
+        run: rustup toolchain install nightly --profile minimal && cargo install cargo-fuzz --locked
+      - name: Fuzz the GGUF parser for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run gguf -- -max_total_time=60
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
