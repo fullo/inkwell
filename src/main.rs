@@ -1,5 +1,6 @@
 mod access;
 mod chat;
+mod check;
 mod eval;
 mod experts;
 mod gguf;
@@ -132,7 +133,9 @@ const USAGE: &str = "usage:
   inkwell tokenize TESTO [--model F]
   inkwell verify [FILE...]   (SHA-256 and header of the model files, the default ones without arguments)
   inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off] [--api-key KEY (required with a non-loopback --host; or INKWELL_API_KEY)] [--local-no-key] [--cors-origin URL,...] [--allowed-host NAME,...] [--max-body-mb 32]   (API OpenAI /v1, Ollama /api, GUI /)
-comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
+comandi di sviluppo: inspect, dequant, ref, profile, bench (argomenti posizionali)
+  inkwell gpu-check|pcheck MODEL TOKENS N_GEN [--max-kl X] [--min-agree F]   (GPU vs CPU; exit 1 on FAIL, see docs/testing.md)
+  inkwell logprobs --model F --tokens a,b,c [--top 10] [--gen N]   (top-k log-probabilities per position, JSON lines)";
 
 /// --key value flags after the command; bare words go to `rest`
 fn parse_flags(args: &[String]) -> (std::collections::HashMap<String, String>, Vec<String>) {
@@ -588,6 +591,8 @@ fn main() -> Result<()> {
             if std::env::var("INKWELL_NO_GRAPH").is_err() {
                 eng.capture()?;
             }
+            let lim = check::Limits::from_flags(&parse_flags(args.get(5..).unwrap_or(&[])).0)?;
+            let mut steps = Vec::new();
             let mut st = m.new_state();
             let mut seq = toks.clone();
             let mut i = 0;
@@ -627,12 +632,13 @@ fn main() -> Result<()> {
                     ((lc[ac] - zc) as f64).exp(),
                     ((lg[ag] - zg) as f64).exp()
                 );
+                steps.push(check::Step { kl, same_argmax: ag == ac });
                 if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
                     seq.push(ac as u32);
                 }
                 i += 1;
             }
-            Ok(())
+            std::process::exit(check::report(&steps, &lim));
         }
         Some("pcheck") => {
             // pcheck <model> <tokens> <n_gen>: batched GPU prefill + decode vs CPU reference
@@ -644,6 +650,8 @@ fn main() -> Result<()> {
                 .map(|s| s.trim().parse())
                 .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
+            let lim = check::Limits::from_flags(&parse_flags(args.get(5..).unwrap_or(&[])).0)?;
+            let mut steps = Vec::new();
             let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
             let mut st = m.new_state();
             let mut lc = Vec::new();
@@ -675,13 +683,14 @@ fn main() -> Result<()> {
                 };
                 let (ag, ac) = (am(&lg), am(&lc));
                 println!("step {step}: KL {kl:.5} argmax gpu {ag} cpu {ac}");
+                steps.push(check::Step { kl, same_argmax: ag == ac });
                 if step == n_gen {
                     break;
                 }
                 lc = m.forward(&mut st, ac as u32);
                 lg = eng.forward_logits(ac as u32)?;
             }
-            Ok(())
+            std::process::exit(check::report(&steps, &lim));
         }
         Some("specbench") => {
             // specbench <model> <file> [temp] [max_draft]: plain vs speculative decoding on a copy-heavy task
@@ -732,6 +741,50 @@ fn main() -> Result<()> {
             let same = outs[0].iter().zip(&outs[1]).take_while(|(a, b)| a == b).count();
             println!("identical prefix: {same} / {} tokens", outs[0].len().min(outs[1].len()));
             println!("--- output (speculative):\n{}", tok.decode(&outs[1]).chars().take(600).collect::<String>());
+            Ok(())
+        }
+        Some("logprobs") => {
+            // logprobs --model F --tokens a,b,c [--top 10] [--gen N]: feeds the tokens one at a time (as gpu-check),
+            // prints per position the log-probabilities of the top-k next tokens and of the token that follows in the
+            // sequence; with --gen N then continues greedily for N tokens. JSON lines. Used once for the comparison
+            // with llama.cpp (docs/measurements/2026-12-13_v0.8-cuda).
+            gpu::setup_cuda_path();
+            let (f, _) = parse_flags(&args[2..]);
+            let usage = || anyhow::anyhow!("logprobs --model F --tokens a,b,c [--top 10] [--gen N]");
+            let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(f.get("model").ok_or_else(usage)?))?));
+            let toks: Vec<u32> = f.get("tokens").ok_or_else(usage)?.split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let top: usize = f.get("top").map_or(Ok(10), |v| v.parse())?;
+            let n_gen: usize = f.get("gen").map_or(Ok(0), |v| v.parse())?;
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, toks.len() + n_gen + 64)?;
+            if std::env::var("INKWELL_NO_GRAPH").is_err() {
+                eng.capture()?;
+            }
+            let mut seq = toks.clone();
+            let mut i = 0;
+            while i < seq.len() {
+                let lg = eng.forward_logits(seq[i])?;
+                let mx = lg.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+                let z = mx + lg.iter().map(|&x| (x as f64 - mx).exp()).sum::<f64>().ln();
+                let mut idx: Vec<usize> = (0..lg.len()).collect();
+                idx.sort_by(|&a, &b| lg[b].partial_cmp(&lg[a]).unwrap().then(a.cmp(&b)));
+                let tops: Vec<String> = idx[..top.min(idx.len())].iter().map(|&j| format!("[{j},{:.6}]", lg[j] as f64 - z)).collect();
+                let next = if i + 1 < seq.len() { Some(seq[i + 1]) } else { None };
+                let next_lp = next.map_or("null".to_string(), |t| format!("{:.6}", lg[t as usize] as f64 - z));
+                println!(
+                    "{{\"pos\":{i},\"tok\":{},\"next\":{},\"next_lp\":{next_lp},\"top\":[{}]}}",
+                    seq[i],
+                    next.map_or("null".to_string(), |t| t.to_string()),
+                    tops.join(",")
+                );
+                if i + 1 == seq.len() && seq.len() < toks.len() + n_gen {
+                    seq.push(idx[0] as u32);
+                }
+                i += 1;
+            }
+            println!(
+                "{{\"generated\":[{}]}}",
+                seq[toks.len()..].iter().map(|t| t.to_string()).collect::<Vec<_>>().join(",")
+            );
             Ok(())
         }
         Some("matrix") => {
