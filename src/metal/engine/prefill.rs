@@ -364,9 +364,9 @@ impl Engine {
         let mma = c.n_head % c.n_head_kv.max(1) == 0 && (1..=8).contains(&g) && c.head_dim == 128 && c.n_rel <= 16
             && std::env::var_os("INKWELL_METAL_ATTN_OLD").is_none();
         let nb = (8 / g.max(1)).max(1);
-        // INKWELL_METAL_ATTN_T=1 on Metal 4 matrix units: the same kernel with its products on them, f32 operands
-        // (issue #65; off until measured)
-        let tensor = mma && self.dev.has_tensor() && std::env::var("INKWELL_METAL_ATTN_T").as_deref() == Ok("1");
+        // on Metal 4 matrix units (M5 and later): the same kernel with its products on them, f32 operands (issue #65;
+        // on by default since docs/measurements/2026-12-13_v0.8-mac-m5, INKWELL_METAL_ATTN_T=0 runs attn_mma_b)
+        let tensor = mma && self.dev.has_tensor() && std::env::var("INKWELL_METAL_ATTN_T").as_deref() != Ok("0");
         let (kname, grid, threads) = if mma {
             (if tensor { "gemmt_attn_b" } else { "attn_mma_b" }, (c.n_head_kv as u32, t.div_ceil(8 * nb) as u32), (32 * g * nb) as u32)
         } else {

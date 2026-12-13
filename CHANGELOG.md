@@ -23,11 +23,23 @@
 - Routes: `GET /v1/inkwell/sessions`, `POST /v1/inkwell/sessions/{name}/suspend`, `POST .../{name}/pin`,
   `DELETE /v1/inkwell/sessions/{name}`.
 
-### Metal: prompt attention on the matrix units (issue #65, off by default)
+### Mac measurements for 0.8 (docs/measurements/2026-12-13_v0.8-mac-m5)
+- **Prompt attention on the matrix units on by default** (M5 and later, issue #65): A/B on the M5 Pro, a 32,000-token
+  prompt reads at 400 tokens/s instead of 360 (+11%), 2,000 tokens +3%; the perplexity of 32,000 tokens moves from
+  3.4399 to 3.4403 and the KL against one token at a time stays of the size already seen. `INKWELL_METAL_ATTN_T=0`
+  runs `attn_mma_b` as before.
+- **`INKWELL_METAL_ICB` stays off** (issue #66): same NLL bits at every position, but writing 1.7-1.8% slower.
+- **Per-kernel profile** (issue #61): for a prompt the sum of the kernels is the real time within 2-5%; for one token
+  of writing it is 23-25% more (1,745 short kernels, each in its own encoder). Table of the heaviest kernels.
+- **Console on the Mac** (issue #60): expert map, token path, 5 alternatives, KV label (`Q8`, `Mix(8192)` by default)
+  and the Apple GPU panel checked; cost in the README: cumulative −0.5%, token by token −1.8%.
+- Precise mode on the Mac (issue #63) not measured: the NVFP4 model could not be copied from the PC.
+
+### Metal: prompt attention on the matrix units (issue #65)
 - `INKWELL_METAL_ATTN_T=1` on M5 and later: `gemmt_attn_b`, the prompt attention with both products (Q·K and P·V)
   on the Metal 4 matrix units with f32 operands and sums, the softmax, sink and gate unchanged. The half-operand
   attempts lost quality; f32 keeps it: `metal-test` (check 9) finds it within 2.3e-7 of `attn_mma_b`. Older GPUs and
-  the default path run `attn_mma_b` as before. Off until measured at 2,000 and 32,000 tokens.
+  `INKWELL_METAL_ATTN_T=0` run `attn_mma_b` as before; on by default since the measurements above.
 
 ### Metal: per-kernel profile (issue #61)
 - `profile <model> [pos]` and `pprof <model> [tokens before]` work on the Mac, with the output of the CUDA engine

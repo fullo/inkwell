@@ -1,0 +1,37 @@
+Metal: Apple M5 Pro kernels compiled in 40.79ms
+Metal: model file mapped in 1 view(s) in 357.50µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.69 GiB (prompt chunk 2048: 1.14 GiB), context 2064, KV F16
+prompt of 2000 tokens, chunk 2048 tokens
+  in chunks:           3.71 s (539.6 tok/s)
+    chunks:     [149876, 155682, 149879, 149876, 153176, 149884, 192575, 13, 220, 42054, 1508, 167479, 149878, 152084, 151052, 149918]
+profile of the chunked prompt (2000 tokens): GPU 3.52 s in 1751 kernels, wall 3.54 s
+    19.6%    0.690 s      29x  gemmt_iq3_xxs experts 2304x2304
+    16.0%    0.561 s      44x  gemmt_nvfp4 experts 2304x1152
+    13.9%    0.490 s      40x  gemmt_attn_b window
+    13.4%    0.471 s      17x  gemmt_iq2_s experts 2304x2304
+     6.9%    0.242 s      72x  gemmt_q8_0 dense 3072x2304
+     4.9%    0.171 s     192x  conv_b
+     4.1%    0.144 s      43x  gemmt_q8_0 dense 2304x3072
+     3.4%    0.118 s       8x  gemmt_attn_b global
+     2.8%    0.100 s      86x  gemmt_q8_0 dense 1024x2304
+     1.5%    0.054 s     119x  mix_b
+     1.4%    0.050 s      13x  gemmt_q6_k dense 3072x2304
+     1.4%    0.049 s       4x  gemmt_iq4_nl experts 2304x1152
+     1.1%    0.039 s      48x  moe_situ
+     1.0%    0.034 s      96x  ctl_combine
+     0.9%    0.033 s       8x  gemmt_q5_k dense 3072x2304
+     0.8%    0.029 s      48x  moe_combine_b
+     0.8%    0.027 s      96x  gemmt_f32 dense 64x4608
+     0.7%    0.025 s      96x  ctl_cat_b
+     0.7%    0.025 s       1x  gemmt_iq2_xs experts 2304x2304
+     0.7%    0.024 s       1x  gemmt_iq2_xxs experts 2304x2304
+     0.6%    0.020 s     153x  rmsnorm
+     0.5%    0.019 s       5x  gemmt_q6_k dense 2304x3072
+     0.5%    0.019 s     192x  gemmt_f32 dense 2304x64
+     0.4%    0.016 s      33x  gemmt_q8_0 dense 384x2304
+     0.3%    0.012 s      48x  qkvr_post_b
+     0.3%    0.011 s       3x  gemmt_q4_k dense 3072x2304
+     0.3%    0.009 s       7x  gemmt_q6_k dense 1024x2304
+     0.2%    0.008 s      48x  gemmt_f32 dense 128x2304
+     0.2%    0.007 s      13x  gemmt_q6_k dense 384x2304
+     0.2%    0.006 s      48x  gemmt_bf16 dense 24x2304
