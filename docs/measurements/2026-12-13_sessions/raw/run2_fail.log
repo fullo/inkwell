@@ -1,0 +1,9 @@
+{"stage": "fail", "label": "ref-first", "http": 200, "client_s": 12.43, "prompt_tokens": 13080, "cached_tokens": 0, "save": {"tokens": 13080, "ckpts": 3, "seconds": 2.5}, "load": null}
+{"stage": "fail", "label": "ref-resume", "http": 200, "client_s": 1.0, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.2}}
+{"stage": "fail", "label": "incompatible_q4", "http": 200, "client_s": 12.35, "prompt_tokens": 13081, "cached_tokens": 0, "save": {"tokens": 13081, "ckpts": 3, "seconds": 4.3}, "load": null}
+{"stage": "fail", "label": "cut_half", "http": 400, "client_s": 0.13, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "fail", "label": "rows_damaged", "http": 200, "client_s": 1.02, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.18}}
+{"stage": "fail", "label": "ckpt_short", "http": 400, "client_s": 0.15, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "fail", "label": "kill_save-restart", "http": 200, "client_s": 59.0, "prompt_tokens": 68535, "cached_tokens": 0, "save": {"tokens": 68535, "ckpts": 3, "seconds": 5.6}, "load": null}
+{"stage": "fail", "label": "kill_load-restart", "http": 200, "client_s": 1.38, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.32}}
+exit 0
