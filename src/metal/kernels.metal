@@ -1823,3 +1823,98 @@ kernel void selftest_kv_load(constant KvTestArgs& a [[buffer(0)]], uint gid [[th
     float4 f = kv_load4(a.kvd, isv, pos, a.last, h, lane * 4);
     for (int j = 0; j < 4; ++j) a.out[(((long)isv * a.ntot + pos) * a.nkv + h) * 128 + lane * 4 + j] = f[j];
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// telemetry for the console (/console), kernels12.cu: encoded only while a console polls (Engine::set_trace),
+// so serving and benchmarks without a console run exactly the kernels they ran before.
+
+// decode: copy the experts chosen at one visit (slot) and their weights out of the per-layer scratch
+struct RouteTraceArgs { device const int* ids; device const float* w; device int* tids; device float* tw; int slot, k; };
+kernel void route_trace(constant RouteTraceArgs& a [[buffer(0)]], uint tid [[thread_position_in_threadgroup]]) {
+    if ((int)tid < a.k) {
+        a.tids[a.slot * a.k + tid] = a.ids[tid];
+        a.tw[a.slot * a.k + tid] = a.w[tid];
+    }
+}
+
+// prefill: count how many (token, expert) assignments of a chunk go to each expert of one visit
+struct RouteHistArgs { device const int* ids; int n, n_exp; device atomic_int* hist; };
+kernel void route_hist_b(constant RouteHistArgs& a [[buffer(0)]], uint gid [[thread_position_in_grid]],
+                         uint gsz [[threads_per_grid]]) {
+    for (int i = gid; i < a.n; i += gsz) {
+        int e = a.ids[i];
+        if (e >= 0 && e < a.n_exp) atomic_fetch_add_explicit(&a.hist[e], 1, memory_order_relaxed);
+    }
+}
+
+// the 5 most likely next tokens and their probabilities (softcapped logits, temperature 1), before sampling
+// (logits_sample softcaps the logits in place, so this runs first). out: 5 ids (as int) then 5 probabilities.
+struct AltsArgs { device const float* logits; int n; float cap; device float* out; };
+kernel void top_alts(constant AltsArgs& a [[buffer(0)]], TG_ARGS) {
+    threadgroup float sv[32];
+    threadgroup int si[32];
+    threadgroup float s_mx, s_sum;
+    threadgroup int picked[5];
+    int n = a.n;
+    float mx = -1e30f;
+    for (int i = tid; i < n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+        mx = max(mx, v);
+    }
+    mx = simd_max(mx);
+    if (lane == 0) sv[sg] = mx;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float m = sv[0];
+        for (int j = 1; j < (int)nsg; ++j) m = max(m, sv[j]);
+        s_mx = m;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    float sum = 0.0f;
+    for (int i = tid; i < n; i += nt) {
+        float v = a.logits[i];
+        if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+        sum += exp(v - s_mx);
+    }
+    sum = simd_sum(sum);
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (lane == 0) sv[sg] = sum;
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if (tid == 0) {
+        float s = 0.0f;
+        for (int j = 0; j < (int)nsg; ++j) s += sv[j];
+        s_sum = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    // five rounds of argmax, skipping the ids already picked
+    for (int r = 0; r < 5; ++r) {
+        float best = -1e30f;
+        int bi = 0x7fffffff;
+        for (int i = tid; i < n; i += nt) {
+            bool skip = false;
+            for (int j = 0; j < r; ++j) skip |= picked[j] == i;
+            if (skip) continue;
+            float v = a.logits[i];
+            if (a.cap > 0.0f) v = a.cap * tanh(v / a.cap);
+            if (v > best || (v == best && i < bi)) { best = v; bi = i; }
+        }
+        for (ushort o = 16; o > 0; o >>= 1) {
+            float ov = simd_shuffle_xor(best, o);
+            int oi = simd_shuffle_xor(bi, o);
+            if (ov > best || (ov == best && oi < bi)) { best = ov; bi = oi; }
+        }
+        if (lane == 0) { sv[sg] = best; si[sg] = bi; }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        if (tid == 0) {
+            float b = sv[0];
+            int ib = si[0];
+            for (int j = 1; j < (int)nsg; ++j)
+                if (sv[j] > b || (sv[j] == b && si[j] < ib)) { b = sv[j]; ib = si[j]; }
+            picked[r] = ib;
+            ((device int*)a.out)[r] = ib;
+            a.out[5 + r] = exp(b - s_mx) / s_sum;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+    }
+}

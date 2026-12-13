@@ -215,6 +215,19 @@ pub struct Engine {
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
+    /// the console's telemetry (kernels12.cu on CUDA): encoded only while `trace_on`
+    tr: TraceBufs,
+    trace_on: std::cell::Cell<bool>,
+    alts_on: std::cell::Cell<bool>,
+}
+
+/// Where the console's telemetry lands: [slot][k] expert ids and weights of the last decoded token, the
+/// per-visit expert counts of the prompt chunks ([slot][expert]), the top-5 next tokens (5 ids, 5 probabilities).
+struct TraceBufs {
+    ids: u64,
+    w: u64,
+    hist_pre: u64,
+    alts: u64,
 }
 
 impl Engine {
@@ -285,8 +298,10 @@ impl Engine {
         // (+ 4 * d * n_core: the messages of every core layer of a pass, see `record`)
         let bufs_f32 = d * (1 + POOL + 3 + 3 + 4 + 2 + 2 + 3 + 6) + 8 * d + 4 * d * n_core + 512 + 256 + 4 * nh + 2 * kvd * 2 + 128 + cfg.n_head * (cfg.n_rel + 1)
             + cfg.n_expert + k * (2 + 3 * cfg.n_ff_exp + d) + output_rows + n_loop_q + 64;
+        // the console's telemetry (TraceBufs), each rounded up to the arena's 256-byte alignment
+        let trace_bytes = 2 * (4 * n_slots * k).next_multiple_of(256) + (4 * n_slots * cfg.n_expert).next_multiple_of(256) + 256;
         let size_of = |pt: usize| -> usize {
-            kv_bytes_of(pt) + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + PBufs::bytes(&cfg, pt)
+            kv_bytes_of(pt) + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + PBufs::bytes(&cfg, pt) + trace_bytes
         };
         // the prompt chunk: the largest that fits next to the weights and this context in what Metal may use
         // (see metal_chunk); what is already allocated counts, the mapped file at least
@@ -484,6 +499,13 @@ impl Engine {
         // the activations of a prompt chunk, in the same arena: the host side of every buffer (write, read) goes
         // through this one arena
         let pb = PBufs::layout(&cfg, pt, &mut |n| arena.alloc(n))?;
+        let tr = TraceBufs {
+            ids: arena.alloc(4 * n_slots * k)?,
+            w: arena.alloc(4 * n_slots * k)?,
+            hist_pre: arena.alloc(4 * n_slots * cfg.n_expert)?,
+            alts: arena.alloc(4 * 10)?,
+        };
+        let kv_desc = if quant { format!("{kv_mode:?}") } else { "F16".to_string() };
         let kv_per_tok: usize = slots.iter().flat_map(|s| s.rows.iter().map(|r| r.1)).sum();
         let file = g.mmap.len();
         eprintln!(
@@ -491,7 +513,7 @@ impl Engine {
             file as f64 / (1u64 << 30) as f64,
             size as f64 / (1u64 << 30) as f64,
             pbytes as f64 / (1u64 << 30) as f64,
-            if quant { format!("{kv_mode:?}") } else { "F16".into() }
+            kv_desc
         );
         let mut one_expert = vec![0usize; cfg.n_phys];
         for t in g.tensors.values().filter(|t| t.name.contains("_exps.weight")) {
@@ -519,7 +541,7 @@ impl Engine {
             expert_bytes: one_expert,
             host_expert_bytes: vec![0; n_phys],
             host_experts: vec![Vec::new(); n_phys],
-            kv_desc: "f16".into(),
+            kv_desc,
             kv_reserve: kv_bytes,
             kv_per_tok,
             layer_dense_bytes: dense,
@@ -547,8 +569,13 @@ impl Engine {
             hist_all,
             hist_bytes,
             snaps,
+            tr,
+            trace_on: std::cell::Cell::new(false),
+            alts_on: std::cell::Cell::new(false),
         };
         e.reset()?;
+        // the counts start at zero (the arena is not cleared)
+        unsafe { std::ptr::write_bytes(e.arena.host(e.tr.hist_pre), 0, 4 * e.slots.len() * e.cfg.n_expert) };
         Ok(e)
     }
 
@@ -986,6 +1013,15 @@ impl Engine {
             0,
             &[A::P(b.rlog), A::P(l.exp_probs_b), A::P(b.ids), A::P(b.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
         )?;
+        if self.trace_on.get() {
+            self.launch(
+                "route_trace",
+                (1, 1),
+                32,
+                0,
+                &[A::P(b.ids), A::P(b.w), A::P(self.tr.ids), A::P(self.tr.w), A::I(slot as i32), A::I(k as i32)],
+            )?;
+        }
         self.gemv(&l.gate_up, b.ids, b.xn, 0, b.gu, 2 * c.n_ff_exp, k)?;
         self.launch(
             "moe_situ",
@@ -1076,6 +1112,10 @@ impl Engine {
         self.mix(&blocks, b.cur, self.output_res_query, 1, b.x)?;
         self.rmsnorm(b.x, self.output_norm, b.xn, d, 1)?;
         self.mv(&self.output, b.xn, b.logits)?;
+        if self.trace_on.get() && self.alts_on.get() {
+            // before the sampling, which softcaps the logits in place
+            self.launch("top_alts", (1, 1), 1024, 0, &[A::P(b.logits), A::I(c.n_vocab as i32), A::F(c.softcap), A::P(self.tr.alts)])?;
+        }
         self.launch(
             "logits_sample",
             (1, 1),
@@ -1159,6 +1199,17 @@ impl Engine {
         for &t in toks {
             self.set_tok(t)?;
             self.step()?;
+            if self.trace_on.get() {
+                // the console: these prompt tokens count in the prompt's routing map, as a chunk's would
+                let (k, ne) = (self.cfg.n_expert_used, self.cfg.n_expert);
+                let ids = self.read::<i32>(self.tr.ids, self.slots.len() * k)?;
+                let h = self.arena.host(self.tr.hist_pre) as *mut i32;
+                for (i, &e) in ids.iter().enumerate() {
+                    if e >= 0 && (e as usize) < ne {
+                        unsafe { *h.add((i / k) * ne + e as usize) += 1 };
+                    }
+                }
+            }
         }
         Ok(())
     }
@@ -1209,23 +1260,52 @@ impl Engine {
     pub fn profile(&self, _tok: u32) -> Result<()> {
         bail!("profile: CUDA only")
     }
-    pub fn set_trace(&mut self, on: bool, _alts: bool) -> Result<()> {
-        if on {
-            eprintln!("Metal: the console's per-token telemetry is not available yet");
-        }
+    /// Turn the console telemetry on or off. Metal encodes every token anew, so the telemetry kernels are
+    /// simply encoded or not from the next token on; while it is off, nothing of it runs.
+    pub fn set_trace(&mut self, on: bool, alts: bool) -> Result<()> {
+        self.trace_on.set(on);
+        self.alts_on.set(on && alts);
         Ok(())
     }
     pub fn tracing(&self) -> bool {
-        false
+        self.trace_on.get()
     }
     pub fn n_slots(&self) -> usize {
         self.slots.len()
     }
+    /// The visits in the order a token goes through them: (slot, physical layer, pass, sliding-window attention).
     pub fn visits(&self) -> Vec<(usize, usize, usize, bool)> {
-        Vec::new()
+        let c = &self.cfg;
+        let n_core = c.core_end - c.core_start;
+        let mut v = Vec::new();
+        for il in 0..c.core_start {
+            v.push((il, il, 0, self.layers[il].swa));
+        }
+        for pass in 0..c.n_passes {
+            for ip in c.core_start..c.core_end {
+                let slot = if pass == 0 { ip } else { c.n_phys + (pass - 1) * n_core + (ip - c.core_start) };
+                v.push((slot, ip, pass, self.layers[ip].swa));
+            }
+        }
+        for il in c.core_end..c.n_phys {
+            v.push((il, il, 0, self.layers[il].swa));
+        }
+        v
     }
+    /// After a decode step: what the token just computed did.
     pub fn read_trace(&self) -> Result<TokenTrace> {
-        bail!("telemetry: not available on Metal yet")
+        let n = self.slots.len() * self.cfg.n_expert_used;
+        let ids = self.read::<i32>(self.tr.ids, n)?;
+        let w = self.read::<f32>(self.tr.w, n)?;
+        let n_alt = if self.alts_on.get() { 5 } else { 0 };
+        let alts = if n_alt > 0 { self.read::<f32>(self.tr.alts, 10)? } else { vec![0.0; 10] };
+        Ok(TokenTrace {
+            ids,
+            w,
+            alt_ids: alts[..n_alt].iter().map(|x| x.to_bits()).collect(),
+            alt_p: alts[5..5 + n_alt].to_vec(),
+            lru_bytes: None,
+        })
     }
     /// The expert cache of the CUDA engine (counters since the load): none on Metal, every expert stays in the
     /// memory the GPU may use.
@@ -1236,8 +1316,13 @@ impl Engine {
     pub fn host_experts_now(&self) -> Result<Vec<Vec<usize>>> {
         Ok(self.host_experts.clone())
     }
+    /// The per-visit expert counts accumulated by the prompt chunks since the last call ([slot][expert]), then
+    /// zero them.
     pub fn take_prefill_hist(&self) -> Result<Vec<i32>> {
-        Ok(Vec::new())
+        let n = self.slots.len() * self.cfg.n_expert;
+        let h = self.read::<i32>(self.tr.hist_pre, n)?;
+        unsafe { std::ptr::write_bytes(self.arena.host(self.tr.hist_pre), 0, 4 * n) };
+        Ok(h)
     }
     pub fn spec_verify(&self, _cur: u32, _drafts: &[u32], _u01: &mut dyn FnMut() -> f32) -> Result<Vec<u32>> {
         bail!("speculative decoding: CUDA only")

@@ -145,6 +145,7 @@ pub fn run(g: Option<&'static Gguf>) -> Result<()> {
         println!("5. no model given (--model FILE): file mapping not checked");
     }
     kv_checks(&dev)?;
+    trace_checks(&dev)?;
     let i = dev.info();
     println!("memory allocated on the GPU by this test: {:.2} GB", gb(i.allocated as f64));
     println!("all checks passed in {:.1} s", t0.elapsed().as_secs_f64());
@@ -656,6 +657,68 @@ fn kv_checks(dev: &Dev) -> Result<()> {
             bail!("quantized KV {label} differs from the CPU");
         }
         drop(keep);
+    }
+    Ok(())
+}
+
+/// The console's telemetry kernels against the CPU: the 5 most likely tokens of random softcapped logits and
+/// their probabilities, the expert counts of a prompt chunk, the copy of one visit's experts.
+fn trace_checks(dev: &Dev) -> Result<()> {
+    let mut r = Rng(0x2545f4914f6cdd1d);
+    let (n, cap) = (201_024usize, 30.0f32);
+    let lg: Vec<f32> = (0..n).map(|_| r.f() * 40.0).collect();
+    let (lb, la) = dev.alloc(4 * n)?;
+    write_f32(&lb, &lg);
+    let (ob, oa) = dev.alloc(4 * 10)?;
+    dev.run("top_alts", (1, 1, 1), 1024, 0, &[A::P(la), A::I(n as i32), A::F(cap), A::P(oa)])?;
+    let out = read_f32(&ob, 10);
+    let capped: Vec<f64> = lg.iter().map(|&v| (cap as f64) * ((v / cap) as f64).tanh()).collect();
+    let mx = capped.iter().cloned().fold(f64::MIN, f64::max);
+    let z: f64 = capped.iter().map(|v| (v - mx).exp()).sum();
+    let mut order: Vec<usize> = (0..n).collect();
+    order.sort_by(|&a, &b| capped[b].partial_cmp(&capped[a]).unwrap().then(a.cmp(&b)));
+    let ids: Vec<usize> = out[..5].iter().map(|x| x.to_bits() as usize).collect();
+    let p_err = (0..5).map(|j| ((out[5 + j] as f64) - (capped[order[j]] - mx).exp() / z).abs()).fold(0.0, f64::max);
+    println!("   top_alts ({n} logits, softcap {cap}): ids {}, largest probability difference {p_err:.1e}",
+        if ids == order[..5] { "equal" } else { "DIFFERENT" });
+    if ids != order[..5] || p_err > 1e-5 {
+        bail!("top_alts differs from the CPU: {ids:?} vs {:?}", &order[..5]);
+    }
+
+    let (na, ne) = (2048 * 8usize, 128usize);
+    let ids: Vec<i32> = (0..na).map(|_| ((r.f() + 1.0) * 0.5 * ne as f32) as i32 % ne as i32).collect();
+    let (ib, ia) = dev.alloc(4 * na)?;
+    {
+        use objc2_metal::MTLBuffer;
+        unsafe { std::ptr::copy_nonoverlapping(ids.as_ptr(), ib.contents().as_ptr() as *mut i32, na) };
+    }
+    let (hb, ha) = dev.alloc(4 * 2 * ne)?;
+    write_f32(&hb, &vec![0.0; 2 * ne]);
+    // the counts of the second visit (slot 1): the first must stay zero
+    dev.run("route_hist_b", ((na.div_ceil(256) as u32).min(64), 1, 1), 256, 0, &[A::P(ia), A::I(na as i32), A::I(ne as i32), A::P(ha + 4 * ne as u64)])?;
+    let got: Vec<i32> = read_f32(&hb, 2 * ne).iter().map(|x| x.to_bits() as i32).collect();
+    let mut want = vec![0i32; 2 * ne];
+    for &e in &ids {
+        want[ne + e as usize] += 1;
+    }
+    println!("   route_hist_b ({na} assignments, {ne} experts): {}", if got == want { "equal" } else { "DIFFERENT" });
+    if got != want {
+        bail!("route_hist_b differs from the CPU");
+    }
+
+    let (wb, wa) = dev.alloc(4 * 8)?;
+    write_f32(&wb, &(0..8).map(|j| j as f32 * 0.25).collect::<Vec<_>>());
+    let (tib, tia) = dev.alloc(4 * 3 * 8)?;
+    let (twb, twa) = dev.alloc(4 * 3 * 8)?;
+    write_f32(&tib, &vec![0.0; 24]);
+    write_f32(&twb, &vec![0.0; 24]);
+    dev.run("route_trace", (1, 1, 1), 32, 0, &[A::P(ia), A::P(wa), A::P(tia), A::P(twa), A::I(2), A::I(8)])?;
+    let ti: Vec<i32> = read_f32(&tib, 24).iter().map(|x| x.to_bits() as i32).collect();
+    let tw = read_f32(&twb, 24);
+    let ok = ti[..16].iter().all(|&v| v == 0) && ti[16..] == ids[..8] && (0..8).all(|j| tw[16 + j] == j as f32 * 0.25);
+    println!("   route_trace (visit 2 of 3): {}", if ok { "equal" } else { "DIFFERENT" });
+    if !ok {
+        bail!("route_trace wrote the wrong place or values");
     }
     Ok(())
 }
