@@ -1323,26 +1323,37 @@ impl Engine {
         }
         Ok(out)
     }
+    /// Bytes of one position of every position-indexed stream, in the order of `dump_rows`.
+    pub fn row_streams(&self) -> Vec<usize> {
+        self.slots.iter().flat_map(|s| s.rows.iter().map(|r| r.1)).collect()
+    }
     /// Load the first rows of every position-indexed stream and the checkpoint `ckpt` of a file; the engine is
-    /// then at its position.
+    /// then at its position. The file is checked against this engine first, and its checksums while it is read:
+    /// on an error the state of the engine is undefined (the caller resets it).
     pub fn load_entry(&self, e: &kvdisk::Entry, ckpt: usize) -> Result<()> {
         use std::io::{Read, Seek, SeekFrom};
         self.sync()?;
+        let blobs: usize = self.slots.iter().flat_map(|s| s.blobs.iter().map(|b| b.1)).sum();
+        e.check(ckpt, &self.row_streams(), blobs + self.hist_bytes, self.max_ctx)?;
         let (pos, off, len) = e.ckpts[ckpt];
-        if pos > self.max_ctx {
-            bail!("saved prompt of {pos} tokens is longer than the context ({})", self.max_ctx);
-        }
+        let mut chk = e.row_check(ckpt);
         let mut f = std::fs::File::open(&e.path)?;
         let mut stream_off = e.rows_off;
         for &(p, rb) in self.slots.iter().flat_map(|s| s.rows.iter()) {
             f.seek(SeekFrom::Start(stream_off))?;
             let dst = unsafe { std::slice::from_raw_parts_mut(self.arena.host(p), rb * pos) };
             f.read_exact(dst)?;
+            if let Some(c) = &mut chk {
+                c.feed(dst)?;
+            }
             stream_off += (rb * e.lmax) as u64;
         }
         let mut data = vec![0u8; len];
         f.seek(SeekFrom::Start(off))?;
         f.read_exact(&mut data)?;
+        if let Some(c) = chk {
+            c.finish(&data)?;
+        }
         self.restore_ckpt(&data)?;
         self.set_pos(pos)
     }

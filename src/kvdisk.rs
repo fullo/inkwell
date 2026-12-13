@@ -79,9 +79,19 @@ impl Engine {
         Ok(out)
     }
 
+    /// Bytes of one position of every position-indexed stream, in the order of `dump_rows`.
+    pub fn row_streams(&self) -> Vec<usize> {
+        self.slots.iter().flat_map(|s| s.rows.iter().map(|r| r.1)).collect()
+    }
+
     /// Load the first `l` rows of every stream and the checkpoint at `l`; the engine is then at position `l`.
+    /// The file is checked against this engine first, and its checksums while it is read: on an error the state
+    /// of the engine is undefined (the caller resets it).
     pub fn load_entry(&self, e: &Entry, ckpt: usize) -> Result<()> {
+        let blobs: usize = self.slots.iter().flat_map(|s| s.blobs.iter().map(|b| b.1)).sum();
+        e.check(ckpt, &self.row_streams(), blobs + self.hist_bytes, self.max_ctx)?;
         let (pos, off, len) = e.ckpts[ckpt];
+        let mut chk = e.row_check(ckpt);
         let mut f = std::fs::File::open(&e.path)?;
         let mut buf = vec![0u8; 64 << 20];
         let mut stream_off = e.rows_off;
@@ -93,6 +103,9 @@ impl Engine {
                 while done < total {
                     let n = (total - done).min(buf.len());
                     f.read_exact(&mut buf[..n])?;
+                    if let Some(c) = &mut chk {
+                        c.feed(&buf[..n])?;
+                    }
                     unsafe { result::memcpy_htod_async(ptr + done as u64, &buf[..n], self.stream.cu_stream()) }?;
                     self.stream.synchronize()?;
                     done += n;
@@ -103,6 +116,9 @@ impl Engine {
         let mut data = vec![0u8; len];
         f.seek(SeekFrom::Start(off))?;
         f.read_exact(&mut data)?;
+        if let Some(c) = chk {
+            c.finish(&data)?;
+        }
         self.restore_ckpt(&data)?;
         self.set_pos(pos)?;
         Ok(())

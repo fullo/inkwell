@@ -644,14 +644,38 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     let mut start = start;
     let t0 = Instant::now();
     let mut ckpts: Vec<gpu::kvdisk::Ckpt> = Vec::new();
-    if let (Some((ei, ci, p)), Some(dc)) = (disk_pick, &sess.disk) {
-        let tl = Instant::now();
-        eng.load_entry(&dc.entries[ei], ci)?;
-        eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
-        let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+    // a file that fails its checks or checksums is deleted and the prompt is read from the start
+    let disk_loaded = match (disk_pick, &mut sess.disk) {
+        (Some((ei, ci, p)), Some(dc)) => {
+            let tl = Instant::now();
+            match eng.load_entry(&dc.entries[ei], ci) {
+                Ok(()) => {
+                    eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
+                    let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+                    Some(p)
+                }
+                Err(e) => {
+                    let bad = dc.entries.remove(ei);
+                    eprintln!("KV from disk: {} refused ({e:#}), deleted; reading the prompt from the start", bad.path.display());
+                    let _ = std::fs::remove_file(&bad.path);
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let disk_failed = disk_pick.is_some() && disk_loaded.is_none();
+    if let Some(p) = disk_loaded {
         start = p;
         sess.cached = toks[..p].to_vec();
         ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    } else if disk_failed {
+        // the rows and the state of the engine may be half written: nothing of it is reused
+        eng.reset()?;
+        start = 0;
+        eng.set_pos(0)?;
+        sess.cached.clear();
+        sess.mem.clear();
     } else if let Some(i) = mem_pick {
         eng.restore_state(&sess.mem[i].data, start)?;
         sess.cached.truncate(start);
@@ -877,7 +901,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 let ts = Instant::now();
                 let rows = eng.dump_rows(n)?;
                 let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
-                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &rows, &ckpts)?;
+                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &eng.row_streams(), &rows, &ckpts)?;
                 drop(rows);
                 eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
                 gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
