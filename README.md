@@ -751,6 +751,7 @@ On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slower: each kernel runs alone); `profile` and `pprof` always do |
 | `INKWELL_METAL_PROF` | macOS: how the profile times the kernels: by default GPU timestamps at the start and end of each kernel's own encoder, `cb` one command buffer per kernel (before 0.7.5: adds the cost of a command buffer to every kernel) |
 | `INKWELL_METAL_ATTN_T` | macOS, M5 and later: `1` computes the prompt attention on the Metal 4 matrix units with f32 operands (`gemmt_attn_b`); off by default until measured |
+| `INKWELL_METAL_ICB` | macOS: `1` encodes the kernels of a token once (indirect command buffer) and replays them for every token, as the CUDA graph does; off by default until measured |
 | `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
 | other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
 | `INKWELL_CTX` | context of the `bench` command |
