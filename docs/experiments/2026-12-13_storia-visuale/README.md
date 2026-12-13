@@ -46,6 +46,30 @@ tool errors and every fix.
 - **Known checker error.** check.mjs reports one error that is accepted: the question label "13.1" is a new label,
   so it is not a number from the documents.
 
+## The same page written by Claude Sonnet 5.5
+
+[docs/index.sonnet.html](../../index.sonnet.html) is the Italian page written again by Claude Sonnet 5.5. It got the
+same 19 tasks, the same contract and the same checks as pi. Each piece was a Claude Code subagent with no
+`deliver` or `ask_supervisor`, and six pieces ran at a time. The master reviewed each piece the same way. The shell
+is Sonnet's own, and the page links to pi's version.
+
+- **Time.** About 75 minutes for the whole page (11:03Z-12:17Z, three groups of six pieces in parallel). pi took about
+  seven hours for the Italian page, one piece at a time on one Inkwell server.
+- **Fixes.** Five pieces went back once, all in the first group:
+  - the word "calcolato" inside `span.calc`, so it showed twice;
+  - titles repeated inside the labelled boxes;
+  - `.alt` (the llama.cpp colour) on bars that are not llama.cpp;
+  - tables too wide for a phone;
+  - bars inside narrow cards, where labels and values overlapped.
+
+  From the second group on, these five rules went into the task text, and every piece passed with no fix. The master
+  only changed cross-references to chapters of storia.md into links to the page's own sections. One of these was a
+  mistake in the task itself.
+- **Choices.** Sonnet left out the measurements with no version in section 5, and kept only those of 0.7.4. It added
+  more figures than pi, for example in the glossary.
+
+[registro-sonnet.md](registro-sonnet.md) has one line per piece.
+
 ## Files
 
 - [gen-tasks.mjs](gen-tasks.mjs) builds the Italian tasks from line ranges of the documents.

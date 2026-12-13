@@ -47,6 +47,30 @@ strumenti e ogni correzione.
 - **Errore noto del controllo.** check.mjs segnala un errore che è stato accettato: l'etichetta della domanda "13.1"
   è un'etichetta nuova, quindi non è un numero dei documenti.
 
+## La stessa pagina scritta da Claude Sonnet 5.5
+
+[docs/index.sonnet.html](../../index.sonnet.html) è la pagina italiana scritta di nuovo da Claude Sonnet 5.5. Ha avuto
+gli stessi 19 compiti, lo stesso contratto e gli stessi controlli di pi. Ogni pezzo è stato un subagente di Claude
+Code, senza `deliver` né `ask_supervisor`, e i pezzi giravano sei alla volta. Il master ha controllato ogni pezzo
+allo stesso modo. La shell è quella di Sonnet, e la pagina rimanda alla versione di pi.
+
+- **Tempo.** Circa 75 minuti per tutta la pagina (11:03Z-12:17Z, tre gruppi di sei pezzi in parallelo). pi ha
+  impiegato circa sette ore per la pagina italiana, un pezzo alla volta su un solo server Inkwell.
+- **Correzioni.** Cinque pezzi sono tornati indietro una volta, tutti nel primo gruppo:
+  - la parola "calcolato" dentro `span.calc`, che usciva due volte;
+  - titoli ripetuti dentro i riquadri con l'etichetta;
+  - `.alt` (il colore di llama.cpp) su barre che non sono llama.cpp;
+  - tabelle troppo larghe per il telefono;
+  - barre dentro schede strette, con etichette e valori sovrapposti.
+
+  Dal secondo gruppo queste cinque regole sono entrate nel testo del compito, e ogni pezzo è passato senza
+  correzioni. Il master ha solo cambiato i rimandi ai capitoli di storia.md in link alle sezioni della pagina. Uno di
+  questi era un errore del compito.
+- **Scelte.** Nella sezione 5 Sonnet ha lasciato fuori le misure senza versione e ha tenuto solo quelle della 0.7.4.
+  Ha aggiunto più figure di pi, per esempio nel glossario.
+
+[registro-sonnet.md](registro-sonnet.md) ha una riga per pezzo.
+
 ## File
 
 - [gen-tasks.mjs](gen-tasks.mjs) costruisce i compiti in italiano a partire da intervalli di righe dei documenti.

@@ -1,0 +1,20 @@
+- s02 intro (Sonnet): ok. Master: span.calc con la parola dentro (usciva due volte).
+- s01 shell (Sonnet): check ok al primo colpo, nessuna correzione.
+- s03 memoria (Sonnet): un giro (span.calc con la parola dentro, titoli doppi nei riquadri). Accettata.
+- s04 calcolo (Sonnet): un giro (titoli doppi nei riquadri, tabella lunga -> schede). Accettata.
+- s05 kv (Sonnet): un giro (span.calc doppi, .alt su barre non llama.cpp, tabella larga sul telefono -> schede). Accettata.
+- s06 ripresa (Sonnet): un giro (.alt su 'leggere da zero', span.calc, due tabelle a 5 colonne -> schede). Accettata.
+- s07 modalita (Sonnet): un giro (barre in schede strette con testi sovrapposti -> gruppi di barre a tutta larghezza). Ha omesso le misure senza versione. Accettata.
+- s10 v06b (Sonnet): ok al primo colpo, nessuna correzione.
+- s11 esperti (Sonnet): ok al primo colpo, nessuna correzione.
+- s13 agenti (Sonnet): ok al primo colpo, nessuna correzione.
+- s08 kernel (Sonnet): ok al primo colpo. Master: rimando '(capitolo 9)' -> link alla sezione 14 della pagina.
+- s09 v06 (Sonnet): ok al primo colpo. Master: rimando '(capitolo 9 della storia)' -> link alla sezione 14.
+- s12 lru (Sonnet): ok al primo colpo, nessuna correzione (ha già scritto 'sezione 8').
+- master su s03 e s11: rimandi ai capitoli di storia.md ('capitolo 9', 'capitolo 11') -> link alle sezioni 14 e 9 della pagina.
+- s16 llama-oggi (Sonnet): ok al primo colpo, nessuna correzione (h3 nei riquadri delle misure sono sottotitoli diversi dall'etichetta).
+- s14 mac (Sonnet): ok al primo colpo. Master: rimando 'sezione 12' (sbaglio del compito: il confronto con llama.cpp è la sezione 13) -> link a #llamaoggi.
+- s15 llama-storia (Sonnet): un errore atteso (numero della domanda 13.1, come per pi). Nessuna correzione.
+- s17 verifica (Sonnet): ok al primo colpo, nessuna correzione.
+- s18 glossario (Sonnet): ok al primo colpo. A differenza di pi, le figure accanto alle schede le ha messe per gruppi; tenute.
+- s19 spec (Sonnet): ok al primo colpo, nessuna correzione.
