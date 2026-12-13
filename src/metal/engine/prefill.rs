@@ -423,6 +423,17 @@ impl Engine {
             0,
             &[A::P(p.rlog), A::P(l.exp_probs_b), A::P(p.ids), A::P(p.w), A::I(c.n_expert as i32), A::I(k as i32), A::F(c.expert_w_scale)],
         )?;
+        if self.trace_on.get() {
+            // the console: how many of the chunk's (token, expert) pairs go to each expert of this visit
+            let ne = c.n_expert;
+            self.launch(
+                "route_hist_b",
+                (((t * k).div_ceil(256) as u32).clamp(1, 64), 1),
+                256,
+                0,
+                &[A::P(p.ids), A::I((t * k) as i32), A::I(ne as i32), A::P(self.tr.hist_pre + (4 * ne * slot) as u64)],
+            )?;
+        }
         self.launch(
             "moe_sort",
             (1, 1),

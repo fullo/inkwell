@@ -251,6 +251,9 @@ fn main() -> Result<()> {
     }
     #[cfg(target_os = "macos")]
     if args.get(1).map(String::as_str) == Some("metal-test") {
+        if args[2..].iter().any(|a| a == "--compile-only") {
+            return gpu::selftest::compile_only();
+        }
         let (f, _) = parse_flags(&args[2..]);
         let g = match f.get("model") {
             Some(p) => Some(&*Box::leak(Box::new(gguf::Gguf::open(&PathBuf::from(p))?))),
