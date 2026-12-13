@@ -1,6 +1,6 @@
 # How Inkwell got here: the history of the strategies
 
-*[Leggi in italiano](storia.md) · [back to the README](../README.md)*
+*[Leggi in italiano](storia.md) · [back to the README](../README.md) · [the history in pictures](https://fullo.github.io/inkwell/)*
 
 This page tells, version by version, which problem each change solved, why the idea works and what was measured. It
 is written to be studied, like the [teaching console](../README.md#teaching-console): every chapter ends with a few
