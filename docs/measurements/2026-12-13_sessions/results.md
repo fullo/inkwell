@@ -110,3 +110,26 @@ Binary 3cb65b5, sha256 `70e21a04…9fc4` (`raw-pr101/env.json`).
 - The resumes took 3.1-3.6 s, against 0.5 s in section 3: free physical memory fell to 18 MiB during A1 (peak private
   bytes of the server 17 GB), so the files were read from the disk, not from the Windows file cache.
 - The answers were empty (24 tokens, still thinking), as in sections 1-3.
+
+## 6. Second check (PR #102 at bbb96a6)
+
+Same stage and parameters as section 5 (`raw-pr102/`: `switch_named.jsonl`/`.log`, `env.json`, `sessions.json.txt`
+is the answer of `GET /v1/inkwell/sessions`, `ckpts.txt` the headers of the cache files). Binary bbb96a6, which
+saves a named session after a request only past 16,384 new tokens (ffe472c).
+
+| turn | request | tokens read from the cache | queue | log |
+|---|---|---|---|---|
+| A1, B1, C1 | 54.7 / 57.7 / 52.8 s | 0 | 0.1 / 7.5 / 6.5 s | save of the previous project after its request (7.4, 6.5 s) |
+| A2 | 13.8 s | 69,013 | 6.1 s | save of C1 after its request (5.9 s), load 4.04 s |
+| B2 … C3 | 13.2-17.0 s | the whole previous prompt of the project | 6.2-7.1 s | "session X suspended in 6.0-7.0 s", load 3.47-3.77 s |
+
+- From the second turn no save follows a request (3,000 new tokens, under 16,384), and every change of project
+  suspends the previous one: the suspend now runs, it never ran in section 5.
+- The queue is the same as in section 5 (6.1-7.5 s against 6.6-7.7 s): in this stage every request changes project,
+  so the save moved from after the previous request to before the next one, and the request waits for it. Requests
+  of the same project in a row no longer wait for a save (not measured here: this stage alternates the projects).
+- Free physical memory fell to 8.3 MB during A1 (peak private bytes of the server 17.0-18.0 GB), then 0.54-2.45 GB.
+- Files: 8 for 3 projects, 14.2 GB. Each save wrote only its own checkpoints (before the last message, end of the
+  prompt; 255,492,096 bytes each), so no newer file contained an older one whole and the rule of bbb96a6 never removed
+  one. Changed after this check (a4d5149): a new file of a session replaces the older ones it continues and carries over
+  only the checkpoints a client asked for (`cache_control`).
