@@ -748,7 +748,8 @@ On macOS also `metal-test`, `metal-gen`, `metal-prefill` and `metal-ppl` ([macOS
 | `INKWELL_METAL_PT` | macOS: prompt chunk, 16 to 2,048 tokens (default: the largest of 2,048, 1,024 and 512 that fits next to the context, leaving 1 GiB) |
 | `INKWELL_METAL_GEMV_R`, `INKWELL_METAL_GEMV_TG` | macOS: rows of a matrix-vector product per simdgroup (1, 2 or 4; default 2) and the threadgroups it aims at (default 512); `1` and `256` are the v0.7.2 kernels |
 | `INKWELL_METAL_FLUSH` | macOS: when a token's work is sent to the GPU while it is still being encoded: default after the second layer, `1` after every layer, `0` only at the end (v0.7.2) |
-| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slow: every kernel is waited for) |
+| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` and `metal-prefill` time every kernel (slower: each kernel runs alone); `profile` and `pprof` always do |
+| `INKWELL_METAL_PROF` | macOS: how the profile times the kernels: by default GPU timestamps at the start and end of each kernel's own encoder, `cb` one command buffer per kernel (before 0.7.5: adds the cost of a command buffer to every kernel) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` turns on the matrix-vector product for short matrices (about 2% faster writing, one-token perplexity 3.8872 instead of 3.8796) |
 | other `INKWELL_METAL_*` variables in `src/metal/` | macOS: older code paths, kept for comparisons and checks |
 | `INKWELL_CTX` | context of the `bench` command |

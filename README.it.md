@@ -770,7 +770,8 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_METAL_PT` | macOS: blocco di prompt, da 16 a 2.048 token (se non indicato: il più grande tra 2.048, 1.024 e 512 che entra accanto al contesto, lasciando 1 GiB) |
 | `INKWELL_METAL_GEMV_R`, `INKWELL_METAL_GEMV_TG` | macOS: righe di un prodotto matrice-vettore per simdgroup (1, 2 o 4; 2 se non indicato) e i threadgroup a cui punta (512 se non indicato); `1` e `256` sono i kernel della v0.7.2 |
 | `INKWELL_METAL_FLUSH` | macOS: quando il lavoro di un token parte verso la GPU mentre lo si sta ancora preparando: se non indicato dopo il secondo strato, `1` dopo ogni strato, `0` solo alla fine (v0.7.2) |
-| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (lento: si aspetta ogni kernel) |
+| `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (più lento: ogni kernel gira da solo); `profile` e `pprof` lo fanno sempre |
+| `INKWELL_METAL_PROF` | macOS: come il profilo misura i kernel: se non indicato con i timestamp della GPU all'inizio e alla fine di un encoder per kernel, `cb` un command buffer per kernel (prima della 0.7.5: aggiunge a ogni kernel il costo di un command buffer) |
 | `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
 | altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
 | `INKWELL_CTX` | contesto del comando `bench` |
