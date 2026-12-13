@@ -720,6 +720,7 @@ Options of `serve`:
 | `--kv-cache-dir` | `kvcache` | directory of the disk KV cache |
 | `--kv-cache-gb` | `40` | disk space of the cache (least recently used files go first); `0` disables it |
 | `--kv-cache-min` | `8192` | prompts shorter than this are not saved |
+| `--sessions-keep` | `3` | named sessions used last whose files the cache keeps before the others: when it is full, anonymous files go first, then the other sessions, least recently used first; pinned sessions never |
 | `--profile` | `inkwell-profile.json` | measured profile served to harnesses (see [For harness authors](#for-harness-authors)) |
 
 Options of `chat` and `gen`: `--model`, `--ctx` (default 32768), `--kv` (default `mix`), `--temp` (default 1.0;
@@ -775,6 +776,10 @@ ask for it the first time the API answers 401 and keep it in the browser.
 | `POST /api/chat`, `POST /api/generate` | Ollama: NDJSON streaming, `think`, `tools`, `options.temperature / top_p / seed / num_predict / stop` |
 | `GET /api/tags`, `POST /api/show`, `GET /api/ps`, `GET /api/version` | Ollama metadata |
 | `GET /v1/inkwell/profile` | measured profile and live state for harnesses |
+| `GET /v1/inkwell/sessions` | named sessions of the disk cache: files, bytes, tokens, last use, pinned, kept, in VRAM |
+| `POST /v1/inkwell/sessions/{name}/suspend` | save that session now, if it is the one in VRAM (for example before closing the client) |
+| `POST /v1/inkwell/sessions/{name}/pin` | `{"pinned": true}` keeps its files whatever the eviction; `false` releases them |
+| `DELETE /v1/inkwell/sessions/{name}` | delete the files of that session |
 | `GET /console` | the [teaching console](#teaching-console) |
 | `GET /v1/inkwell/telemetry?since=N` | everything the console draws, as JSON; tokens newer than `N` only |
 | `POST /v1/inkwell/console` | `{"mode": "cumulative" \| "token", "delay_ms": 400, "reset": true}` |
