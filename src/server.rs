@@ -644,14 +644,38 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     let mut start = start;
     let t0 = Instant::now();
     let mut ckpts: Vec<gpu::kvdisk::Ckpt> = Vec::new();
-    if let (Some((ei, ci, p)), Some(dc)) = (disk_pick, &sess.disk) {
-        let tl = Instant::now();
-        eng.load_entry(&dc.entries[ei], ci)?;
-        eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
-        let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+    // a file that fails its checks or checksums is deleted and the prompt is read from the start
+    let disk_loaded = match (disk_pick, &mut sess.disk) {
+        (Some((ei, ci, p)), Some(dc)) => {
+            let tl = Instant::now();
+            match eng.load_entry(&dc.entries[ei], ci) {
+                Ok(()) => {
+                    eprintln!("KV from disk: {p} tokens in {:.2}s ({})", tl.elapsed().as_secs_f64(), dc.entries[ei].path.display());
+                    let _ = std::fs::File::open(&dc.entries[ei].path); // touch for the LRU (access time)
+                    Some(p)
+                }
+                Err(e) => {
+                    let bad = dc.entries.remove(ei);
+                    eprintln!("KV from disk: {} refused ({e:#}), deleted; reading the prompt from the start", bad.path.display());
+                    let _ = std::fs::remove_file(&bad.path);
+                    None
+                }
+            }
+        }
+        _ => None,
+    };
+    let disk_failed = disk_pick.is_some() && disk_loaded.is_none();
+    if let Some(p) = disk_loaded {
         start = p;
         sess.cached = toks[..p].to_vec();
         ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()? });
+    } else if disk_failed {
+        // the rows and the state of the engine may be half written: nothing of it is reused
+        eng.reset()?;
+        start = 0;
+        eng.set_pos(0)?;
+        sess.cached.clear();
+        sess.mem.clear();
     } else if let Some(i) = mem_pick {
         eng.restore_state(&sess.mem[i].data, start)?;
         sess.cached.truncate(start);
@@ -877,7 +901,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
                 let ts = Instant::now();
                 let rows = eng.dump_rows(n)?;
                 let path = dc.dir.join(format!("{:016x}-{n}.inkv", toks.iter().fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3))));
-                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &rows, &ckpts)?;
+                gpu::kvdisk::write_file(&path, &dc.sig, &toks, n, &eng.row_streams(), &rows, &ckpts)?;
                 drop(rows);
                 eprintln!("KV saved to disk: {n} tokens, {} checkpoints, {:.1}s", ckpts.len(), ts.elapsed().as_secs_f64());
                 gpu::kvdisk::evict(&dc.dir, dc.max_bytes);
@@ -1068,6 +1092,7 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<(std::path::PathBuf, u64
         let _ = std::fs::create_dir_all(&dir);
         let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
         let sig = eng.kv_signature(&model_id);
+        gpu::kvdisk::evict(&dir, max_bytes); // also the .tmp files a killed server left
         let entries = gpu::kvdisk::scan(&dir, &sig);
         eprintln!("disk KV cache: {} ({} usable files)", dir.display(), entries.len());
         DiskCache { dir, max_bytes, min_tokens, sig, entries }
@@ -1187,10 +1212,16 @@ fn header(k: &str, v: &str) -> tiny_http::Header {
     tiny_http::Header::from_bytes(k.as_bytes(), v.as_bytes()).unwrap()
 }
 
-fn cors(mut r: tiny_http::Response<impl Read>) -> tiny_http::Response<impl Read> {
-    r.add_header(header("Access-Control-Allow-Origin", "*"));
-    r.add_header(header("Access-Control-Allow-Headers", "*"));
-    r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+/// CORS headers for an Origin that `Access` already allowed (none without an Origin: same machine, not a browser).
+const CORS_HEADERS: &str = "Authorization, Content-Type, x-api-key, anthropic-version, anthropic-beta";
+
+fn cors(mut r: tiny_http::Response<impl Read>, origin: Option<&str>) -> tiny_http::Response<impl Read> {
+    if let Some(o) = origin {
+        r.add_header(header("Access-Control-Allow-Origin", o));
+        r.add_header(header("Vary", "Origin"));
+        r.add_header(header("Access-Control-Allow-Headers", CORS_HEADERS));
+        r.add_header(header("Access-Control-Allow-Methods", "GET, POST, OPTIONS"));
+    }
     r
 }
 
@@ -1241,6 +1272,8 @@ struct Ctx {
     status: Arc<Mutex<Value>>,
     /// measured profile of this machine (benchmarks), from the --profile file
     profile: Value,
+    /// who may send requests (key, Host, Origin, body size)
+    access: crate::access::Access,
 }
 
 /// Guidance for agent harnesses, served with the profile.
@@ -1996,12 +2029,75 @@ fn model_info(g: &Gguf) -> Value {
     })
 }
 
-fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
+/// The value of a request header.
+fn req_header(req: &tiny_http::Request, k: &str) -> Option<String> {
+    req.headers().iter().find(|h| h.field.as_str().as_str().eq_ignore_ascii_case(k)).map(|h| h.value.as_str().to_string())
+}
+
+/// One of the MAX_OPEN places for the requests that are being answered; dropped, it is free again.
+struct Open(Arc<std::sync::atomic::AtomicUsize>);
+impl Drop for Open {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// `slot`: the place this request holds among the open ones. A request that is refused gives it back before it is
+/// answered: tiny_http reads the body the client declared when the request is dropped, at the pace of the client,
+/// and a client that was refused must not keep a place for that time.
+fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
     let method = req.method().clone();
     let url = req.url().split('?').next().unwrap_or("").to_string();
     let query = req.url().split_once('?').map(|(_, q)| q.to_string()).unwrap_or_default();
+    let origin = req_header(&req, "Origin");
+    {
+        use crate::access::Verdict;
+        use tiny_http::Method::{Get, Options};
+        let public = matches!(method, Options)
+            || (matches!(method, Get) && matches!(url.as_str(), "/" | "/index.html" | "/console" | "/console.html"));
+        // a request forwarded by a proxy or a tunnel on this machine is not a local one
+        let peer_loopback = req.remote_addr().is_some_and(|a| a.ip().is_loopback())
+            && !crate::access::forwarded(req.headers().iter().map(|h| h.field.as_str().as_str()));
+        let verdict = ctx.access.check(
+            public,
+            peer_loopback,
+            req_header(&req, "Host").as_deref(),
+            origin.as_deref(),
+            req_header(&req, "Authorization").as_deref(),
+            req_header(&req, "x-api-key").as_deref(),
+        );
+        let refuse = |req: tiny_http::Request, slot: Open, code: u16, msg: &str, origin: Option<&str>| {
+            let mut r = json_response(code, &json!({"error": {"message": msg, "type": "invalid_request_error"}}));
+            if code == 401 {
+                r.add_header(header("WWW-Authenticate", "Bearer"));
+            }
+            drop(slot);
+            let _ = req.respond(cors(r, origin));
+        };
+        match verdict {
+            Verdict::Allow => {}
+            // a refused Origin gets no CORS header: the page cannot even read why
+            Verdict::Forbidden(why) => return refuse(req, slot, 403, why, None),
+            Verdict::Unauthorized => {
+                return refuse(req, slot, 401, "API key required: send 'Authorization: Bearer KEY' or 'x-api-key: KEY'", origin.as_deref());
+            }
+        }
+        if req.body_length().is_some_and(|n| n > ctx.access.max_body) {
+            return refuse(req, slot, 413, "request body too large (see --max-body-mb)", origin.as_deref());
+        }
+        // the pages and the preflight are answered without key: no body is read for them
+        if public && (req.body_length().is_some_and(|n| n > 0) || req_header(&req, "Transfer-Encoding").is_some()) {
+            return refuse(req, slot, 400, "this request takes no body", origin.as_deref());
+        }
+    }
     let mut raw = Vec::new();
-    let _ = req.as_reader().read_to_end(&mut raw);
+    let _ = req.as_reader().take(ctx.access.max_body as u64 + 1).read_to_end(&mut raw);
+    if raw.len() > ctx.access.max_body {
+        drop(slot);
+        let r = json_response(413, &json!({"error": {"message": "request body too large (see --max-body-mb)", "type": "invalid_request_error"}}));
+        let _ = req.respond(cors(r, origin.as_deref()));
+        return;
+    }
     let body = String::from_utf8_lossy(&raw).into_owned();
     let parse = || serde_json::from_str::<Value>(if body.trim().is_empty() { "{}" } else { &body });
     use tiny_http::Method::*;
@@ -2106,10 +2202,10 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
         h.field.equiv("Content-Type") && matches!(h.value.as_str(), "text/event-stream" | "application/x-ndjson")
     });
     if streaming {
-        stream_response(req, r);
+        stream_response(req, r, origin.as_deref());
         return;
     }
-    let _ = req.respond(cors(r));
+    let _ = req.respond(cors(r, origin.as_deref()));
 }
 
 /// A streamed answer (SSE or NDJSON), every event sent the moment it is produced. tiny_http's own chunked writer
@@ -2117,14 +2213,18 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request) {
 /// its end (an Anthropic stream with hidden reasoning: nothing for the whole reasoning, then everything at once).
 /// Here the chunks are written by hand, one per event, each followed by a flush; the terminating chunk keeps the
 /// connection usable for the next request.
-fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read + Send>>) {
+fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read + Send>>, origin: Option<&str>) {
     use std::io::Write;
     let code = r.status_code().0;
     let mut head = format!("HTTP/1.1 {code} OK\r\n");
     for h in r.headers() {
         head += &format!("{}: {}\r\n", h.field, h.value);
     }
-    head += "Access-Control-Allow-Origin: *\r\nAccess-Control-Allow-Headers: *\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n";
+    if let Some(o) = origin {
+        head += &format!(
+            "Access-Control-Allow-Origin: {o}\r\nVary: Origin\r\nAccess-Control-Allow-Headers: {CORS_HEADERS}\r\nAccess-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
+        );
+    }
     head += "Transfer-Encoding: chunked\r\n\r\n";
     let mut reader = r.into_reader();
     let mut w = req.into_writer();
@@ -2150,6 +2250,33 @@ fn stream_response(req: tiny_http::Request, r: tiny_http::Response<Box<dyn Read 
     let _ = w.write_all(b"0\r\n\r\n").and_then(|_| w.flush());
 }
 
+/// The accept loop: one thread per request, at most MAX_OPEN open at once (the others get a 503).
+fn accept_loop(server: &tiny_http::Server, ctx: Arc<Ctx>, g: &'static Gguf) {
+    // every request holds a thread until it is answered (most of them wait for the GPU): at most MAX_OPEN at once
+    let open = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    for req in server.incoming_requests() {
+        if open.fetch_add(1, Ordering::SeqCst) >= crate::access::MAX_OPEN {
+            open.fetch_sub(1, Ordering::SeqCst);
+            let mut r = json_response(503, &json!({"error": {"message": "too many open requests, retry later", "type": "server_busy"}}));
+            r.add_header(header("Retry-After", "5"));
+            // a request with a body is answered in a thread of its own: tiny_http reads the declared body when the
+            // request is dropped, and a client that never sends it would stop this loop
+            if req.body_length().is_some_and(|n| n > 0) || req_header(&req, "Transfer-Encoding").is_some() {
+                let _ = std::thread::Builder::new().spawn(move || {
+                    let _ = req.respond(r);
+                });
+            } else {
+                let _ = req.respond(r);
+            }
+            continue;
+        }
+        let ctx = ctx.clone();
+        let slot = Open(open.clone());
+        std::thread::spawn(move || handle(&ctx, g, req, slot));
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
 pub fn serve(
     models: Models,
     host: &str,
@@ -2159,6 +2286,7 @@ pub fn serve(
     profile_path: std::path::PathBuf,
     max_tokens_default: usize,
     loop_guard: Option<LoopConfig>,
+    access: crate::access::Access,
 ) -> Result<()> {
     let (jtx, jrx) = channel::<Job>();
     let (rtx, rrx) = channel();
@@ -2193,12 +2321,15 @@ pub fn serve(
         loop_guard,
         status,
         profile,
+        access,
     });
-    eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api)");
-    for req in server.incoming_requests() {
-        let ctx = ctx.clone();
-        std::thread::spawn(move || handle(&ctx, g, req));
-    }
+    let auth = match (ctx.access.has_key(), ctx.access.local_is_open()) {
+        (false, _) => "",
+        (true, false) => ", API key required",
+        (true, true) => ", API key required from other machines",
+    };
+    eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api{auth})");
+    accept_loop(&server, ctx, g);
     Ok(())
 }
 
@@ -2237,7 +2368,7 @@ mod tests {
                 let reader = ChanReader { rx, buf: Vec::new(), pos: 0, cancel: Arc::new(AtomicBool::new(false)) };
                 let hs = vec![header("Content-Type", "text/event-stream")];
                 let r = tiny_http::Response::new(200.into(), hs, Box::new(reader) as Box<dyn Read + Send>, None, None);
-                stream_response(req, r);
+                stream_response(req, r, None);
             }
         });
         let mut sock = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
@@ -2374,5 +2505,375 @@ mod tests {
         // an argument already inside wins over the one next to it
         let (_, args, _) = parse_tool_json("bash", br#"{"name":"bash","args":{"command":"ls","timeout":5},"timeout":60}"#).unwrap();
         assert_eq!(args, json!({"command": "ls", "timeout": 5}));
+    }
+}
+
+/// Adversarial tests of the access rules through the real accept loop and the real `handle` (issue #81, PR #90):
+/// a tiny_http server on a loopback port, raw bytes on a socket. No model is loaded: only routes below the model
+/// layer are called. The peer is always a loopback one here; the rules for other peers are in `access::tests`.
+#[cfg(test)]
+mod access_flow {
+    use super::*;
+    use crate::access::Access;
+    use std::io::Write;
+    use std::net::TcpStream;
+    use std::time::Duration;
+
+    const KEY: &str = "0123456789abcdef0123";
+
+    fn start(access: Access) -> u16 {
+        let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
+        let port = server.server_addr().to_ip().unwrap().port();
+        let mmap = memmap2::MmapOptions::new().len(4096).map_anon().unwrap().make_read_only().unwrap();
+        let g: &'static Gguf = Box::leak(Box::new(Gguf { mmap, version: 3, kv: Default::default(), tensors: Default::default(), data_offset: 0 }));
+        let (jtx, jrx) = channel::<Job>();
+        std::mem::forget(jrx);
+        let ctx = Arc::new(Ctx {
+            jobs: Mutex::new(jtx),
+            default_effort: 0.5,
+            max_ctx: 1024,
+            contexts: ModelContexts { auto: 1024, fast: 1024, precise: 1024, ultra: 1024 },
+            max_tokens_default: 16,
+            loop_guard: None,
+            status: Arc::new(Mutex::new(json!({}))),
+            profile: Value::Null,
+            access,
+        });
+        std::thread::spawn(move || accept_loop(&server, ctx, g));
+        port
+    }
+
+    fn local() -> u16 {
+        start(Access::new("127.0.0.1", None, None, None, 1 << 20).unwrap())
+    }
+
+    fn connect(port: u16, wait: Duration) -> TcpStream {
+        let s = TcpStream::connect(("127.0.0.1", port)).unwrap();
+        s.set_read_timeout(Some(wait)).unwrap();
+        s
+    }
+
+    /// Everything the server answers within `wait` (or until it closes); empty when it says nothing.
+    fn read_all(s: &mut TcpStream) -> String {
+        let mut out = Vec::new();
+        let mut buf = [0u8; 8192];
+        loop {
+            match s.read(&mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(n) => out.extend_from_slice(&buf[..n]),
+            }
+        }
+        String::from_utf8_lossy(&out).into_owned()
+    }
+
+    fn send(port: u16, raw: &str) -> String {
+        let mut s = connect(port, Duration::from_secs(3));
+        s.write_all(raw.as_bytes()).unwrap();
+        read_all(&mut s)
+    }
+
+    fn status(resp: &str) -> u16 {
+        resp.split(' ').nth(1).and_then(|c| c.parse().ok()).unwrap_or(0)
+    }
+
+    fn get(port: u16, path: &str, headers: &str) -> String {
+        send(port, &format!("GET {path} HTTP/1.1\r\n{headers}Connection: close\r\n\r\n"))
+    }
+
+    fn post(port: u16, path: &str, headers: &str, body: &str) -> String {
+        send(port, &format!("POST {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+    }
+
+    // ---- DNS rebinding: the Host of a request without key ----
+
+    #[test]
+    fn host_header_variants_through_the_socket() {
+        let p = local();
+        for h in ["127.0.0.1:8085", "localhost:8085", "LOCALHOST:8085", "[::1]:8085", "127.0.0.1", "192.168.68.23:8085"] {
+            assert_eq!(status(&get(p, "/v1/models", &format!("Host: {h}\r\n"))), 200, "{h}");
+        }
+        // names (a rebinding page sends its own), numeric spellings that only a resolver turns into an address,
+        // userinfo, an empty Host
+        for h in ["evil.example:8085", "evil.example", "localhost.:8085", "localhost.evil.example", "127.0.0.1.evil.example:8085",
+            "2130706433", "0x7f000001:8085", "0x7f.1", "017700000001", "evil@127.0.0.1:8085", "user:pw@127.0.0.1:8085", "", "localhost@evil.example"]
+        {
+            assert_eq!(status(&get(p, "/v1/models", &format!("Host: {h}\r\n"))), 403, "{h}");
+        }
+        // no Host at all (HTTP/1.0 allows it): refused
+        assert_eq!(status(&send(p, "GET /v1/models HTTP/1.0\r\n\r\n")), 403);
+        // the pages hold no data and are served whatever the Host is
+        assert_eq!(status(&get(p, "/", "Host: evil.example\r\n")), 200);
+        assert_eq!(status(&get(p, "/console", "Host: evil.example\r\n")), 200);
+    }
+
+    /// Two Host headers: the first one decides. A browser sends one, so a rebinding page cannot use this.
+    #[test]
+    fn duplicate_host_headers_the_first_decides() {
+        let p = local();
+        assert_eq!(status(&get(p, "/v1/models", "Host: evil.example\r\nHost: 127.0.0.1\r\n")), 403);
+        assert_eq!(status(&get(p, "/v1/models", "Host: 127.0.0.1\r\nHost: evil.example\r\n")), 200);
+    }
+
+    // ---- pages of other sites ----
+
+    #[test]
+    fn cross_origin_simple_post_is_refused_and_gets_no_cors_header() {
+        let p = local();
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        // what a form or a no-cors fetch can send without a preflight: text/plain and an Origin
+        for origin in ["https://evil.example", "http://evil.example", "null", "http://127.0.0.1:9999", "http://localhost:3000", &format!("https://127.0.0.1:{p}"),
+            &format!("http://127.0.0.1:{p}.evil.example"), ""]
+        {
+            let r = post(p, "/v1/inkwell/console", &format!("{host}Origin: {origin}\r\nContent-Type: text/plain\r\n"), "{\"mode\":\"token\"}");
+            assert_eq!(status(&r), 403, "{origin}: {r}");
+            assert!(!r.to_ascii_lowercase().contains("access-control-allow-origin"), "{origin}: {r}");
+        }
+        // its preflight too
+        let r = send(p, &format!("OPTIONS /v1/chat/completions HTTP/1.1\r\n{host}Origin: https://evil.example\r\nAccess-Control-Request-Method: POST\r\nConnection: close\r\n\r\n"));
+        assert_eq!(status(&r), 403);
+        assert!(!r.to_ascii_lowercase().contains("access-control-allow-origin"));
+    }
+
+    #[test]
+    fn the_pages_of_the_server_keep_working_without_key_on_loopback() {
+        let p = local();
+        for name in ["127.0.0.1", "localhost"] {
+            let host = format!("Host: {name}:{p}\r\n");
+            assert_eq!(status(&get(p, "/", &host)), 200);
+            // what fetch() of gui.html and console.html sends: same origin, JSON
+            let origin = format!("http://{name}:{p}");
+            let r = post(p, "/v1/inkwell/console", &format!("{host}Origin: {origin}\r\nContent-Type: application/json\r\n"), "{}");
+            assert_eq!(status(&r), 200, "{r}");
+            assert!(r.contains(&format!("Access-Control-Allow-Origin: {origin}")), "{r}");
+            assert!(!r.contains("Access-Control-Allow-Origin: *"));
+            // the console polls with a GET (browsers send no Origin on a same-origin GET)
+            assert_eq!(status(&get(p, "/v1/inkwell/telemetry?since=0", &host)), 200);
+        }
+    }
+
+    #[test]
+    fn a_listed_origin_gets_its_own_name_back_also_on_the_preflight() {
+        let p = start(Access::new("127.0.0.1", None, Some("http://localhost:3000/"), None, 1 << 20).unwrap());
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        let r = send(p, &format!("OPTIONS /v1/chat/completions HTTP/1.1\r\n{host}Origin: http://localhost:3000\r\nAccess-Control-Request-Method: POST\r\nAccess-Control-Request-Headers: authorization,content-type\r\nConnection: close\r\n\r\n"));
+        assert_eq!(status(&r), 200, "{r}");
+        assert!(r.contains("Access-Control-Allow-Origin: http://localhost:3000"), "{r}");
+        assert!(r.contains("Authorization, Content-Type, x-api-key"), "{r}");
+        let r = get(p, "/v1/models", &format!("{host}Origin: http://localhost:3000\r\n"));
+        assert_eq!(status(&r), 200);
+        assert!(r.contains("Vary: Origin"));
+        assert_eq!(status(&get(p, "/v1/models", &format!("{host}Origin: http://localhost:3001\r\n"))), 403);
+    }
+
+    // ---- the key through the socket (loopback peer, so the key is what lets a foreign Host through) ----
+
+    #[test]
+    fn key_headers_through_the_socket() {
+        let p = start(Access::new("0.0.0.0", Some(KEY.into()), None, None, 1 << 20).unwrap());
+        let bad = "Host: evil.example\r\n";
+        for good in [format!("Authorization: Bearer {KEY}"), format!("authorization: bearer {KEY}"), format!("Authorization:   Bearer   {KEY}  "), format!("x-api-key: {KEY}"), format!("X-Api-Key: {KEY}")] {
+            assert_eq!(status(&get(p, "/v1/models", &format!("{bad}{good}\r\n"))), 200, "{good}");
+        }
+        for wrong in [
+            format!("Authorization: Bearer {KEY}x"),
+            format!("Authorization: Bearer {}", &KEY[..KEY.len() - 1]),
+            format!("Authorization: Bearer x{KEY}"),
+            format!("Authorization: Basic {KEY}"),
+            format!("Authorization: {KEY}"),
+            format!("Authorization: Bearer{KEY}"),
+            "Authorization: Bearer ".to_string(),
+            "Authorization: Bearer".to_string(),
+            "x-api-key: ".to_string(),
+            format!("x-api-key: {KEY},{KEY}"),
+            format!("x-api-key: Bearer {KEY}"),
+            format!("Cookie: key={KEY}"),
+        ] {
+            assert_ne!(status(&get(p, "/v1/models", &format!("{bad}{wrong}\r\n"))), 200, "{wrong}");
+        }
+        // a key in the query string is not a key
+        assert_ne!(status(&get(p, &format!("/v1/models?api_key={KEY}&key={KEY}"), bad)), 200);
+        // a good key does not open the door to the page of another site
+        assert_eq!(status(&get(p, "/v1/models", &format!("Host: 127.0.0.1:{p}\r\nOrigin: https://evil.example\r\nAuthorization: Bearer {KEY}\r\n"))), 403);
+    }
+
+    /// What a reverse proxy or a tunnel on this machine sends: a loopback peer, an address or localhost as Host.
+    /// With a key the request needs it; with a forwarding header it is not a local request even without key.
+    #[test]
+    fn requests_through_a_proxy_on_this_machine() {
+        let p = start(Access::new("0.0.0.0", Some(KEY.into()), None, None, 1 << 20).unwrap());
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        let r = get(p, "/v1/models", &host);
+        assert_eq!(status(&r), 401, "{r}");
+        assert!(r.contains("WWW-Authenticate: Bearer"));
+        assert_eq!(status(&get(p, "/v1/models", &format!("{host}Authorization: Bearer {KEY}\r\n"))), 200);
+        // the page is served, its fetch gets the 401 that makes it ask for the key, and works with it
+        assert_eq!(status(&get(p, "/", &host)), 200);
+        let page = format!("{host}Origin: http://127.0.0.1:{p}\r\nContent-Type: application/json\r\n");
+        assert_eq!(status(&post(p, "/v1/inkwell/console", &page, "{}")), 401);
+        assert_eq!(status(&post(p, "/v1/inkwell/console", &format!("{page}Authorization: Bearer {KEY}\r\n"), "{}")), 200);
+        // --local-no-key: the programs of this machine need no key, a forwarded request does
+        let p = start(Access::new("0.0.0.0", Some(KEY.into()), None, None, 1 << 20).unwrap().local_no_key(true));
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        assert_eq!(status(&get(p, "/v1/models", &host)), 200);
+        for h in ["X-Forwarded-For: 203.0.113.7", "x-forwarded-proto: https", "Forwarded: for=203.0.113.7", "Via: 1.1 proxy", "CF-Connecting-IP: 203.0.113.7", "X-Real-IP: 203.0.113.7"] {
+            assert_eq!(status(&get(p, "/v1/models", &format!("{host}{h}\r\n"))), 401, "{h}");
+            assert_eq!(status(&get(p, "/v1/models", &format!("{host}{h}\r\nx-api-key: {KEY}\r\n"))), 200, "{h}");
+        }
+        // a server without key refuses what was forwarded to it (there is no key to ask for: 401 all the same)
+        let p = local();
+        assert_eq!(status(&get(p, "/v1/models", &format!("Host: 127.0.0.1:{p}\r\nX-Forwarded-For: 203.0.113.7\r\n"))), 401);
+        assert_eq!(status(&get(p, "/v1/models", &format!("Host: 127.0.0.1:{p}\r\n"))), 200);
+    }
+
+    /// The preflight and the pages take no body.
+    #[test]
+    fn public_requests_take_no_body() {
+        let p = local();
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        assert_eq!(status(&send(p, &format!("OPTIONS /v1/models HTTP/1.1\r\n{host}Content-Length: 2\r\nConnection: close\r\n\r\n{{}}"))), 400);
+        assert_eq!(status(&send(p, &format!("GET / HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n2\r\n{{}}\r\n0\r\n\r\n"))), 400);
+        assert_eq!(status(&send(p, &format!("OPTIONS /v1/models HTTP/1.1\r\n{host}Content-Length: 0\r\nConnection: close\r\n\r\n"))), 200);
+    }
+
+    // ---- body limits ----
+
+    #[test]
+    fn body_over_the_limit_is_refused() {
+        let p = start(Access::new("127.0.0.1", None, None, None, 4096).unwrap());
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        // exactly the limit passes (and is not JSON: 400 from the route), one byte more does not
+        assert_eq!(status(&post(p, "/v1/inkwell/console", &host, &"x".repeat(4096))), 400);
+        assert_eq!(status(&post(p, "/v1/inkwell/console", &host, &"x".repeat(4097))), 413);
+        // chunked (no Content-Length to check): the capped read stops it
+        let mut req = format!("POST /v1/inkwell/console HTTP/1.1\r\n{host}Transfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
+        for _ in 0..8 {
+            req += &format!("400\r\n{}\r\n", "x".repeat(1024));
+        }
+        req += "0\r\n\r\n";
+        assert_eq!(status(&send(p, &req)), 413);
+        // a Content-Length together with chunked: tiny_http ignores the length, the cap still holds
+        let req = req.replace("Transfer-Encoding", "Content-Length: 5\r\nTransfer-Encoding");
+        assert_eq!(status(&send(p, &req)), 413);
+        // Expect: 100-continue with a declared length over the limit: the final answer comes without the body
+        let mut s = connect(p, Duration::from_secs(3));
+        s.write_all(format!("POST /v1/inkwell/console HTTP/1.1\r\n{host}Content-Length: 100000\r\nExpect: 100-continue\r\nConnection: close\r\n\r\n").as_bytes()).unwrap();
+        let r = read_all(&mut s);
+        assert_eq!(status(&r), 413, "{r}");
+    }
+
+    /// A Content-Length smaller than what is sent: the rest is not read as a body (it is taken as the next
+    /// request, which here is not one: 400 from tiny_http, or nothing).
+    #[test]
+    fn content_length_shorter_than_the_body() {
+        let p = local();
+        let host = format!("Host: 127.0.0.1:{p}\r\n");
+        let r = send(p, &format!("POST /v1/inkwell/console HTTP/1.1\r\n{host}Content-Length: 2\r\n\r\n{{}}{{\"delay_ms\": 999}}\r\n\r\n"));
+        assert_eq!(status(&r), 200, "{r}");
+        assert_eq!(r.matches("HTTP/1.1 200").count(), 1, "{r}");
+    }
+
+    // ---- availability ----
+
+    /// tiny_http 0.12 reads the request line and the headers with no limit of size or time, in a thread of its
+    /// own per connection, before Inkwell sees anything: the cap of 64 open requests does not count these.
+    /// This test documents it (it is not fixable in handle()): 200 idle connections with half a request are all
+    /// kept, and the server still answers.
+    #[test]
+    fn half_open_requests_are_not_counted_by_the_cap() {
+        let p = local();
+        let mut held = Vec::new();
+        for _ in 0..200 {
+            let mut s = connect(p, Duration::from_millis(300));
+            s.write_all(b"GET /v1/models HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Slow: ").unwrap();
+            held.push(s);
+        }
+        assert_eq!(status(&get(p, "/health", "Host: 127.0.0.1\r\n")), 200);
+        // none of them was closed or answered by the server
+        let mut b = [0u8; 16];
+        for s in held.iter() {
+            s.set_read_timeout(Some(Duration::from_millis(5))).unwrap();
+        }
+        let closed = held.iter_mut().filter_map(|s| s.read(&mut b).ok()).count();
+        assert_eq!(closed, 0, "the server closed or answered {closed} half-open connections");
+    }
+
+    /// The same for the size: a header of 8 MB is accepted (tiny_http has no limit; --max-body-mb is about bodies).
+    #[test]
+    fn a_header_of_8_mb_is_accepted() {
+        let p = start(Access::new("127.0.0.1", None, None, None, 4096).unwrap());
+        let mut s = connect(p, Duration::from_secs(10));
+        s.write_all(b"GET /health HTTP/1.1\r\nHost: 127.0.0.1\r\nX-Big: ").unwrap();
+        let chunk = vec![b'a'; 1 << 20];
+        for _ in 0..8 {
+            s.write_all(&chunk).unwrap();
+        }
+        s.write_all(b"\r\nConnection: close\r\n\r\n").unwrap();
+        assert_eq!(status(&read_all(&mut s)), 200);
+    }
+
+    /// 64 clients that are refused (here: a foreign Host; from the network: no key) and declare a body they never
+    /// send must not take the server away from the others.
+    #[test]
+    fn refused_requests_with_a_body_never_sent_do_not_block_the_server() {
+        let p = local();
+        let mut held = Vec::new();
+        // more than the places, and not in a burst: tiny_http hands connections of a burst over late (task_pool.rs)
+        for _ in 0..crate::access::MAX_OPEN + 16 {
+            std::thread::sleep(Duration::from_millis(2));
+            let mut s = connect(p, Duration::from_secs(2));
+            s.write_all(b"POST /v1/chat/completions HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2000\r\n\r\n").unwrap();
+            held.push(s);
+        }
+        // they got their 403 at once (not all of them are asked: tiny_http hands some connections over late)
+        let mut b = [0u8; 12];
+        assert!(held[0].read(&mut b).is_ok_and(|n| n > 0));
+        std::thread::sleep(Duration::from_millis(300));
+        let r = get(p, "/health", "Host: 127.0.0.1\r\n");
+        assert_eq!(status(&r), 200, "answer of the server to an honest client: {r:?}");
+    }
+
+    /// The same with the preflight, which needs no key: a body it never sends.
+    #[test]
+    fn public_requests_with_a_slow_body_do_not_hold_the_slots() {
+        let p = local();
+        let mut held = Vec::new();
+        // more than the places, and not in a burst: tiny_http hands connections of a burst over late (task_pool.rs)
+        for _ in 0..crate::access::MAX_OPEN + 16 {
+            std::thread::sleep(Duration::from_millis(2));
+            let mut s = connect(p, Duration::from_secs(2));
+            s.write_all(b"OPTIONS /v1/chat/completions HTTP/1.1\r\nHost: evil.example\r\nContent-Length: 2000\r\n\r\n").unwrap();
+            held.push(s);
+        }
+        std::thread::sleep(Duration::from_millis(300));
+        let r = get(p, "/health", "Host: 127.0.0.1\r\n");
+        assert_eq!(status(&r), 200, "answer of the server to an honest client: {r:?}");
+    }
+
+    /// One request, no key: a Content-Length larger than the memory of the machine. tiny_http allocates a buffer
+    /// of the declared size when the unread request is dropped (EqualReader::drop: `vec![0; remaining]`), and a
+    /// failed allocation aborts the process. Run in a child process, since the bug kills it.
+    #[test]
+    fn a_huge_content_length_does_not_kill_the_server() {
+        const NAME: &str = "server::access_flow::a_huge_content_length_does_not_kill_the_server";
+        if std::env::var_os("INKWELL_TEST_CHILD").is_none() {
+            let out = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", NAME, "--nocapture", "--test-threads", "1"])
+                .env("INKWELL_TEST_CHILD", "1")
+                .output()
+                .unwrap();
+            assert!(out.status.success(), "the server process died: {:?}\n{}", out.status, String::from_utf8_lossy(&out.stderr));
+            return;
+        }
+        let p = local();
+        // refused by its Host (403), by its size (413), and as a preflight
+        for head in ["POST /v1/models HTTP/1.1\r\nHost: evil.example", "POST /v1/models HTTP/1.1\r\nHost: 127.0.0.1", "OPTIONS /v1/models HTTP/1.1\r\nHost: 127.0.0.1"] {
+            let mut s = connect(p, Duration::from_secs(2));
+            s.write_all(format!("{head}\r\nContent-Length: 1000000000000\r\n\r\n").as_bytes()).unwrap();
+            let _ = s.shutdown(std::net::Shutdown::Write);
+            let _ = read_all(&mut s);
+            drop(s);
+            std::thread::sleep(Duration::from_millis(300));
+            assert_eq!(status(&get(p, "/health", "Host: 127.0.0.1\r\n")), 200, "after {head}");
+        }
     }
 }

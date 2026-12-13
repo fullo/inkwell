@@ -1,3 +1,4 @@
+mod access;
 mod chat;
 mod eval;
 mod experts;
@@ -127,7 +128,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off] [--api-key KEY (required with a non-loopback --host; or INKWELL_API_KEY)] [--local-no-key] [--cors-origin URL,...] [--allowed-host NAME,...] [--max-body-mb 32]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
 /// --key value flags after the command; bare words go to `rest`
@@ -137,7 +138,7 @@ fn parse_flags(args: &[String]) -> (std::collections::HashMap<String, String>, V
     let mut i = 0;
     while i < args.len() {
         if let Some(k) = args[i].strip_prefix("--") {
-            let flag_only = ["think"].contains(&k);
+            let flag_only = ["think", "local-no-key"].contains(&k);
             if flag_only || i + 1 >= args.len() {
                 m.insert(k.to_string(), "1".to_string());
                 i += 1;
@@ -290,6 +291,16 @@ fn main() -> Result<()> {
     if args.get(1).map(String::as_str) == Some("serve") {
         let (f, _) = parse_flags(&args[2..]);
         let get = |k: &str, d: &str| f.get(k).cloned().unwrap_or_else(|| d.to_string());
+        // checked before loading anything: a network address without a key does not start
+        let max_body_mb: f64 = get("max-body-mb", &(access::DEFAULT_MAX_BODY >> 20).to_string()).parse()?;
+        let access = access::Access::new(
+            &get("host", "127.0.0.1"),
+            f.get("api-key").cloned().or_else(|| std::env::var("INKWELL_API_KEY").ok()),
+            f.get("cors-origin").map(String::as_str),
+            f.get("allowed-host").map(String::as_str),
+            (max_body_mb * 1048576.0) as usize,
+        )?
+        .local_no_key(f.contains_key("local-no-key"));
         // SAFETY: before any other thread starts
         let kv = get("kv", "mix");
         unsafe { std::env::set_var("INKWELL_KV", &kv) };
@@ -419,6 +430,7 @@ fn main() -> Result<()> {
             get("max-tokens", "32768").parse()?,
             loopguard::LoopConfig::parse(&get("loop-guard", "30:20"))
                 .ok_or_else(|| anyhow::anyhow!("--loop-guard: use NGRAM:REPEATS (for example 30:20) or off"))?,
+            access,
         );
     }
     if let Some(cmd @ ("ppl" | "niah")) = args.get(1).map(String::as_str) {

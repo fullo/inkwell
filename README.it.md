@@ -709,7 +709,12 @@ Opzioni di `serve`:
 
 | opzione | default | significato |
 |---|---|---|
-| `--host`, `--port` | `127.0.0.1`, `8085` | indirizzo di ascolto |
+| `--host`, `--port` | `127.0.0.1`, `8085` | indirizzo di ascolto; un indirizzo che non è di loopback (`0.0.0.0`, un indirizzo della rete locale) richiede `--api-key` ([accesso da altre macchine](#accesso-da-altre-macchine)) |
+| `--api-key` | nessuna (o `INKWELL_API_KEY`) | chiave che i client mandano come `Authorization: Bearer CHIAVE` o `x-api-key: CHIAVE`; almeno 16 caratteri; con una chiave ogni richiesta deve averla, anche da questa macchina |
+| `--local-no-key` | spento | con `--api-key`: i programmi di questa macchina non hanno bisogno della chiave (non con un proxy o un tunnel sulla macchina) |
+| `--cors-origin` | nessuna | origini web ammesse oltre alle pagine del server, separate da virgole (`*`: qualunque) |
+| `--allowed-host` | nessuno | nomi accettati nell'header `Host` delle richieste senza chiave, oltre a `localhost` e agli indirizzi IP |
+| `--max-body-mb` | `32` | corpo massimo di una richiesta; oltre si riceve 413 |
 | `--model` | IQ3_XXS trovata da sola | pesi della modalità veloce |
 | `--model-precise` | NVFP4 ufficiale trovata da sola, altrimenti Q4_K_XL | pesi della modalità precisa (se manca: solo veloce) |
 | `--model-ultra-fast` | IQ2_XXS trovata da sola | pesi della modalità ultra-veloce (usati se quelli veloci non ci stanno) |
@@ -736,6 +741,38 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 `bench`, `dbench`, `profile`, `pprof` (tempi per kernel di un blocco di prompt), `vbench`, `specbench`, `gpu-check` e
 `pcheck` (GPU contro la reference CPU), `ref` (reference CPU), `inspect`, `dequant`, `dequant-raw`. Su macOS anche
 `metal-test`, `metal-gen`, `metal-prefill` e `metal-ppl` ([macOS](#macos-apple-silicon)).
+
+### Accesso da altre macchine
+
+Di default Inkwell ascolta su `127.0.0.1` e lo raggiunge solo questa macchina. Per usarlo dalla rete locale (un agente
+su un altro PC, un telefono) fatelo ascoltare sulla rete e dategli una chiave; senza chiave non parte:
+
+```
+openssl rand -hex 24          # una volta: una chiave casuale
+inkwell serve --host 0.0.0.0 --api-key CHIAVE
+```
+
+I client mandano la chiave come `Authorization: Bearer CHIAVE` (client OpenAI e Ollama: è il loro campo "API key") o
+come `x-api-key: CHIAVE` (Anthropic); per Inkpen impostate `INKWELL_API_KEY=CHIAVE` nell'ambiente di pi. La GUI e la
+console la chiedono la prima volta che l'API risponde 401 e la tengono nel browser.
+
+- **Con una chiave, ogni richiesta deve averla, anche quelle da questa macchina.** Dietro un reverse proxy o un tunnel
+  sulla stessa macchina (nginx, cloudflared, ngrok, `ssh -R`) ogni client di internet arriva a Inkwell da 127.0.0.1, e
+  niente nella richiesta lo distingue da un programma locale. Su una macchina senza proxy né tunnel, `--local-no-key`
+  fa entrare di nuovo senza chiave i programmi di questa macchina. Una richiesta che dichiara di essere stata inoltrata
+  (`X-Forwarded-For`, `Forwarded`, `Via`, `X-Real-IP`, `CF-Connecting-IP`...) ha sempre bisogno della chiave.
+- **Senza chiave** (Inkwell in ascolto su `127.0.0.1`) risponde solo a questa macchina, e solo con un `Host` che sia
+  `localhost` o un indirizzo IP (`--allowed-host` aggiunge dei nomi): un sito il cui nome punta a 127.0.0.1 (DNS
+  rebinding) viene rifiutato.
+- **Pagine web**: una richiesta che porta un `Origin` è accettata solo dalle pagine di Inkwell stesso o dalle origini
+  date con `--cors-origin`; qualunque altra pagina viene rifiutata prima che il server faccia qualcosa.
+  `--cors-origin '*'` è accettato solo insieme a una chiave.
+- **Limiti**: al massimo 64 richieste aperte insieme (oltre: 503), un corpo di al massimo 32 MB (`--max-body-mb`, oltre:
+  413).
+- **Cosa resta scoperto**: la libreria HTTP (tiny_http) dà un thread a ogni connessione e legge la riga della richiesta
+  e le intestazioni senza limiti di tempo né di dimensione, prima che Inkwell le veda. La chiave viaggia in chiaro su
+  HTTP. Per esporre Inkwell a internet mettete davanti un reverse proxy con TLS, timeout e limiti di connessioni, e
+  tenete la chiave (senza `--local-no-key`).
 
 ### Endpoint HTTP
 
