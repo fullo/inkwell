@@ -165,6 +165,7 @@ pub fn run(g: Option<&'static Gguf>) -> Result<()> {
         println!("5. no model given (--model FILE): file mapping not checked");
     }
     kv_checks(&dev)?;
+    attn_t_checks(&dev)?;
     trace_checks(&dev)?;
     let i = dev.info();
     println!("memory allocated on the GPU by this test: {:.2} GB", gb(i.allocated as f64));
@@ -677,6 +678,89 @@ fn kv_checks(dev: &Dev) -> Result<()> {
             bail!("quantized KV {label} differs from the CPU");
         }
         drop(keep);
+    }
+    Ok(())
+}
+
+/// Check 9 (Metal 4 matrix units only): the prompt attention with its products on the matrix units (gemmt_attn_b,
+/// INKWELL_METAL_ATTN_T=1) against attn_mma_b on the same random inputs, global and sliding-window. Both sum in
+/// f32 in a different order, so the outputs agree to f32 rounding, not bit for bit.
+fn attn_t_checks(dev: &Dev) -> Result<()> {
+    if !dev.has_tensor() {
+        println!("9. attention on the matrix units: no Metal 4 matrix units on this GPU, not checked");
+        return Ok(());
+    }
+    let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+    let (nkv, hd, nrel, t) = (2usize, 128usize, 16usize, 301usize);
+    for (g, window) in [(8usize, 0usize), (8, 128), (4, 0)] {
+        let nh = nkv * g;
+        let extent = 64usize;
+        let mut buf = |n: usize, s: f32| -> Result<(super::dev::Buf, u64)> {
+            let v: Vec<f32> = (0..n).map(|_| r.f() * s).collect();
+            let (b, a) = dev.alloc(4 * n)?;
+            write_f32(&b, &v);
+            Ok((b, a))
+        };
+        let (_q, q) = buf(t * nh * hd, 1.0)?;
+        let (_rr, rr) = buf(t * nh * nrel, 0.5)?;
+        let (_sk, sk) = buf(t * nh, 1.0)?;
+        let (_gt, gt) = buf(t * nh * hd, 2.0)?;
+        let (_rb, rb) = buf(extent * nrel, 0.5)?;
+        let kv: Vec<u16> = (0..2 * t * nkv * hd).map(|_| f32_to_f16(r.f() * 3.0)).collect();
+        let (kb, ka) = dev.alloc(2 * t * nkv * hd)?;
+        let (vb, va) = dev.alloc(2 * t * nkv * hd)?;
+        {
+            use objc2_metal::MTLBuffer;
+            let n = t * nkv * hd;
+            unsafe {
+                std::ptr::copy_nonoverlapping(kv.as_ptr(), kb.contents().as_ptr() as *mut u16, n);
+                std::ptr::copy_nonoverlapping(kv[n..].as_ptr(), vb.contents().as_ptr() as *mut u16, n);
+            }
+        }
+        let (_pos, pos) = dev.alloc(16)?;
+        let mut outs = Vec::new();
+        for kname in ["attn_mma_b", "gemmt_attn_b"] {
+            let (ob, oa) = dev.alloc(4 * t * nh * hd)?;
+            let nb = (8 / g).max(1);
+            dev.run(
+                kname,
+                (nkv as u32, t.div_ceil(8 * nb) as u32, 1),
+                (32 * g * nb) as u32,
+                0,
+                &[
+                    A::P(q),
+                    A::P(rr),
+                    A::P(sk),
+                    A::P(gt),
+                    A::P(ka),
+                    A::P(va),
+                    A::P(rb),
+                    A::P(pos),
+                    A::P(oa),
+                    A::I(nh as i32),
+                    A::I(nkv as i32),
+                    A::I(hd as i32),
+                    A::I(nrel as i32),
+                    A::I(extent as i32),
+                    A::I(window as i32),
+                    A::I(t as i32),
+                    A::F(1.0 / (hd as f32).sqrt()),
+                    A::I(t as i32),
+                    A::P(0),
+                ],
+            )?;
+            outs.push(read_f32(&ob, t * nh * hd));
+        }
+        let scale = outs[0].iter().fold(0f32, |m, v| m.max(v.abs()));
+        let worst = outs[0].iter().zip(&outs[1]).map(|(a, b)| (a - b).abs()).fold(0f32, f32::max);
+        let nan = outs[1].iter().filter(|v| !v.is_finite()).count();
+        println!(
+            "9. attention on the matrix units, {t} tokens, {nh} heads on {nkv}, window {window}: largest difference {:.2e} of the largest value",
+            worst / scale
+        );
+        if nan > 0 || worst > 1e-4 * scale {
+            bail!("gemmt_attn_b differs from attn_mma_b (window {window}, {g} heads per kv head)");
+        }
     }
     Ok(())
 }

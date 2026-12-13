@@ -1797,6 +1797,166 @@ kernel void attn_mma_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[thread
     }
 }
 
+#ifdef INKWELL_TENSOR
+// ---------------------------------------------------------------------------------------------------------
+// attn_mma_b with its two products on the matrix units of Metal 4 (issue #65): S = Q K^T and P V by
+// mpp::tensor_ops::matmul2d with f32 operands and f32 sums (no half: the half attempts of
+// docs/measurements/2026-12-12_metal-tensor-gemm/attention-attempts.md lost quality), the online softmax, the
+// sink and the gate unchanged. Same arguments, grid and threads as attn_mma_b; named gemmt_ so it comes from the
+// library compiled with language 4.0 (dev.rs `pipe`). Used with INKWELL_METAL_ATTN_T=1 (off until measured).
+kernel void gemmt_attn_b(constant AttnMmaArgs& a [[buffer(0)]], uint2 bid [[threadgroup_position_in_grid]],
+                       uint2 tid2 [[thread_position_in_threadgroup]], uint2 nt2 [[threads_per_threadgroup]],
+                       uint lane [[thread_index_in_simdgroup]], uint sg [[simdgroup_index_in_threadgroup]]) {
+    threadgroup float Ks[AK * 128];
+    threadgroup float Vs[AK * 128];
+    threadgroup float Ss[8][8 * AK];
+    threadgroup float Ds[8][64];
+    // P.V of one 32-column quarter of the head, per simdgroup (8 rows x 32)
+    threadgroup float Ts[8][8 * 32];
+    // G query heads share a kv head; NB blocks of 8 tokens per threadgroup so that G * NB simdgroups (<= 8)
+    // share each K/V block: simdgroup sg = (token block sg / G, head sg % G)
+    const int T = a.T;
+    const int hd = 128, nh = a.nh, G = nh / a.nkv, NB = max(1, 8 / G);
+    const int kh = bid.x, tid = tid2.x, nt = nt2.x;
+    const int tg0 = bid.y * 8 * NB;
+    const int t0 = tg0 + (sg / G) * 8, h = kh * G + sg % G;
+    const int pos0 = a.d_pos[0];
+    const int row = lane / 4, cq = lane % 4;
+    const int t = min(t0 + row, T - 1);
+    const int pos = pos0 + t;
+    const int first = a.window > 0 ? max(0, pos - a.window + 1) : 0;
+    // the keys of the whole threadgroup (every simdgroup walks the same blocks)
+    const int posmax = pos0 + min(tg0 + 8 * NB - 1, T - 1);
+    const int jlo = a.window > 0 ? max(0, pos0 + tg0 - a.window + 1) : 0;
+    const long qs = (long)nh * hd;
+    float rh[16];
+    for (int i = 0; i < a.nrel && i < 16; ++i) rh[i] = a.r[(long)t * nh * a.nrel + h * a.nrel + i];
+    simdgroup_float8x8 O[16];
+    for (int i = 0; i < 16; ++i) O[i] = make_filled_simdgroup_matrix<float, 8, 8>(0.0f);
+    // Q (8 rows of this simdgroup, read where it is), K (16 keys) and V (16 keys, a quarter of the columns) as f32
+    // tensors; S = Q K^T and the quarters of P V on the matrix units, f32 operands and sums
+    auto tQ = tensor<device float, dextents<int32_t, 2>, tensor_inline>((device float*)(a.q + (long)t0 * qs + h * hd),
+                                                                          dextents<int32_t, 2>(hd, 8), array<int32_t, 2>({1, (int32_t)qs}));
+    auto tK = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(Ks, dextents<int32_t, 2>(hd, AK));
+    auto tS = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(&Ss[sg][0], dextents<int32_t, 2>(AK, 8));
+    auto tT = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(&Ts[sg][0], dextents<int32_t, 2>(32, 8));
+    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(8, AK, 128, false, true, false,
+                                                                   mpp::tensor_ops::matmul2d_descriptor::mode::multiply),
+                              execution_simdgroups<1>> mqk;
+    mpp::tensor_ops::matmul2d<mpp::tensor_ops::matmul2d_descriptor(8, 32, AK, false, false, false,
+                                                                   mpp::tensor_ops::matmul2d_descriptor::mode::multiply),
+                              execution_simdgroups<1>> mpv;
+    float m = -1e30f, l = 0.0f;
+    const long kv_stride = (long)a.nkv * hd;
+    for (int jb = jlo; jb <= posmax; jb += AK) {
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        for (int i = tid; i < AK * 32; i += nt) {
+            int key = i / 32, d4 = i % 32, j = jb + key;
+            float4 kv = float4(0.0f), vv = float4(0.0f);
+            if (j <= posmax && a.kvd) {
+                kv = kv_load4(a.kvd, 0, j, pos0 + T - 1, kh, d4 * 4);
+                vv = kv_load4(a.kvd, 1, j, pos0 + T - 1, kh, d4 * 4);
+            } else if (j <= posmax) {
+                long base = (long)(j % a.cache_len) * kv_stride + kh * hd + d4 * 4;
+                kv = float4(h2f(a.kcache[base]), h2f(a.kcache[base + 1]), h2f(a.kcache[base + 2]), h2f(a.kcache[base + 3]));
+                vv = float4(h2f(a.vcache[base]), h2f(a.vcache[base + 1]), h2f(a.vcache[base + 2]), h2f(a.vcache[base + 3]));
+            }
+            ((threadgroup float4*)Ks)[i] = kv;
+            ((threadgroup float4*)Vs)[i] = vv;
+        }
+        threadgroup_barrier(mem_flags::mem_threadgroup);
+        // S = Q K^T for the 16 keys
+        {
+            auto cS = mqk.get_destination_cooperative_tensor<decltype(tQ), decltype(tK), float>();
+            mqk.run(tQ, tK, cS);
+            cS.store(tS);
+        }
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        // online softmax of the row: 4 lanes per row, 4 keys each
+        float sv[4], bm = -1e30f;
+        bool ok[4];
+        for (int c = 0; c < 4; ++c) {
+            int col = cq * 4 + c, j = jb + col, d = pos - j;
+            ok[c] = j >= first && j <= pos;
+            float s = Ss[sg][row * AK + col] * a.scale;
+            if (ok[c] && d < a.extent) {
+                device const float* rb = a.rel_bias + (long)d * a.nrel;
+                float bsum = 0.0f;
+                for (int i = 0; i < a.nrel && i < 16; ++i) bsum += rb[i] * rh[i];
+                s += bsum;
+            }
+            sv[c] = s;
+            if (ok[c]) bm = fmax(bm, s);
+        }
+        bm = fmax(bm, simd_shuffle_xor(bm, 1));
+        bm = fmax(bm, simd_shuffle_xor(bm, 2));
+        float mn = fmax(m, bm);
+        float cf = exp(m - mn);
+        float ps = 0.0f;
+        for (int c = 0; c < 4; ++c) {
+            float p = ok[c] ? exp(sv[c] - mn) : 0.0f;
+            Ss[sg][row * AK + cq * 4 + c] = p;
+            ps += p;
+        }
+        ps += simd_shuffle_xor(ps, 1);
+        ps += simd_shuffle_xor(ps, 2);
+        l = l * cf + ps;
+        m = mn;
+        // rescale the rows of O by cf: diag(cf) x O
+        Ds[sg][lane] = 0.0f;
+        Ds[sg][lane + 32] = 0.0f;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        if (cq == 0) Ds[sg][row * 9] = cf;
+        simdgroup_barrier(mem_flags::mem_threadgroup);
+        simdgroup_float8x8 D;
+        simdgroup_load(D, Ds[sg], 8);
+        // O = diag(cf) O + P V, a quarter of the columns at a time: P V on the matrix units into Ts, then one
+        // simdgroup product per 8x8 block of O for the rescaling and the sum
+        auto tP = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(&Ss[sg][0], dextents<int32_t, 2>(AK, 8));
+        for (int qq = 0; qq < 4; ++qq) {
+            auto tV = tensor<threadgroup float, dextents<int32_t, 2>, tensor_inline>(Vs + qq * 32, dextents<int32_t, 2>(32, AK),
+                                                                                     array<int32_t, 2>({1, 128}));
+            auto cT = mpv.get_destination_cooperative_tensor<decltype(tP), decltype(tV), float>();
+            mpv.run(tP, tV, cT);
+            cT.store(tT);
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+            for (int i = 0; i < 4; ++i) {
+                simdgroup_float8x8 Tf;
+                simdgroup_load(Tf, &Ts[sg][i * 8], 32);
+                simdgroup_multiply_accumulate(O[qq * 4 + i], D, O[qq * 4 + i], Tf);
+            }
+            simdgroup_barrier(mem_flags::mem_threadgroup);
+        }
+    }
+    // the sink in the denominator: out = O exp(m - M) / (l exp(m - M) + exp(sink - M)), M = max(m, sink)
+    float sink = a.sinks[(long)t * nh + h];
+    float M = fmax(m, sink);
+    float e = exp(m - M);
+    float f = e / (l * e + exp(sink - M));
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    Ds[sg][lane] = 0.0f;
+    Ds[sg][lane + 32] = 0.0f;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    if (cq == 0) Ds[sg][row * 9] = f;
+    simdgroup_barrier(mem_flags::mem_threadgroup);
+    simdgroup_float8x8 D;
+    simdgroup_load(D, Ds[sg], 8);
+    for (int i = 0; i < 16; ++i) {
+        simdgroup_multiply(O[i], D, O[i]);
+        simdgroup_store(O[i], a.out + (long)t0 * qs + h * hd + i * 8, qs);
+    }
+    simdgroup_barrier(mem_flags::mem_device);
+    // the gate, element by element, on the rows of real tokens
+    for (int i = lane; i < 8 * hd; i += 32) {
+        int rr = i / hd, dd = i % hd;
+        if (t0 + rr >= T) continue;
+        long o = (long)(t0 + rr) * qs + h * hd + dd;
+        a.out[o] = a.out[o] * sigm(a.gate[o]);
+    }
+}
+
+#endif
+
 // ---------------------------------------------------------------------------------------------------------
 // Self-test of the quantized KV (metal-test): kv_store of rows src[isv][pos][h][128] for positions pos0 .. pos0+npos,
 // and kv_load4 of every row back, one simdgroup per (position, head, K or V)

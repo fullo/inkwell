@@ -772,6 +772,7 @@ pagliaio; opzioni `--ctx`, `--depths`, `--kv`, `--effort`), `matrix` (velocità 
 | `INKWELL_METAL_FLUSH` | macOS: quando il lavoro di un token parte verso la GPU mentre lo si sta ancora preparando: se non indicato dopo il secondo strato, `1` dopo ogni strato, `0` solo alla fine (v0.7.2) |
 | `INKWELL_METAL_PROFILE` | macOS: `metal-gen` e `metal-prefill` misurano il tempo di ogni kernel (più lento: ogni kernel gira da solo); `profile` e `pprof` lo fanno sempre |
 | `INKWELL_METAL_PROF` | macOS: come il profilo misura i kernel: se non indicato con i timestamp della GPU all'inizio e alla fine di un encoder per kernel, `cb` un command buffer per kernel (prima della 0.7.5: aggiunge a ogni kernel il costo di un command buffer) |
+| `INKWELL_METAL_ATTN_T` | macOS, M5 e successivi: `1` calcola l'attenzione dei prompt sulle unità di matrice di Metal 4 con operandi f32 (`gemmt_attn_b`); spento se non indicato, finché non è misurato |
 | `INKWELL_METAL_GEMVS` | macOS: `1` accende il prodotto matrice-vettore per le matrici corte (scrittura circa 2% più veloce, perplessità un token alla volta 3,8872 invece di 3,8796) |
 | altre variabili `INKWELL_METAL_*` in `src/metal/` | macOS: percorsi di codice precedenti, tenuti per confronti e controlli |
 | `INKWELL_CTX` | contesto del comando `bench` |
