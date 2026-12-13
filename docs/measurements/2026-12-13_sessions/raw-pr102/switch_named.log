@@ -1,0 +1,27 @@
+kernels compiled in 866.08ms
+uploaded 10.61 GiB of weights in 5.20s
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.75 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\rt79\pr102\work\cache_switch_named (0 usable files, 0 named sessions)
+Fast mode ready in 6.3s (context 140000)
+inkwell listening on http://127.0.0.1:8087  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 69013 tokens, 3 checkpoints, 7.4s
+KV saved to disk: 63900 tokens, 3 checkpoints, 6.5s
+KV saved to disk: 59356 tokens, 3 checkpoints, 5.9s
+KV from disk: 69013 tokens in 4.04s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\9b1cfac1afa5a186-69013.inkv)
+KV saved to disk: 71596 tokens, 2 checkpoints, 6.6s
+session project-A suspended in 7.0s
+KV from disk: 63900 tokens in 3.74s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\38115108258d1970-63900.inkv)
+KV saved to disk: 66721 tokens, 2 checkpoints, 5.8s
+session project-B suspended in 6.1s
+KV from disk: 59356 tokens in 3.47s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\2ce062d6c9416ff5-59356.inkv)
+KV saved to disk: 61858 tokens, 2 checkpoints, 5.7s
+session project-C suspended in 6.0s
+KV from disk: 69021 tokens in 3.69s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\507378c08fadf02b-71596.inkv)
+KV saved to disk: 74193 tokens, 2 checkpoints, 6.0s
+session project-A suspended in 6.3s
+KV from disk: 63908 tokens in 3.77s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\b3ec567aff8699f1-66721.inkv)
+KV saved to disk: 70022 tokens, 2 checkpoints, 6.4s
+session project-B suspended in 6.7s
+KV from disk: 59364 tokens in 3.56s (F:\Claude-Data\rt79\pr102\work\cache_switch_named\755ed79187f5d3a1-61858.inkv)
