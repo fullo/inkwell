@@ -1,0 +1,33 @@
+# 1. --host 0.0.0.0 --api-key KEY (port 8097); LAN address of this PC: 192.168.68.20
+no key            /v1/models: 401
+wrong key         /v1/models: 401
+Bearer KEY        /v1/models: 200
+x-api-key KEY     /v1/models: 200
+Bearer KEY + Origin https://evil.example /v1/models: 403
+no key, via LAN 192.168.68.20 /v1/models: 401
+Bearer KEY, via LAN 192.168.68.20 /v1/models: 200
+no key            /v1/inkwell/telemetry: 401
+wrong key         /v1/inkwell/telemetry: 401
+Bearer KEY        /v1/inkwell/telemetry: 200
+x-api-key KEY     /v1/inkwell/telemetry: 200
+Bearer KEY + Origin https://evil.example /v1/inkwell/telemetry: 403
+no key, via LAN 192.168.68.20 /v1/inkwell/telemetry: 401
+Bearer KEY, via LAN 192.168.68.20 /v1/inkwell/telemetry: 200
+POST chat, no key /v1/chat/completions: 401
+POST chat, Origin evil + key /v1/chat/completions: 403
+page, no key /: 200
+page, no key /console: 200
+console page starts with html markup: 1
+# 2. the same with --local-no-key
+local-no-key, no key, 127.0.0.1 /v1/models: 200
+local-no-key, no key, via LAN 192.168.68.20 /v1/models: 401
+local-no-key, no key, X-Forwarded-For /v1/models: 401
+local-no-key, Bearer KEY, via LAN /v1/models: 200
+local-no-key, no key, 127.0.0.1 /v1/inkwell/telemetry: 200
+local-no-key, no key, via LAN 192.168.68.20 /v1/inkwell/telemetry: 401
+local-no-key, no key, X-Forwarded-For /v1/inkwell/telemetry: 401
+local-no-key, Bearer KEY, via LAN /v1/inkwell/telemetry: 200
+# 3. without --api-key on 0.0.0.0: must refuse to start
+Error: --host 0.0.0.0 listens on the network: set an API key with --api-key KEY (or INKWELL_API_KEY); clients send it as 'Authorization: Bearer KEY' or 'x-api-key: KEY'
+exit 1
+no file contains the key

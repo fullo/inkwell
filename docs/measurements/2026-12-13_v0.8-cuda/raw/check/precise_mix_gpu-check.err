@@ -1,0 +1,9 @@
+kernels compiled in 1.12s
+weights in RAM (PCIe): 285 least used experts (25 in the looped layers; profile: built-in, prefill weight 4), 1.19 GiB (free VRAM 14.81 GiB, KV+buffers 1.70 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.86 GiB of weights in 53.94s
+expert cache on the GPU: 2787 places in VRAM, 285 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.40 GiB free of 15.90 GiB
+exit=0 seconds=220 vram_before_mib=1255

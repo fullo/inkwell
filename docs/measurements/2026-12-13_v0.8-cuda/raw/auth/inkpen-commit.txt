@@ -1,0 +1,1 @@
+8cc907a Name the Inkwell session after the project folder and show Inkwell's wait (fullo/inkwell#79) (#17)

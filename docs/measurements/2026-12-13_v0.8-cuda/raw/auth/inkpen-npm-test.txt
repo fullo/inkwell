@@ -1,0 +1,55 @@
+npm notice run inkpen@0.6.0 test
+npm notice run node --experimental-strip-types --no-warnings --test test/*.test.ts
+✔ loop watch: varied reasoning gives no verdict (50.4011ms)
+✔ loop watch: one warning, then action if the same loop goes on (5.0844ms)
+✔ loop watch: a loop that stops after the warning is left alone (2.2724ms)
+✔ loop watch: the same loop in a later message is acted on without a second warning (0.8647ms)
+✔ loop watch: after acting, a new loop starts from a warning (10.4324ms)
+✔ repeated tool calls: warn at the third identical call, block the fourth (5.6613ms)
+✔ isReadOnly: reads and changes (1.9356ms)
+✔ the 9/12 pattern: warn at 30 reads, block from 45, reset on a change (0.5887ms)
+✔ normal work: a few reads between edits never warns (3.1263ms)
+✔ normalizePath: Windows, Git Bash, home, relative (2.0677ms)
+✔ isInside (0.3929ms)
+✔ file tools: inside allowed, outside blocked (3.6953ms)
+✔ bash: the find of 9/12 is blocked, project commands pass (5.7027ms)
+✔ bash timeout: default when missing, capped when too long, kept otherwise (1.3005ms)
+✔ bash: Windows options with / are not paths (taskkill /PID 1234 /F), but a path after them still is (0.4768ms)
+✔ bash: quoted code and patterns are not paths (false positives of 9/12) (0.8295ms)
+✔ bashPaths ignores URLs and /dev/null (0.2969ms)
+✔ loadSandbox: off, env, file, none (8.5627ms)
+✔ the session name comes from the project folder (9.3539ms)
+✔ INKWELL_SESSION sets or turns off the name (0.2215ms)
+✔ baseThreshold: a share of the window, never above window - reserve (1.4084ms)
+✔ effectiveWindow: the window that makes pi compact at the threshold (0.695ms)
+✔ neededRoom: the minimum, twice the largest step, at most half of the ceiling (0.3029ms)
+✔ moveThreshold: up only when the room is short, never above the ceiling, never down (3.808ms)
+✔ floorBudgets: what stays verbatim leaves the room (9/12: 64K left 4.6K with the fixed budget) (0.476ms)
+✔ measure: floor after the latest compaction and the largest step, from the answers' usage (4.2807ms)
+✔ trimRecent: recent messages in real tokens, cut only at user or assistant messages (0.6318ms)
+✔ trimRecent: never cuts after the last answer (it is not in the request the summary is written from) (0.2057ms)
+✔ providerModels: pi gets the effective window, Inkpen keeps the real one (0.7529ms)
+✔ head: whole first exchange, cut before an assistant or user message (3.4383ms)
+✔ head goes back right before the compaction summary (0.6607ms)
+✔ in-place request keeps the cached prefix byte for byte (2.3321ms)
+✔ generation speed against context, from the profile (0.8293ms)
+✔ provider models follow the server's contexts (0.4847ms)
+✔ web page to Markdown: main text, no scripts or menus (35.5336ms)
+✔ query keeps the matching sections (1.4338ms)
+✔ corpus search finds passages with file and line (13.0296ms)
+✔ checkpoint mark at the end of the head (Inkwell 0.4) (1.2129ms)
+✔ tokenRatio: real / estimated, clamped to [1, 3] (0.4806ms)
+✔ the Inkwell key comes from INKWELL_API_KEY, any value on the same machine (0.5806ms)
+✔ unreadable: only Inkwell's unreadable-call errors are recognised (4.0128ms)
+✔ unreadable: the feedback shows the reason, the raw text and the expected shape (0.5713ms)
+✔ unreadable: a long raw text is cut (0.406ms)
+✔ unreadable: at most `limit` in a row, then pi's own handling; a normal message resets (1.2194ms)
+✔ unreadable: other errors and aborts do not reset the count (1.0943ms)
+ℹ tests 45
+ℹ suites 0
+ℹ pass 45
+ℹ fail 0
+ℹ cancelled 0
+ℹ skipped 0
+ℹ todo 0
+ℹ duration_ms 1912.6162

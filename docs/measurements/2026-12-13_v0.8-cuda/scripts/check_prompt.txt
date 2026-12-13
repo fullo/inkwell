@@ -1,0 +1,1 @@
+The quick brown fox jumps over the lazy dog. In Rust, a function that returns the sum of a slice is written as fn sum(v: &[i32]) -> i32 { v.iter().sum() }. La nebbia agli irti colli piovviginando sale, e sotto il maestrale urla e biancheggia il mar.

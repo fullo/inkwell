@@ -1,0 +1,64 @@
+[2026-12-13 14:26:47] === A start
+[2026-12-13 14:26:58] STOP: another engine is running (inkwell.exe )
+[2026-12-13 15:25:13] === A start
+[2026-12-13 15:25:20] matrix ink_1.json vram_before=1024
+{"ctx":32768,"decode_tok_s":59.7649258700139,"expert_cache":[377,49152,1688573952],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_1","prefill_tok_s":1229.7552877422652,"vram_gib":15.49820327758789}
+[2026-12-13 15:27:36] matrix ink_2.json vram_before=1008
+{"ctx":32768,"decode_tok_s":60.276778724180765,"expert_cache":[342,49152,1531809792],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_2","prefill_tok_s":1257.2904852869617,"vram_gib":15.49820327758789}
+[2026-12-13 15:29:56] matrix ink_3.json vram_before=1008
+{"ctx":32768,"decode_tok_s":59.48051576298725,"expert_cache":[391,49152,1751279616],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_3","prefill_tok_s":1261.8409406750034,"vram_gib":15.49820327758789}
+[2026-12-13 15:32:06] === A done
+[2026-12-13 15:32:06] === B start
+[2026-12-13 15:32:08] B ink round 1
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1345.5, "gen_tok_s": 67.1, "seconds": 11.26}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1401.8, "gen_tok_s": 66.4, "seconds": 10.83}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1404.7, "gen_tok_s": 67.6, "seconds": 9.03}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1252.7, "gen_tok_s": 66.4, "seconds": 9.4}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 986.7, "gen_tok_s": 65.4, "seconds": 11.77}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1324.5, "gen_tok_s": 61.3, "seconds": 11.71}
+[2026-12-13 15:35:13] B ink round 2
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1342.9, "gen_tok_s": 66.7, "seconds": 11.43}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1387.1, "gen_tok_s": 66.8, "seconds": 10.88}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1428.6, "gen_tok_s": 67.3, "seconds": 9.11}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1261.6, "gen_tok_s": 67.8, "seconds": 9.25}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1005.8, "gen_tok_s": 66.2, "seconds": 11.64}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1306.8, "gen_tok_s": 65.8, "seconds": 11.19}
+[2026-12-13 15:38:12] B ink round 3
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1342.6, "gen_tok_s": 67.3, "seconds": 11.21}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1405.7, "gen_tok_s": 66.7, "seconds": 10.78}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1397.9, "gen_tok_s": 66.4, "seconds": 9.15}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1373.2, "gen_tok_s": 67.1, "seconds": 9.17}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 923.7, "gen_tok_s": 65.5, "seconds": 12.02}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1289.5, "gen_tok_s": 65.7, "seconds": 11.23}
+[2026-12-13 15:41:10] === B done
+[2026-12-13 15:41:10] === C256q8 start
+[2026-12-13 15:41:17] matrix ink_q8_262144_1.json vram_before=1007
+{"ctx":262144,"decode_tok_s":37.7582502071689,"expert_cache":[608,49152,1999282176],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_1","prefill_tok_s":780.552737917672,"vram_gib":15.49820327758789}
+[2026-12-13 15:48:27] matrix ink_q8_262144_2.json vram_before=1008
+{"ctx":262144,"decode_tok_s":37.820582995422676,"expert_cache":[603,49152,1984642560],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_2","prefill_tok_s":783.6309886887631,"vram_gib":15.49820327758789}
+[2026-12-13 15:55:28] matrix ink_q8_262144_3.json vram_before=1008
+{"ctx":262144,"decode_tok_s":37.736637832435825,"expert_cache":[618,49152,2036524032],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_3","prefill_tok_s":783.987190824517,"vram_gib":15.49820327758789}
+[2026-12-13 16:02:25] === C256q8 done
+[2026-12-13 16:02:25] === C start
+[2026-12-13 16:02:32] matrix ink_q8_32768_1.json vram_before=1008
+{"ctx":32768,"decode_tok_s":67.89449259501822,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8_32768_1","prefill_tok_s":1883.515141862638,"vram_gib":14.71695327758789}
+[2026-12-13 16:03:55] matrix ink_q4_32768_1.json vram_before=1008
+{"ctx":32768,"decode_tok_s":70.90537522570621,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_32768_1","prefill_tok_s":1892.5007589812842,"vram_gib":14.46695327758789}
+[2026-12-13 16:05:16] matrix ink_mix_32768_1.json vram_before=1008
+{"ctx":32768,"decode_tok_s":70.2351615875122,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_32768_1","prefill_tok_s":1890.2019374004549,"vram_gib":14.59195327758789}
+[2026-12-13 16:06:35] matrix ink_q8_131072_1.json vram_before=1008
+{"ctx":131072,"decode_tok_s":52.480679729763864,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q8","label":"ink_q8_131072_1","prefill_tok_s":1332.894022289012,"vram_gib":15.48886489868164}
+[2026-12-13 16:09:17] matrix ink_q4_131072_1.json vram_before=1008
+{"ctx":131072,"decode_tok_s":59.85056342993105,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_131072_1","prefill_tok_s":1476.3066274132707,"vram_gib":15.31070327758789}
+[2026-12-13 16:11:47] matrix ink_mix_131072_1.json vram_before=1007
+{"ctx":131072,"decode_tok_s":58.61903894177247,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_131072_1","prefill_tok_s":1472.4246261248286,"vram_gib":15.43570327758789}
+[2026-12-13 16:14:23] matrix ink_q4_262144_1.json vram_before=1008
+{"ctx":262144,"decode_tok_s":50.48705811596814,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"q4","label":"ink_q4_262144_1","prefill_tok_s":926.6566012429917,"vram_gib":15.17636489868164}
+[2026-12-13 16:20:10] matrix ink_mix_262144_1.json vram_before=1008
+{"ctx":262144,"decode_tok_s":48.612738656739644,"expert_cache":null,"host_weights_gib":0.24263477325439453,"kv":"mix","label":"ink_mix_262144_1","prefill_tok_s":934.2987946195481,"vram_gib":15.31070327758789}
+[2026-12-13 16:25:50] === C done
+[2026-12-13 16:25:51] === resume start
+[2026-12-13 16:35:25] === resume done
+[2026-12-13 16:35:25] === xxh start
+[2026-12-13 16:35:36] === xxh done
+[2026-12-13 16:35:36] speed.sh finished: A B C256q8 C resume xxh

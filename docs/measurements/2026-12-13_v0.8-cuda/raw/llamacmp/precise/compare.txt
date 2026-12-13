@@ -1,0 +1,21 @@
+== code: 492 prompt tokens
+(a) tokenizer: identical without special tokens True (llama 492), with add_special True (llama 492)
+(b) greedy: llama 128 tokens, inkwell 128; identical prefix 1
+    at the first difference llama.cpp top-2 logprobs 152268:-1.3086 150651:-1.4404; inkwell top-2 150651:-1.3439 152268:-1.5585
+(c) teacher-forced on llama.cpp tokens, 128 positions: inkwell top-1 = llama token 124/128 (96.9%); llama top-1 = its own token 128/128
+    |dlogprob| of llama token: mean 0.0170  median 0.0000  p95 0.1332  max 0.2818  (n=128)
+    |dlogprob| of llama top-10 tokens (1270/1280 in inkwell top-50): mean 0.5286  median 0.3273  p95 1.7972  max 7.1865  (n=1270)
+== it: 499 prompt tokens
+(a) tokenizer: identical without special tokens True (llama 499), with add_special True (llama 499)
+(b) greedy: llama 128 tokens, inkwell 128; identical prefix 66
+    at the first difference llama.cpp top-2 logprobs 220:-2.5098 155687:-2.5720; inkwell top-2 155687:-2.4940 220:-2.5096
+(c) teacher-forced on llama.cpp tokens, 128 positions: inkwell top-1 = llama token 126/128 (98.4%); llama top-1 = its own token 128/128
+    |dlogprob| of llama token: mean 0.0428  median 0.0260  p95 0.1230  max 0.3675  (n=128)
+    |dlogprob| of llama top-10 tokens (1280/1280 in inkwell top-50): mean 0.0908  median 0.0563  p95 0.3107  max 0.7009  (n=1280)
+== en: 473 prompt tokens
+(a) tokenizer: identical without special tokens True (llama 473), with add_special True (llama 473)
+(b) greedy: llama 128 tokens, inkwell 128; identical prefix 47
+    at the first difference llama.cpp top-2 logprobs 13:-1.3972 11:-1.5257; inkwell top-2 11:-1.4199 13:-1.5018
+(c) teacher-forced on llama.cpp tokens, 128 positions: inkwell top-1 = llama token 126/128 (98.4%); llama top-1 = its own token 128/128
+    |dlogprob| of llama token: mean 0.0309  median 0.0097  p95 0.1187  max 0.2829  (n=128)
+    |dlogprob| of llama top-10 tokens (1278/1280 in inkwell top-50): mean 0.2529  median 0.1476  p95 0.7643  max 3.9909  (n=1278)

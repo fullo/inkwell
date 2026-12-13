@@ -1,0 +1,4 @@
+provider  model                      context  max-out  thinking  images
+inkwell   inkling-2-mini             262.1K   16.4K    yes       no    
+inkwell   inkling-2-mini-fast        32.8K    16.4K    yes       no    
+inkwell   inkling-2-mini-ultra-fast  262.1K   16.4K    yes       no    

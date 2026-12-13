@@ -1,0 +1,107 @@
+[2026-12-13 12:04:42] check fast f16 gpu-check vram_before=1475
+summary: 114 steps, max KL 0.11790 at step 51, argmax agreement 111/114 (97.4%)
+[2026-12-13 12:07:40] check fast f16 pcheck vram_before=1459
+summary: 33 steps, max KL 0.07221 at step 0, argmax agreement 33/33 (100.0%)
+[2026-12-13 12:10:09] check fast q8 gpu-check vram_before=1458
+summary: 114 steps, max KL 0.10811 at step 51, argmax agreement 113/114 (99.1%)
+[2026-12-13 12:12:41] check fast q8 pcheck vram_before=1459
+summary: 33 steps, max KL 0.17276 at step 0, argmax agreement 32/33 (97.0%)
+[2026-12-13 12:15:07] check fast mix gpu-check vram_before=1458
+summary: 114 steps, max KL 0.10811 at step 51, argmax agreement 113/114 (99.1%)
+[2026-12-13 12:17:10] check fast mix pcheck vram_before=1458
+summary: 33 steps, max KL 0.10056 at step 0, argmax agreement 30/33 (90.9%)
+[2026-12-13 12:19:11] check ultra f16 gpu-check vram_before=1458
+summary: 114 steps, max KL 0.04328 at step 57, argmax agreement 108/114 (94.7%)
+[2026-12-13 12:21:20] check ultra f16 pcheck vram_before=1458
+summary: 33 steps, max KL 0.01646 at step 5, argmax agreement 33/33 (100.0%)
+[2026-12-13 12:23:07] check ultra q8 gpu-check vram_before=1459
+summary: 114 steps, max KL 0.12711 at step 51, argmax agreement 110/114 (96.5%)
+[2026-12-13 12:24:56] check ultra q8 pcheck vram_before=1458
+summary: 33 steps, max KL 0.01668 at step 5, argmax agreement 32/33 (97.0%)
+[2026-12-13 12:26:54] check ultra mix gpu-check vram_before=1458
+summary: 114 steps, max KL 0.12711 at step 51, argmax agreement 110/114 (96.5%)
+[2026-12-13 12:28:44] check ultra mix pcheck vram_before=1458
+summary: 33 steps, max KL 0.01223 at step 5, argmax agreement 33/33 (100.0%)
+[2026-12-13 12:30:34] check precise f16 gpu-check vram_before=1458
+summary: 114 steps, max KL 0.03152 at step 51, argmax agreement 112/114 (98.2%)
+[2026-12-13 12:34:30] check precise f16 pcheck vram_before=1255
+summary: 33 steps, max KL 0.00600 at step 3, argmax agreement 32/33 (97.0%)
+[2026-12-13 12:38:22] check precise q8 gpu-check vram_before=1255
+summary: 114 steps, max KL 0.04211 at step 70, argmax agreement 110/114 (96.5%)
+[2026-12-13 12:42:01] check precise q8 pcheck vram_before=1255
+summary: 33 steps, max KL 0.00851 at step 0, argmax agreement 32/33 (97.0%)
+[2026-12-13 12:45:49] check precise mix gpu-check vram_before=1255
+summary: 114 steps, max KL 0.04211 at step 70, argmax agreement 110/114 (96.5%)
+[2026-12-13 12:49:33] check precise mix pcheck vram_before=1255
+summary: 33 steps, max KL 0.01343 at step 2, argmax agreement 32/33 (97.0%)
+[2026-12-13 12:53:30] llamacmp fast llama-server vram_before=1255
+code ink 492 llama 492 492 same True gen 128 evaluated 492
+it ink 499 llama 499 499 same True gen 128 evaluated 499
+en ink 473 llama 473 473 same True gen 128 evaluated 473
+[2026-12-13 12:54:26] llamacmp fast inkwell code gen vram_before=1255
+[2026-12-13 12:55:13] llamacmp fast inkwell code tf vram_before=1255
+[2026-12-13 12:55:57] llamacmp fast inkwell it gen vram_before=1255
+[2026-12-13 12:56:39] llamacmp fast inkwell it tf vram_before=1255
+[2026-12-13 12:57:31] llamacmp fast inkwell en gen vram_before=1255
+[2026-12-13 12:58:12] llamacmp fast inkwell en tf vram_before=1255
+[2026-12-13 12:59:33] llamacmp precise llama-server vram_before=1255
+code ink 492 llama 492 492 same True gen 128 evaluated 492
+it ink 499 llama 499 499 same True gen 128 evaluated 499
+en ink 473 llama 473 473 same True gen 128 evaluated 473
+[2026-12-13 13:01:19] llamacmp precise inkwell code gen vram_before=945
+[2026-12-13 13:03:10] llamacmp precise inkwell code tf vram_before=967
+[2026-12-13 13:05:30] llamacmp precise inkwell it gen vram_before=967
+[2026-12-13 13:08:26] llamacmp precise inkwell it tf vram_before=994
+[2026-12-13 13:11:22] llamacmp precise inkwell en gen vram_before=959
+[2026-12-13 13:15:01] llamacmp precise inkwell en tf vram_before=959
+[2026-12-13 13:18:07] limits fault_fast_f16_gpu-check vram_before=959
+summary: 114 steps, max KL 0.11790 at step 51, mean KL 0.00920, argmax agreement 111/114 (97.4%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:22:36] limits fast_f16_pcheck vram_before=959
+summary: 33 steps, max KL 0.01367 at step 0, mean KL 0.00336, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:26:44] limits fast_q8_pcheck vram_before=958
+summary: 33 steps, max KL 0.06638 at step 0, mean KL 0.00704, argmax agreement 31/33 (93.9%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:30:46] limits fast_mix_pcheck vram_before=961
+summary: 33 steps, max KL 0.03916 at step 0, mean KL 0.00397, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:34:44] limits fast_f16_gpu-check vram_before=961
+summary: 114 steps, max KL 0.11790 at step 51, mean KL 0.00920, argmax agreement 111/114 (97.4%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:39:20] limits ultra_f16_pcheck vram_before=961
+summary: 33 steps, max KL 0.01342 at step 5, mean KL 0.00229, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:43:26] limits ultra_q8_pcheck vram_before=977
+summary: 33 steps, max KL 0.01816 at step 0, mean KL 0.00257, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:46:33] limits ultra_mix_pcheck vram_before=961
+summary: 33 steps, max KL 0.01566 at step 5, mean KL 0.00217, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:49:45] limits ultra_f16_gpu-check vram_before=962
+summary: 114 steps, max KL 0.04328 at step 57, mean KL 0.00434, argmax agreement 108/114 (94.7%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:52:53] limits precise_f16_pcheck vram_before=961
+summary: 33 steps, max KL 0.04935 at step 0, mean KL 0.00373, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.1), max mean KL Some(0.01), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 13:59:09] limits precise_q8_pcheck vram_before=977
+summary: 33 steps, max KL 0.07884 at step 0, mean KL 0.00529, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.1), max mean KL Some(0.01), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 14:05:07] limits precise_mix_pcheck vram_before=978
+summary: 33 steps, max KL 0.09927 at step 0, mean KL 0.00577, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.1), max mean KL Some(0.01), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 14:11:02] limits precise_f16_gpu-check vram_before=978
+summary: 114 steps, max KL 0.03152 at step 51, mean KL 0.00332, argmax agreement 112/114 (98.2%)
+PASS (max KL Some(0.1), max mean KL Some(0.01), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 14:18:00] fault moe_combine gpu-check vram_before=977
+summary: 114 steps, max KL 0.11790 at step 51, mean KL 0.00920, argmax agreement 111/114 (97.4%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 14:22:06] fault pos_add pcheck vram_before=977
+summary: 33 steps, max KL 4.76162 at step 1, mean KL 0.58410, argmax agreement 23/33 (69.7%)
+FAIL: 8 step(s) over KL 0.35 ([1, 2, 3, 4, 5, 29, 30, 31]); argmax agreement 0.697 below 0.85; mean KL 0.58410 over 0.03
+[2026-12-13 16:35:43] fault attn_decode gpu-check vram_before=1007
+summary: 114 steps, max KL 0.11790 at step 51, mean KL 0.00920, argmax agreement 111/114 (97.4%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-13 16:40:33] fault rmsnorm gpu-check vram_before=1008
+summary: 114 steps, max KL 10.10151 at step 62, mean KL 2.55257, argmax agreement 30/114 (26.3%)
+FAIL: 108 step(s) over KL 0.35 ([1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 36, 37, 38, 40, 41, 42, 43, 44, 45, 46, 47, 48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 58, 59, 60, 61, 62, 63, 64, 65, 66, 67, 68, 69, 70, 71, 72, 73, 74, 75, 76, 77, 78, 79, 80, 81, 82, 83, 84, 85, 86, 87, 88, 90, 91, 92, 93, 94, 95, 96, 97, 98, 99, 100, 101, 102, 103, 104, 105, 106, 107, 108, 109, 110, 111, 112, 113]); argmax agreement 0.263 below 0.85; mean KL 2.55257 over 0.03; different top token where the CPU gave its own >= 0.6: steps [4, 8, 9, 10, 13, 27, 28, 30, 31, 32, 33, 34, 37, 41, 42, 43, 44, 45, 46, 48, 49, 53, 58, 60, 61, 73, 76, 77, 79, 80, 90, 104, 108, 109]

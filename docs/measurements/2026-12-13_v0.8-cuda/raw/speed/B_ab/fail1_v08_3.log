@@ -1,0 +1,4 @@
+kernels compiled in 1.84s
+weights in RAM (PCIe): 392 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.64 GiB (free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+Error: DriverError(CUDA_ERROR_OUT_OF_MEMORY, "out of memory")
