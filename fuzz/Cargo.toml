@@ -1,0 +1,32 @@
+[package]
+name = "inkwell-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+# Coverage-guided fuzzing of the file parsers (needs a nightly toolchain and cargo-fuzz):
+#   cargo install cargo-fuzz
+#   cargo +nightly fuzz run gguf      # GGUF header (src/gguf.rs)
+#   cargo +nightly fuzz run kvfile    # KV cache file (src/kvfile.rs)
+# The parsers are included by path, so the fuzz targets test the same code the engine runs.
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+anyhow = "1"
+memmap2 = "0.9"
+serde_json = "1"
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+
+[[bin]]
+name = "gguf"
+path = "fuzz_targets/gguf.rs"
+test = false
+doc = false
+bench = false
+
+# kept out of the engine's workspace
+[workspace]
+members = ["."]

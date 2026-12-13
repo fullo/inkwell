@@ -2,6 +2,19 @@
 
 ## Unreleased
 
+### Security: model files are checked before they are trusted (issue #82)
+- **GGUF parser** (`src/gguf.rs`): a damaged file, or one changed on purpose, now gives a clear error and never a
+  panic or a huge allocation. It refuses versions other than 2 and 3, an alignment that is 0 or not a power of two,
+  counts larger than the file can hold (tensors, keys, array elements), arrays nested more than 3 deep, more than 4
+  dimensions, repeated keys or tensor names, and every tensor that is misaligned, overlaps another one, or does not lie
+  inside the file with the size its dimensions and type give. All the arithmetic on values read from the file is
+  checked.
+- **Tests**: 11 unit tests with hand-made broken files, every truncation of a valid file, and 20,000 randomly damaged
+  files (in CI). A coverage-guided fuzz target is in `fuzz/` (`cargo +nightly fuzz run gguf`).
+- **`inkwell verify [FILE...]`**: SHA-256 of the model files, compared with the hashes of the files Inkwell was
+  measured with (from `docs/measurements/2026-12-09_v0.7-release/models.md`), plus the header check. It reads the
+  whole file, so it is a separate command and not part of every start.
+
 Found while checking v0.7.4 on Windows with the console and Inkpen. The engine computes the same numbers.
 
 - **Console, "PCIe in generazione"**: with the expert cache it crossed the routing with the map of the experts in RAM,

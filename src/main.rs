@@ -10,6 +10,7 @@ mod gpu;
 mod kvfile;
 mod loopguard;
 mod model;
+mod modelhash;
 mod quant;
 mod server;
 mod shared;
@@ -127,6 +128,7 @@ const USAGE: &str = "usage:
   inkwell chat [--model F] [--ctx N] [--temp T] [--top-p P] [--seed S] [--effort 0-0.99|none|low|medium|high|max] [--think] [--system TESTO]
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
+  inkwell verify [FILE...]   (SHA-256 and header of the model files, the default ones without arguments)
   inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off]   (API OpenAI /v1, Ollama /api, GUI /)
 comandi di sviluppo: inspect, dequant, ref, gpu-check, pcheck, profile, bench (argomenti posizionali)";
 
@@ -247,6 +249,19 @@ fn main() -> Result<()> {
     // `inkwell <command> --help` prints the usage instead of running the command (no command takes -h/--help)
     if args.len() > 2 && args[2..].iter().any(|a| a == "--help" || a == "-h") {
         println!("inkwell {}\n{USAGE}", env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
+    if args.get(1).map(String::as_str) == Some("verify") {
+        let mut files: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
+        if files.is_empty() {
+            files = [default_model(), default_model_precise(), default_model_ultra()].into_iter().map(PathBuf::from).filter(|p| p.exists()).collect();
+        }
+        if files.is_empty() {
+            anyhow::bail!("no model file found: inkwell verify FILE...");
+        }
+        if !modelhash::verify(&files)? {
+            std::process::exit(1);
+        }
         return Ok(());
     }
     #[cfg(target_os = "macos")]
