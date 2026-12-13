@@ -90,3 +90,23 @@ Reference: 13,080 tokens, q8, resume in 0.20 s. Each case starts a server on a c
 | server killed 0.3 s into a resume | the file is not touched; after the restart the resume works (0.32 s). |
 
 Validation, checksum and durability of the file are issue #83; this table is its measured starting point.
+
+## 5. Check of the first version of the sessions (PR #101 at 3cb65b5)
+
+Three named projects (`X-Inkwell-Session: project-A/B/C`), documents of about 60K tokens, every turn adds about 3,000
+tokens (like a tool result), order A B C three times, q8 (`raw-pr101/switch_named.jsonl`, stage `switch_named`).
+Binary 3cb65b5, sha256 `70e21a04…9fc4` (`raw-pr101/env.json`).
+
+| turn | request | tokens read from the cache | queue | KV reloaded |
+|---|---|---|---|---|
+| A1, B1, C1 | 57.7 / 59.6 / 58.8 s | 0 | 0.2 / 7.8 / 7.3 s | none |
+| A2 … C3 | 13.7-15.6 s | the whole previous prompt of the project (69,013 for A2, … 61,834 for C3) | 6.6-7.7 s | 3.1-3.6 s |
+
+- Every project resumed from its own previous turn, not from its first document as in section 3.
+- The save after every request (each turn read more than 2,048 new tokens) took 6.5-7.6 s and the next request waited
+  as long (`inkwell_queue_s`): the session was always already on disk when the project changed, so the suspend never
+  ran. Changed after this check (ffe472c): a named session is saved after a request only past 16,384 new tokens, and
+  otherwise when another session takes the VRAM.
+- The resumes took 3.1-3.6 s, against 0.5 s in section 3: free physical memory fell to 18 MiB during A1 (peak private
+  bytes of the server 17 GB), so the files were read from the disk, not from the Windows file cache.
+- The answers were empty (24 tokens, still thinking), as in sections 1-3.
