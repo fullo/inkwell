@@ -1,0 +1,4 @@
+{"label": "v074", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1125.3, "gen_tok_s": 61.4, "seconds": 12.72}
+{"label": "v074", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1391.2, "gen_tok_s": 65.5, "seconds": 10.98}
+{"label": "v074", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1196.6, "gen_tok_s": 58.4, "seconds": 10.83}
+{"label": "v074", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1248.0, "gen_tok_s": 54.6, "seconds": 11.11}

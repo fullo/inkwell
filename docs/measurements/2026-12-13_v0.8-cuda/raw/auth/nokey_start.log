@@ -1,0 +1,2 @@
+Error: --host 0.0.0.0 listens on the network: set an API key with --api-key KEY (or INKWELL_API_KEY); clients send it as 'Authorization: Bearer KEY' or 'x-api-key: KEY'
+exit 1

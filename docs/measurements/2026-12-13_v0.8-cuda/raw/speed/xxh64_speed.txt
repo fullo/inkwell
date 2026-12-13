@@ -1,0 +1,98 @@
+warning: unused import: `path::PathBuf`
+ --> vendor\tiny_http\src\connection.rs:7:5
+  |
+7 |     path::PathBuf,
+  |     ^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `SequentialWriter`
+ --> vendor\tiny_http\src\util\mod.rs:7:28
+  |
+7 | pub use self::sequential::{SequentialWriter, SequentialWriterBuilder};
+  |                            ^^^^^^^^^^^^^^^^
+
+warning: trait `MustBeShareDummy` is never used
+   --> vendor\tiny_http\src\lib.rs:164:7
+    |
+164 | trait MustBeShareDummy: Sync + Send {}
+    |       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tiny_http` (lib) generated 3 warnings (run `cargo fix --lib -p tiny_http` to apply 2 suggestions)
+warning: unused import: `Map`
+  --> src\server.rs:13:18
+   |
+13 | use serde_json::{Map, Value, json};
+   |                  ^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `td`
+   --> src\prefill.rs:991:13
+    |
+991 |         let td = (t * d * 4) as u64;
+    |             ^^ help: if this is intentional, prefix it with an underscore: `_td`
+    |
+    = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src\gpu.rs:1299:17
+     |
+1299 |             let mut get = |kind: &str| -> Result<[GT; 4]> {
+     |                 ----^^^
+     |                 |
+     |                 help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `cur` is never read
+    --> src\server.rs:1360:13
+     |
+1360 |             cur = None;
+     |             ^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `raw_type` is never read
+   --> src\gguf.rs:129:9
+    |
+124 | pub struct TensorInfo {
+    |            ---------- field in this struct
+...
+129 |     pub raw_type: u32,
+    |         ^^^^^^^^
+    |
+    = note: `TensorInfo` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `temp` is never read
+   --> src\gpu.rs:565:9
+    |
+540 | pub struct Engine {
+    |            ------ field in this struct
+...
+565 |     pub temp: f32,
+    |         ^^^^
+
+warning: field `ctlg` is never read
+  --> src\prefill.rs:14:5
+   |
+ 7 | pub struct PBufs {
+   |            ----- field in this struct
+...
+14 |     ctlg: u64,
+   |     ^^^^
+
+warning: `inkwell` (bin "inkwell" test) generated 7 warnings (run `cargo fix --bin "inkwell" -p inkwell --tests` to apply 3 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 3.92s
+     Running unittests src\main.rs (F:\claude\b-v08rc\release\deps\inkwell-f6285c86b9ed3d04.exe)
+
+running 1 test
+xxh64: 6.2 GB/s (3c887fb919bf591b)
+test kvfile::tests::xxh64_speed ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 90 filtered out; finished in 1.07s
+

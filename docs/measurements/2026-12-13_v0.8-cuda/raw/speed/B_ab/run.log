@@ -1,0 +1,97 @@
+[2026-12-13 17:07:12] B_ab v074 round 1
+{"label": "v074", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1296.0, "gen_tok_s": 62.5, "seconds": 11.96}
+{"label": "v074", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1375.2, "gen_tok_s": 65.4, "seconds": 11.05}
+{"label": "v074", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1342.4, "gen_tok_s": 65.8, "seconds": 9.31}
+{"label": "v074", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1214.4, "gen_tok_s": 64.0, "seconds": 9.75}
+{"label": "v074", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 878.1, "gen_tok_s": 65.4, "seconds": 12.3}
+{"label": "v074", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1316.2, "gen_tok_s": 65.9, "seconds": 11.16}
+[2026-12-13 17:10:40] B_ab v08 round 1
+{"label": "v08", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1348.2, "gen_tok_s": 66.7, "seconds": 11.3}
+{"label": "v08", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1416.3, "gen_tok_s": 67.0, "seconds": 10.74}
+{"label": "v08", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1406.4, "gen_tok_s": 65.1, "seconds": 9.31}
+{"label": "v08", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1244.5, "gen_tok_s": 67.7, "seconds": 9.35}
+{"label": "v08", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 964.7, "gen_tok_s": 65.3, "seconds": 11.87}
+{"label": "v08", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1292.5, "gen_tok_s": 65.1, "seconds": 11.29}
+[2026-12-13 17:13:48] B_ab v08 round 2
+{"label": "v08", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1337.3, "gen_tok_s": 66.8, "seconds": 11.56}
+{"label": "v08", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1361.5, "gen_tok_s": 66.5, "seconds": 10.93}
+{"label": "v08", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1411.7, "gen_tok_s": 66.7, "seconds": 9.25}
+{"label": "v08", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1239.4, "gen_tok_s": 68.2, "seconds": 9.23}
+{"label": "v08", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 970.7, "gen_tok_s": 65.9, "seconds": 11.81}
+{"label": "v08", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1320.3, "gen_tok_s": 66.1, "seconds": 11.14}
+[2026-12-13 17:16:53] B_ab v074 round 2
+{"label": "v074", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1308.8, "gen_tok_s": 63.1, "seconds": 11.88}
+{"label": "v074", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1313.3, "gen_tok_s": 65.3, "seconds": 11.17}
+{"label": "v074", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1351.5, "gen_tok_s": 67.9, "seconds": 9.04}
+{"label": "v074", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1215.8, "gen_tok_s": 67.8, "seconds": 9.29}
+{"label": "v074", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 975.3, "gen_tok_s": 63.5, "seconds": 12.03}
+{"label": "v074", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1283.3, "gen_tok_s": 65.9, "seconds": 11.22}
+[2026-12-13 17:20:03] B_ab v074 round 3
+{"label": "v074", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1343.7, "gen_tok_s": 66.6, "seconds": 11.29}
+{"label": "v074", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1360.9, "gen_tok_s": 65.0, "seconds": 11.14}
+{"label": "v074", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1413.6, "gen_tok_s": 61.5, "seconds": 9.83}
+{"label": "v074", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1184.6, "gen_tok_s": 64.7, "seconds": 9.71}
+Traceback (most recent call last):
+  File "F:\GitHub\Inference\docs\measurements\2026-12-09_v0.7-release\public\scripts\replay.py", line 18, in <module>
+    t0 = time.time(); r = post({**body, **COMMON}); dt = time.time() - t0
+                          ~~~~^^^^^^^^^^^^^^^^^^^^
+  File "F:\GitHub\Inference\docs\measurements\2026-12-09_v0.7-release\public\scripts\replay.py", line 13, in post
+    def post(b): return json.load(urllib.request.urlopen(urllib.request.Request(BASE + "/v1/chat/completions", json.dumps(b).encode(), {"content-type": "application/json"}), timeout=7200))
+                                  ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 189, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 489, in open
+    response = self._open(req, data)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 506, in _open
+    result = self._call_chain(self.handle_open, protocol, protocol +
+                              '_open', req)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 466, in _call_chain
+    result = func(*args)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1347, in http_open
+    return self.do_open(http.client.HTTPConnection, req)
+           ~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 1322, in do_open
+    r = h.getresponse()
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 1478, in getresponse
+    response.begin()
+    ~~~~~~~~~~~~~~^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 343, in begin
+    version, status, reason = self._read_status()
+                              ~~~~~~~~~~~~~~~~~^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\http\client.py", line 304, in _read_status
+    line = str(self.fp.readline(_MAXLINE + 1), "iso-8859-1")
+               ~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\socket.py", line 723, in readinto
+    return self._sock.recv_into(b)
+           ~~~~~~~~~~~~~~~~~~~~^^^
+ConnectionResetError: [WinError 10054] An existing connection was forcibly closed by the remote host
+[2026-12-13 17:22:59] B_ab v08 round 3
+[2026-12-13 17:25:41] B_ab v074 round 3
+{"label": "v074", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1125.3, "gen_tok_s": 61.4, "seconds": 12.72}
+{"label": "v074", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1391.2, "gen_tok_s": 65.5, "seconds": 10.98}
+{"label": "v074", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1196.6, "gen_tok_s": 58.4, "seconds": 10.83}
+{"label": "v074", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1248.0, "gen_tok_s": 54.6, "seconds": 11.11}
+Traceback (most recent call last):
+  File "F:\GitHub\Inference\docs\measurements\2026-12-09_v0.7-release\public\scripts\replay.py", line 18, in <module>
+    t0 = time.time(); r = post({**body, **COMMON}); dt = time.time() - t0
+                          ~~~~^^^^^^^^^^^^^^^^^^^^
+  File "F:\GitHub\Inference\docs\measurements\2026-12-09_v0.7-release\public\scripts\replay.py", line 13, in post
+    def post(b): return json.load(urllib.request.urlopen(urllib.request.Request(BASE + "/v1/chat/completions", json.dumps(b).encode(), {"content-type": "application/json"}), timeout=7200))
+                                  ~~~~~~~~~~~~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 189, in urlopen
+    return opener.open(url, data, timeout)
+           ~~~~~~~~~~~^^^^^^^^^^^^^^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 495, in open
+    response = meth(req, response)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 604, in http_response
+    response = self.parent.error(
+        'http', request, response, code, msg, hdrs)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 533, in error
+    return self._call_chain(*args)
+           ~~~~~~~~~~~~~~~~^^^^^^^
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 466, in _call_chain
+    result = func(*args)
+  File "C:\Users\fullo\AppData\Local\Programs\Python\Python313\Lib\urllib\request.py", line 613, in http_error_default
+    raise HTTPError(req.full_url, code, msg, hdrs, fp)
+urllib.error.HTTPError: HTTP Error 400: Bad Request

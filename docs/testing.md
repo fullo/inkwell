@@ -20,14 +20,41 @@ Every change to a GPU kernel, or to the host code that prepares its inputs, come
 not only a benchmark: the output of `gpu-check` / `pcheck` (CUDA) or `metal-test` (Metal) goes in the pull request
 (see the template). A speed gain with a wrong result is a regression.
 
-`gpu-check` and `pcheck` print the KL divergence and the top token of the GPU and of the CPU at every step; they do
-not stop at a threshold yet. The thresholds will be written here from the first runs of the 0.8 measurements, so that
-the checks can say pass or fail by themselves.
+`gpu-check` and `pcheck` print, at every step, the KL divergence KL(CPU || GPU) of the two distributions, the
+probability the CPU gives to its top token, and the top token of each. `gpu-check` feeds the prompt one token at a
+time (decode path), `pcheck` reads it in one batch (prompt path) and then decodes; both then follow the CPU's top
+token for N steps. With limits they end with a summary, `PASS` or `FAIL`, and exit 1 on `FAIL`:
+
+```
+inkwell gpu-check MODEL TOKENS 32 --max-kl 0.35 --max-mean-kl 0.03 --min-agree 0.85 --confident 0.6
+inkwell pcheck    MODEL TOKENS 32 --max-kl 0.35 --max-mean-kl 0.03 --min-agree 0.85 --confident 0.6
+```
+
+| option | fails when | value | highest seen without a fault |
+|---|---|---|---|
+| `--max-kl` | the KL of any step is over it | 0.35 | 0.173 (`pcheck`, fast file, 8-bit KV, step 0) |
+| `--max-mean-kl` | the mean KL over the steps is over it | 0.03 | 0.0116 (same run) |
+| `--min-agree` | the share of steps with the same top token is under it | 0.85 | lowest 0.909 (`pcheck`, fast, mixed KV: 30 of 33) |
+| `--confident` | the top tokens differ at a step where the CPU gives its own at least this probability | 0.6 | where it was printed (every `gpu-check`, the second series of `pcheck`), every difference was at a step where the CPU's top token had 0.44 or less |
+
+Source of the values: 31 runs without a fault on 2026-12-13 (`docs/measurements/2026-12-13_v0.8-cuda`, `raw/check` and
+`raw/check_limits`): the fast, ultra-fast and precise files, KV f16, q8 and mixed, both commands, the 82-token prompt
+of `scripts/check_prompt.txt`, 32 steps. The KL limits are at least twice the worst run; the agreement limit allows
+15% of different steps against 9.1% at worst. The same values hold for every file and KV type: the precise file is
+closer to the CPU than the fast one in `gpu-check` (largest KL 0.042 against 0.118), but its `pcheck` step 0 went from
+0.013 to 0.099 between two runs of the same command (the prompt path is not bit-for-bit repeatable; `gpu-check` gave
+the same digits every time), so a tighter limit for it would fail on noise. With a kernel left out on purpose
+(`INKWELL_SKIP=pos_add` in `pcheck`, `INKWELL_SKIP=rmsnorm` in `gpu-check`) every limit failed. The values come from
+one prompt and should be revised if a different prompt or a longer run gives larger values without a fault. The CPU
+reference keeps the KV cache in f32, so the KV type of the GPU is part of what is measured.
 
 ## Reference comparison with llama.cpp (once)
 Decided by Francesco (13/12): the tokens and logits of Inkwell are compared once with llama.cpp, on the same model
-file and prompt, to have the reference data; the comparison is not repeated afterwards. It needs the GPU and is done
-with the 0.8 measurements; the data will go in `docs/measurements/`.
+file and prompt, to have the reference data; the comparison is not repeated afterwards. Done on 2026-12-13 with
+llama.cpp b13171, the fast and the precise files, f16 KV in both, temperature 0, three ~500-token prompts (code,
+Italian prose, English prose): `docs/measurements/2026-12-13_v0.8-cuda/results.md`, section "Comparison with
+llama.cpp". `inkwell logprobs --model F --tokens a,b,c [--top 10] [--gen N]` prints the top-k log-probabilities per
+position that the comparison uses.
 
 ## Model files
 `inkwell verify [FILE...]` computes the SHA-256 of the model files and compares it with the files Inkwell was

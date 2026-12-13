@@ -4,8 +4,8 @@ set -u
 R=/f/GitHub/Inference
 M=$R/docs/measurements/2026-12-13_v0.8-cuda
 D=$M/raw
-INK='F:\claude\b-v08dev\release\inkwell.exe'       # branch measure/v0.8-cuda (main 7209c90 + check.rs/logprobs, dev commands only)
-INKU=/f/claude/b-v08dev/release/inkwell.exe
+INK='F:\claude\b-v08rc\release\inkwell.exe'       # branch measure/v0.8-cuda at 192340b (main 7209c90 + check.rs/logprobs, dev commands only)
+INKU=/f/claude/b-v08rc/release/inkwell.exe
 PY=/c/Users/fullo/.unsloth/studio/unsloth_studio/Scripts/python.exe
 LO=/f/claude/llama-b13171/bin/llama-server.exe     # ggml-org/llama.cpp b13171 (88405c1), the build of the 0.7.4 measurements
 IQ3='F:\GitHub\Inference\models\Inkling-2-Mini-UD-IQ3_XXS.gguf'    # fast, 8078d14, fd9cceda...
@@ -23,7 +23,7 @@ guard() {  # one heavy GPU process at a time
 }
 envjson() {  # dir label
     mkdir -p "$1"; [ -e "$1/env.json" ] && return 0
-    printf '{"inkwell_branch":"measure/v0.8-cuda","inkwell_commit":"%s","binary":"F:/claude/b-v08dev/release/inkwell.exe","binary_md5":"%s","llama_official":"b13171 88405c1afe4557e6e90e078650d94d61a3a568aa","gpu":"%s","vram_used_mib_before":%s,"other_compute_apps":"%s","date":"%s","measure":"%s"}\n' \
+    printf '{"inkwell_branch":"measure/v0.8-cuda","inkwell_commit":"%s","binary":"F:/claude/b-v08rc/release/inkwell.exe","binary_md5":"%s","llama_official":"b13171 88405c1afe4557e6e90e078650d94d61a3a568aa","gpu":"%s","vram_used_mib_before":%s,"other_compute_apps":"%s","date":"%s","measure":"%s"}\n' \
         "$(git -C $R rev-parse --short HEAD)" "$(md5sum $INKU | cut -d' ' -f1)" \
         "$(nvidia-smi --query-gpu=name,driver_version,memory.total,pstate,temperature.gpu --format=csv,noheader | tr -d '\r')" \
         "$(vram)" "$(nvidia-smi --query-compute-apps=process_name,used_memory --format=csv,noheader | tr '\r\n' ';;')" \

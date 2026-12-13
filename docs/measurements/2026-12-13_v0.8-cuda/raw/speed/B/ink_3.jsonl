@@ -1,0 +1,6 @@
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1342.6, "gen_tok_s": 67.3, "seconds": 11.21}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1405.7, "gen_tok_s": 66.7, "seconds": 10.78}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1397.9, "gen_tok_s": 66.4, "seconds": 9.15}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1373.2, "gen_tok_s": 67.1, "seconds": 9.17}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 923.7, "gen_tok_s": 65.5, "seconds": 12.02}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1289.5, "gen_tok_s": 65.7, "seconds": 11.23}
