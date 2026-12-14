@@ -5,6 +5,8 @@ conservando quanta più qualità del modello la scheda permette.**
 
 *[Read in English](README.md)*
 
+**Non sapete quali opzioni usare?** [Configurare Inkwell](https://fullo.github.io/inkwell/configure.it.html) fa cinque domande (sistema, scheda o Mac, programma, priorità, rete) e scrive il comando di avvio e le variabili, con la misura dietro ogni scelta.
+
 **Non sapete come funziona un motore di inferenza?** [La storia delle strategie di Inkwell](docs/storia.md) spiega ogni idea partendo da zero, con schemi, paragoni con la vita di tutti i giorni, domande e un esercizio da provare sul vostro PC.
 
 **Da dove vengono i numeri.** I numeri sul motore CUDA di Inkwell in questo README sono quelli di **Inkwell 0.8**
@@ -262,7 +264,8 @@ su disco (`--kv-cache-gb`), circa 65 GB mentre costruite il modello preciso, e u
 
 Per fermarlo premete `Ctrl+C` nella finestra di PowerShell.
 
-Su Mac seguite invece [macOS (Apple Silicon)](#macos-apple-silicon).
+Su Mac seguite invece [macOS (Apple Silicon)](#macos-apple-silicon). Per un'altra scheda, un altro programma o altre
+priorità, [Configurare Inkwell](https://fullo.github.io/inkwell/configure.it.html) dà il comando adatto al vostro caso.
 
 ## Installazione
 
@@ -478,7 +481,9 @@ I comandi solo per Mac che hanno dato questi numeri: `inkwell metal-test --model
 
 ## Collegare le app
 
-Inkwell non chiede chiavi API: se un'app ne vuole una, va bene qualunque valore.
+Inkwell avviato senza `--api-key` (il caso predefinito, in ascolto solo su questa macchina) non chiede chiavi API: se
+un'app ne vuole una, va bene qualunque valore. Con `--api-key` ([accesso da altre macchine](#accesso-da-altre-macchine))
+ogni app deve mandare quella chiave nel suo campo della chiave API.
 
 | app | come collegarla |
 |---|---|
@@ -502,7 +507,10 @@ claude
 I nomi di modello che iniziano con `claude-` vanno sulla modalità automatica (come `inkling-2-mini`). Il primo turno
 legge il system prompt e le definizioni dei tool di Claude Code; i turni successivi usano la cache. Solo testo: immagini e documenti nei messaggi vengono ignorati.
 
-**[pi](https://github.com/badlogic/pi-mono)**: aggiungete a `~/.pi/agent/models.json`
+**[pi](https://github.com/badlogic/pi-mono)**: con [Inkpen](https://github.com/fullo/inkpen), l'estensione di pi
+fatta per Inkwell, eseguite `pi install git:github.com/fullo/inkpen` e saltate la voce qui sotto: Inkpen registra da
+solo il provider `inkwell`, e una voce `inkwell` in `models.json` va tolta. Senza Inkpen, aggiungete a
+`~/.pi/agent/models.json`
 
 ```json
 "inkwell": {

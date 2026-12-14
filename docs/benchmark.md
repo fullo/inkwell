@@ -1,6 +1,6 @@
 # Inkwell benchmarks
 
-*[Leggi in italiano](benchmark.it.md) · [back to the README](../README.md)*
+*[Leggi in italiano](benchmark.it.md) · [back to the README](../README.md) · [configure Inkwell for your hardware](https://fullo.github.io/inkwell/configure.html)*
 
 This page has every measured number of **Inkwell 0.8**, how each one was measured, and how the speed changed from one
 version to the next.
