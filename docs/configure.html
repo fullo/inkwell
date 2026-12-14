@@ -1,0 +1,68 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Configure Inkwell</title>
+<meta name="description" content="Answer five questions and get the command to start Inkwell, the variables to set and the reason for each choice, from the measurements in the repository.">
+<style>
+:root{--bg:#fbfaf7;--fg:#1d2430;--muted:#4d5663;--card:#ffffff;--line:#e2ded4;--hi:#7c3aed;--warn:#b45309;--warnbg:#fff7ed;--stop:#b91c1c;--stopbg:#fef2f2}
+@media (prefers-color-scheme: dark){:root{--bg:#14181f;--fg:#e9e7e2;--muted:#b0b7c2;--card:#20262f;--line:#333b48;--hi:#c0a3ff;--warn:#fbbf24;--warnbg:#2a2212;--stop:#fca5a5;--stopbg:#2a1414}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font-family:system-ui,sans-serif;line-height:1.55}
+a{color:var(--hi)}
+header{display:flex;justify-content:space-between;align-items:flex-start;gap:1rem;padding:1.5rem;border-bottom:1px solid var(--line);max-width:1200px;margin:0 auto}
+header h1{font-size:1.8rem;margin:0 0 .35rem;line-height:1.2}
+.subtitle{color:var(--muted);margin:0}
+.other-lang{flex:0 0 auto;padding:.4rem .8rem;border:1px solid var(--line);border-radius:999px;color:var(--fg);text-decoration:none;font-size:.9rem}
+.layout{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:1.5rem;max-width:1200px;margin:0 auto;padding:1.5rem}
+@media (max-width:899px){.layout{grid-template-columns:1fr}}
+.intro{max-width:1200px;margin:0 auto;padding:1rem 1.5rem 0}
+.intro p{margin:.4rem 0;max-width:75ch}
+fieldset.q{border:1px solid var(--line);border-radius:10px;background:var(--card);margin:0 0 1rem;padding:.8rem 1rem}
+legend{font-weight:700;padding:0 .3rem}
+.opt{display:flex;gap:.5rem;align-items:flex-start;margin:.35rem 0}
+.opt input{margin-top:.3rem}
+ol.order{margin:.3rem 0;padding-left:0;list-style:none}
+ol.order li{margin:.35rem 0;display:flex;align-items:center;gap:.3rem}
+.pri{flex:1 1 auto}
+button.mv{margin-left:.3rem;min-width:2.2rem;padding:.2rem .5rem;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg);cursor:pointer}
+button.mv:disabled{opacity:.35;cursor:default}
+#result h2{margin-top:0}
+.step{border:1px solid var(--line);border-radius:10px;background:var(--card);padding:.8rem 1rem;margin:0 0 1rem}
+.step h3{margin:.2rem 0 .5rem}
+.box{border-radius:10px;padding:.7rem 1rem;margin:0 0 1rem}
+.warn{background:var(--warnbg);border:1px solid var(--warn)}
+.warn strong{color:var(--warn)}
+.stop{background:var(--stopbg);border:1px solid var(--stop)}
+.codebox{position:relative}
+pre{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:.7rem 4.5rem .7rem .8rem;white-space:pre-wrap;overflow-wrap:anywhere;font-size:.88rem}
+button.copy{position:absolute;top:.4rem;right:.4rem;padding:.2rem .6rem;border:1px solid var(--line);border-radius:6px;background:var(--card);color:var(--fg);cursor:pointer;font-size:.8rem}
+code{font-family:ui-monospace,SFMono-Regular,Consolas,monospace}
+.why{border-top:1px solid var(--line);padding-top:.4rem;margin-top:.4rem}
+.why p{margin:.3rem 0}
+.src{font-size:.85rem;color:var(--muted);margin:.2rem 0 .4rem}
+.muted{color:var(--muted)}
+footer{border-top:1px solid var(--line);padding:1.25rem 1.5rem;color:var(--muted);font-size:.9rem;max-width:1200px;margin:0 auto}
+</style>
+</head>
+<body>
+<header>
+  <div>
+    <h1>Configure Inkwell</h1>
+    <p class="subtitle">Five questions, one start command, and the reason for every choice</p>
+  </div>
+  <a class="other-lang" href="configure.it.html" hreflang="it">Italiano</a>
+</header>
+<div class="intro">
+  <p>Inkwell has many options: three modes, several context sizes, four formats for the memory of the context, a key for the network, and different settings for each program that talks to it. This page asks what you have and what you need, and writes the configuration for you.</p>
+  <p><strong>Every recommendation comes from a measurement or a document in the repository</strong>, and the link is next to it. Where your hardware has not been measured, the page gives the command with a notice instead of a number. Data as of Inkwell 0.8.</p>
+</div>
+<div class="layout">
+  <form id="questions" aria-label="Questions" onsubmit="return false"></form>
+  <div id="result" aria-live="polite"><noscript><p>This page needs JavaScript. The same information is in the README: <a href="https://github.com/fullo/inkwell/blob/main/README.md">README.md</a></p></noscript></div>
+</div>
+<footer>Measured on an RTX 5060 Ti 16 GB (Windows 11), an M5 Pro with 24 GB and, once, an M1 Pro with 16 GB. More: <a href="https://github.com/fullo/inkwell/blob/main/README.md">README</a>, <a href="https://github.com/fullo/inkwell/blob/main/docs/benchmark.md">benchmarks</a>, <a href="index.html">the history in pictures</a>.</footer>
+<script src="configure.js"></script>
+</body>
+</html>

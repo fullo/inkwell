@@ -5,6 +5,8 @@ model's quality as the card allows.**
 
 *[Leggi in italiano](README.it.md)*
 
+**Not sure which options to use?** [Configure Inkwell](https://fullo.github.io/inkwell/configure.html) asks five questions (system, card or Mac, program, priorities, network) and writes the start command and the variables, with the measurement behind each choice.
+
 **New to how an inference engine works?** [The history of Inkwell's strategies](docs/history.md) explains each idea from first principles, with diagrams, everyday comparisons, questions and an exercise to try on your PC.
 
 **Where the numbers come from.** The numbers about Inkwell's CUDA engine in this README are those of **Inkwell 0.8**
@@ -250,7 +252,8 @@ default, so you do not need to type any option.
 
 To stop it, press `Ctrl+C` in the PowerShell window.
 
-On a Mac, follow [macOS (Apple Silicon)](#macos-apple-silicon) instead.
+On a Mac, follow [macOS (Apple Silicon)](#macos-apple-silicon) instead. For another card, another program or other
+priorities, [Configure Inkwell](https://fullo.github.io/inkwell/configure.html) gives the command for your case.
 
 ## Installation
 
@@ -461,7 +464,9 @@ The Mac-only commands behind these numbers: `inkwell metal-test --model F` (ever
 
 ## Connecting apps
 
-Inkwell needs no API key: when an app asks for one, any value works.
+Inkwell started without `--api-key` (the default, listening only on this machine) needs no API key: when an app asks
+for one, any value works. With `--api-key` ([access from other machines](#access-from-other-machines)) every app
+must send that key in its API key field.
 
 | app | how to connect |
 |---|---|
@@ -485,7 +490,10 @@ claude
 Model names starting with `claude-` go to the automatic mode (as `inkling-2-mini`). The first turn reads Claude
 Code's system prompt and tool definitions; later turns reuse the cache. Text only: images and documents in the messages are ignored.
 
-**[pi](https://github.com/badlogic/pi-mono)**: add to `~/.pi/agent/models.json`
+**[pi](https://github.com/badlogic/pi-mono)**: with [Inkpen](https://github.com/fullo/inkpen), the pi extension
+made for Inkwell, run `pi install git:github.com/fullo/inkpen` and skip the entry below: Inkpen registers the
+`inkwell` provider by itself, and an `inkwell` entry in `models.json` must be removed. Without Inkpen, add to
+`~/.pi/agent/models.json`
 
 ```json
 "inkwell": {
