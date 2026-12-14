@@ -177,6 +177,7 @@ svg text.t-bold{font-weight:700}
     <div class="scheda"><svg viewBox="0 0 48 48" role="img" aria-label="Speed bars comparison"><rect x="5" y="10" width="18" height="8" rx="2" class="c-hi"/><rect x="5" y="22" width="26" height="8" rx="2" class="c-hi" opacity="0.6"/><rect x="5" y="34" width="14" height="8" rx="2" class="c-mute"/></svg><p><strong>How 0.6 overtook llama.cpp</strong> in prompt reading too, which changes did not work and why two targets were missed.</p></div>
     <div class="scheda"><svg viewBox="0 0 48 48" role="img" aria-label="Braking arrow"><line x1="8" y1="24" x2="34" y2="24" stroke="currentColor" stroke-width="3" stroke-linecap="round"/><polyline points="30 16 38 24 30 32" fill="none" stroke="currentColor" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/><line x1="38" y1="12" x2="38" y2="36" class="c-ram" stroke-width="4" stroke-linecap="round"/></svg><p><strong>An idea tried and stopped</strong>: speculative decoding, and why with a model made of experts it gains little.</p></div>
     <div class="scheda"><svg viewBox="0 0 48 48" role="img" aria-label="Check mark"><circle cx="24" cy="24" r="16" class="c-kv"/><polyline points="16 24 22 30 33 18" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><p><strong>How to check</strong> that a faster engine did not get worse.</p></div>
+    <div class="scheda"><svg viewBox="0 0 48 48" role="img" aria-label="Shield"><path d="M24 6 L40 12 V24 C40 33 33 40 24 43 C15 40 8 33 8 24 V12 Z" class="c-mem"/><polyline points="17 24 22 29 31 19" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><p><strong>What 0.8 checks</strong> before it trusts a file or a request, and how it keeps several projects of one person apart.</p></div>
   </div>
   <h3>What you need to know first</h3>
   <div class="riquadro">
@@ -231,8 +232,9 @@ svg text.t-bold{font-weight:700}
     <div class="versione mac"><div class="v-meta"><strong>v0.7.1</strong><span class="v-data">2026-12-11</span></div><p>a second engine for Macs with Apple chips (Metal)</p></div>
     <div class="versione mac"><div class="v-meta"><strong>v0.7.3</strong><span class="v-data">2026-12-12</span></div><p>faster Mac, compressed KV on Metal too</p></div>
     <div class="versione"><div class="v-meta"><strong>v0.7.4</strong><span class="v-data">2026-12-12</span></div><p>expert cache managed by the card (CUDA) · comparison with llama.cpp on the Mac</p></div>
+    <div class="versione"><div class="v-meta"><strong>v0.8.0</strong><span class="v-data">2026-12-13</span></div><p>model file, disk cache and requests checked before use · named sessions, checks with PASS or FAIL, prompt on the matrix units of the M5</p></div>
   </div>
-  <p>The chart <a href="https://github.com/fullo/inkwell/blob/main/docs/history_speed.png">of speed by version</a> uses these same versions: the first long-context measurements were made before 0.4 (2026-12-02, with the 0.2 and 0.3 engine), and for the first version there are only short-context numbers, in the commit messages.</p>
+  <p>The chart <a href="https://github.com/fullo/inkwell/blob/main/docs/history_speed.png">of speed by version</a> uses these same versions: the first long-context measurements were made before 0.4 (2026-12-02, with the 0.2 and 0.3 engine), and for the first version there are only short-context numbers, in the commit messages. From 0.6 on, the same tests were run with each version: <a href="https://github.com/fullo/inkwell/blob/main/docs/benchmark.md#version-by-version">the charts of the benchmark page</a> show them side by side, for CUDA and for the Mac.</p>
   <p class="fonte">Further reading: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#timeline">history: Timeline</a></p>
 </section>
 <section class="chapter" id="modello" data-title="The model">
@@ -1042,6 +1044,7 @@ svg text.t-bold{font-weight:700}
   </style>
 
   <h3>Resuming with v0.7.4</h3>
+  <p>Since 0.8 the files of the disk cache also carry a checksum, checked while they are read (about 0.5 s for a 3 GB file): see chapter 15. A clean measurement of the whole resume with 0.8 is still missing, so the numbers below are those of 0.7.4.</p>
   <div class="misure">
     <p>With v0.7.4, a resume costs 10.1 s with Inkwell versus 221.8 s with llama.cpp with the official build; with the slot saved and restored by hand a resume costs 20.2 s: 6.8 s of save before the shutdown plus 13.4 s from start to answer. Inkwell leaves nothing to hand: it saves and restores by itself.</p>
     <div class="bars" data-unit="seconds" data-max="221.8">
@@ -1051,7 +1054,7 @@ svg text.t-bold{font-weight:700}
     </div>
   </div>
 
-  <h3>One day of work (v0.7.4)</h3>
+  <h3>One day of work (speeds of 0.8, resumes of 0.7.4)</h3>
   <div class="misure">
     <p>Assumptions for a day: the conversation is 131,072 tokens long all day, the model writes 24,000 tokens in all, and the session is resumed 3 times. Time = 131,072 / prompt speed + 24,000 / generation speed + 3 × resume time. Speeds used: 1,336 tokens/s of prompt and 52.5 tokens/s of generation at 8 bits; 1,476 tokens/s and 60.0 tokens/s at 4 bits; official llama.cpp: 622 tokens/s (8 bits and 4 bits), 43.4 tokens/s at 8 bits and 43.2 tokens/s at 4 bits.</p>
     <div class="giorno">
@@ -1177,13 +1180,13 @@ svg text.t-bold{font-weight:700}
   </figure>
 
   <div class="misure">
-    <p>On an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context. With 0.7.4, against UD-Q8_K_XL with 16-bit memory:</p>
+    <p>On an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context. With 0.8 (measured with the code of 0.7.4, the same CUDA kernels), against UD-Q8_K_XL with 16-bit memory:</p>
     <div class="griglia-schede">
       <div class="scheda"><h4>Precise</h4><p class="td">15.4 GiB</p><ul><li>weights: official NVFP4</li><li>1.97 GiB in system memory: experts and the token-embedding table</li><li>prompt: 1,310 tokens/s</li><li>generation: 62.2 tokens/s</li><li>same top-1 token: 97.20%</li><li>ΔNLL: +0.0012</li></ul></div>
       <div class="scheda"><h4>Fast</h4><p class="td">14.5 GiB</p><ul><li>weights: UD-IQ3_XXS</li><li>prompt: 1,891 tokens/s</li><li>generation: 70.3 tokens/s</li><li>same top-1 token: 95.92%</li><li>ΔNLL: +0.0062</li></ul></div>
       <div class="scheda"><h4>Ultra-fast</h4><p class="td">11.1 GiB</p><ul><li>weights: UD-IQ2_XXS</li><li>prompt: 1,580 tokens/s</li><li>generation: 72.5 tokens/s</li><li>same top-1 token: 92.26%</li><li>ΔNLL: +0.0261</li></ul></div>
     </div>
-    <p>Speeds and VRAM: precise, median of 3 runs; fast, one run (the same code as 0.7.0, which measured 1,890 / 70.3 as the median of 3); ultra-fast, measured with v0.7.0, where 0.7.4 runs the same code.</p>
+    <p>Speeds and VRAM: precise, median of 3 runs; fast, one run (the same code as 0.7.0, which measured 1,890 / 70.3 as the median of 3); ultra-fast, measured with v0.7.0, where 0.8 runs the same code.</p>
     <p>Three runs of the precise mode with 8-bit memory gave ΔNLL between +0.0008 and +0.0016: differences smaller than about 0.001 are noise.</p>
   </div>
   <div class="bars" data-unit="token/s" data-max="72.5">
@@ -1246,27 +1249,27 @@ svg text.t-bold{font-weight:700}
   <div class="griglia-schede">
     <div class="scheda">
       <h4>Conversation on 32K tokens</h4>
-      <p><b>Precise:</b> 32K tokens plus max_tokens fits the precise context (65,536 by default): fine. With 0.7.4: 1,310 tokens/s prompt and 62.2 tokens/s generation.</p>
-      <p><b>Fast:</b> with 0.7.4: 1,891 tokens/s prompt and 70.3 tokens/s generation.</p>
-      <p><b>Ultra-fast:</b> with 0.7.4: 1,580 tokens/s prompt and 72.5 tokens/s generation (measured with v0.7.0). Only when asked for or when nothing else fits.</p>
+      <p><b>Precise:</b> 32K tokens plus max_tokens fits the precise context (65,536 by default): fine. With 0.8: 1,310 tokens/s prompt and 62.2 tokens/s generation.</p>
+      <p><b>Fast:</b> with 0.8: 1,891 tokens/s prompt and 70.3 tokens/s generation.</p>
+      <p><b>Ultra-fast:</b> with 0.8: 1,580 tokens/s prompt and 72.5 tokens/s generation (measured with v0.7.0). Only when asked for or when nothing else fits.</p>
     </div>
     <div class="scheda">
       <h4>Agent on 128K tokens of code</h4>
       <p><b>Precise:</b> with the default precise context (65,536 tokens) it does not fit; the server moves to the fast weights.</p>
       <p><b>Fast:</b> context 204,800 by default: 128K tokens fit.</p>
-      <p><b>Ultra-fast:</b> not measured with 0.7.4.</p>
+      <p><b>Ultra-fast:</b> not measured.</p>
     </div>
     <div class="scheda">
       <h4>Book of 99,206 tokens</h4>
       <p><b>Precise:</b> with the default precise context (65,536 tokens) it does not fit; the server moves to the fast weights.</p>
       <p><b>Fast:</b> context 204,800 by default: 99,206 tokens fit.</p>
-      <p><b>Ultra-fast:</b> not measured with 0.7.4.</p>
+      <p><b>Ultra-fast:</b> not measured.</p>
     </div>
     <div class="scheda">
       <h4>Context 262,144 tokens (<code>--ctx auto</code>)</h4>
       <p><b>Precise:</b> no context keeps every weight in VRAM: <code>auto</code> gives 65,536.</p>
-      <p><b>Fast:</b> 156,672 with the KV at 8 bits (163,840 already sends 18 experts to RAM); measured with v0.7.0, the plan did not change in 0.7.4.</p>
-      <p><b>Ultra-fast:</b> 262,144 with the mixed KV, measured with v0.7.0; the plan did not change in 0.7.4.</p>
+      <p><b>Fast:</b> 156,672 with the KV at 8 bits (163,840 already sends 18 experts to RAM); measured with v0.7.0, the plan did not change up to 0.8.</p>
+      <p><b>Ultra-fast:</b> 262,144 with the mixed KV, measured with v0.7.0; the plan did not change up to 0.8.</p>
     </div>
     <div class="scheda">
       <h4>12 GB card</h4>
@@ -1902,7 +1905,7 @@ svg text.t-bold{font-weight:700}
   </figure>
 
   <h3>Speed and memory per mode</h3>
-  <p>A measurement at 32K tokens in the history appendix shows how much RAM weighs. In precise mode the Q4_K_XL file does not fit in 16 GB: 3.5-4.6 GB of experts stay in RAM and are read over PCIe for every token, losing about two thirds of the generation speed (18-20 tokens/s). With the official NVFP4 (the same experts plus the last four layers converted to NVFP4) only about 2 GB stay in RAM: twice as fast (33-40 tokens/s). Fast and ultra-fast: everything fits in VRAM at 50-57 tokens/s, and the ultra-fast file leaves 4 GB of VRAM free on a 16 GB card. In precise mode the compressed KV is both faster and as accurate as f16: it leaves more VRAM for the experts.</p>
+  <p>A measurement at 32K tokens made before v0.6 (<a href="https://github.com/fullo/inkwell/blob/v0.8.0/docs/history.md#appendix-the-benchmark-page-before-v06">old benchmark page, kept at tag v0.8.0</a>) shows how much RAM weighs. In precise mode the Q4_K_XL file does not fit in 16 GB: 3.5-4.6 GB of experts stay in RAM and are read over PCIe for every token, losing about two thirds of the generation speed (18-20 tokens/s). With the official NVFP4 (the same experts plus the last four layers converted to NVFP4) only about 2 GB stay in RAM: twice as fast (33-40 tokens/s). Fast and ultra-fast: everything fits in VRAM at 50-57 tokens/s, and the ultra-fast file leaves 4 GB of VRAM free on a 16 GB card. In precise mode the compressed KV is both faster and as accurate as f16: it leaves more VRAM for the experts.</p>
 
   <div class="bars" data-unit="token/s" data-max="57">
     <div class="bar" data-value="18" style="--v:0.316"><span class="label">Precise, Q4_K_XL</span><span class="val">18-20</span></div>
@@ -2898,8 +2901,8 @@ svg text.t-bold{font-weight:700}
 
 <!-- 16-llama-oggi.html -->
 <section class="chapter" id="llamaoggi" data-title="13. llama.cpp today">
-  <h2><span class="num">13</span> Against llama.cpp, today (0.7.4)</h2>
-  <p class="lead">With 0.7.4, Inkwell beats llama.cpp (Unsloth's build and the official build) in prompt reading and generation on a fast file, and generates faster on a precise file. The fair comparison is at the same number of bits, and on the Mac it must be done at 16 bits.</p>
+  <h2><span class="num">13</span> Against llama.cpp, today (0.8)</h2>
+  <p class="lead">With 0.8, Inkwell beats llama.cpp (Unsloth's build and the official build) in prompt reading and generation on a fast file, and generates faster on a precise file. The fair comparison is at the same number of bits, and on the Mac it must be done at 16 bits.</p>
 
   <div class="idea">
     <h4>The idea</h4>
@@ -2928,36 +2931,36 @@ svg text.t-bold{font-weight:700}
     <figcaption>Two llama.cpp builds, not one: Unsloth's build b13146 reads prompts 1.2 to 2.1 times faster than the official release b13171. The comparison below uses both builds.</figcaption>
   </figure>
   <h3>Fast file (UD-IQ3_XXS): Inkwell ahead in prompt reading and generation</h3>
-  <p>Prompt reading in tokens/s, 12/12/2026. Inkwell: median of 3 runs at 256K with 8-bit memory, where experts are in RAM; one run in the other rows. llama.cpp: median of 3 runs.</p>
+  <p>Prompt reading in tokens/s, 12/12/2026. Inkwell 0.8, measured with the code of 0.7.4, whose CUDA kernels 0.8 runs unchanged (measured again on 13/12/2026, within 1%): median of 3 runs at 256K with 8-bit memory, where experts are in RAM; one run in the other rows. llama.cpp: median of 3 runs.</p>
   <div class="misure">
     <div class="bars" data-unit="token/s (prompt reading)" data-max="1896">
       <div class="bar-pair"><div class="pair-label">8-bit memory, 32K</div>
-        <div class="bar hi" data-value="1885" style="--v:0.994"><span class="label">Inkwell 0.7.4</span><span class="val">1,885</span></div>
+        <div class="bar hi" data-value="1885" style="--v:0.994"><span class="label">Inkwell 0.8</span><span class="val">1,885</span></div>
         <div class="bar alt" data-value="1393" style="--v:0.735"><span class="label">Unsloth b13146</span><span class="val">1,393</span></div>
         <div class="bar alt" data-value="1136" style="--v:0.599"><span class="label">official b13171</span><span class="val">1,136</span></div>
       </div>
       <div class="bar-pair"><div class="pair-label">8-bit memory, 128K</div>
-        <div class="bar hi" data-value="1336" style="--v:0.705"><span class="label">Inkwell 0.7.4</span><span class="val">1,336</span></div>
+        <div class="bar hi" data-value="1336" style="--v:0.705"><span class="label">Inkwell 0.8</span><span class="val">1,336</span></div>
         <div class="bar alt" data-value="1060" style="--v:0.559"><span class="label">Unsloth b13146</span><span class="val">1,060</span></div>
         <div class="bar alt" data-value="622" style="--v:0.328"><span class="label">official b13171</span><span class="val">622</span></div>
       </div>
       <div class="bar-pair"><div class="pair-label">8-bit memory, 256K</div>
-        <div class="bar hi" data-value="788" style="--v:0.416"><span class="label">Inkwell 0.7.4 (1.93 GiB in RAM)</span><span class="val">788</span></div>
+        <div class="bar hi" data-value="788" style="--v:0.416"><span class="label">Inkwell 0.8 (1.93 GiB in RAM)</span><span class="val">788</span></div>
         <div class="bar alt" data-value="715" style="--v:0.377"><span class="label">Unsloth b13146 (-ncmoe 2)</span><span class="val">715</span></div>
         <div class="bar alt" data-value="291" style="--v:0.153"><span class="label">official b13171 (-ncmoe 8)</span><span class="val">291</span></div>
       </div>
       <div class="bar-pair"><div class="pair-label">4-bit memory, 32K</div>
-        <div class="bar hi" data-value="1896" style="--v:1.000"><span class="label">Inkwell 0.7.4</span><span class="val">1,896</span></div>
+        <div class="bar hi" data-value="1896" style="--v:1.000"><span class="label">Inkwell 0.8</span><span class="val">1,896</span></div>
         <div class="bar alt" data-value="1401" style="--v:0.739"><span class="label">Unsloth b13146</span><span class="val">1,401</span></div>
         <div class="bar alt" data-value="1135" style="--v:0.599"><span class="label">official b13171</span><span class="val">1,135</span></div>
       </div>
       <div class="bar-pair"><div class="pair-label">4-bit memory, 128K</div>
-        <div class="bar hi" data-value="1476" style="--v:0.778"><span class="label">Inkwell 0.7.4</span><span class="val">1,476</span></div>
+        <div class="bar hi" data-value="1476" style="--v:0.778"><span class="label">Inkwell 0.8</span><span class="val">1,476</span></div>
         <div class="bar alt" data-value="1065" style="--v:0.562"><span class="label">Unsloth b13146</span><span class="val">1,065</span></div>
         <div class="bar alt" data-value="622" style="--v:0.328"><span class="label">official b13171</span><span class="val">622</span></div>
       </div>
       <div class="bar-pair"><div class="pair-label">4-bit memory, 256K</div>
-        <div class="bar hi" data-value="931" style="--v:0.491"><span class="label">Inkwell 0.7.4</span><span class="val">931</span></div>
+        <div class="bar hi" data-value="931" style="--v:0.491"><span class="label">Inkwell 0.8</span><span class="val">931</span></div>
         <div class="bar alt" data-value="785" style="--v:0.414"><span class="label">Unsloth b13146</span><span class="val">785</span></div>
         <div class="bar alt" data-value="382" style="--v:0.201"><span class="label">official b13171</span><span class="val">382</span></div>
       </div>
@@ -2969,26 +2972,26 @@ svg text.t-bold{font-weight:700}
   <p>Neither engine fits this file on a 16 GB card; both keep some experts in the PC's memory (llama.cpp with <code>-ncmoe 1</code>, its fastest setting here; Inkwell moves them between RAM and the card as the text needs them). On 32K tokens of source code Inkwell writes 59.8 tokens/s against 53.7 for Unsloth and 50.9 official, and reads the prompt slower than Unsloth's build and faster than the official one (1,268 against 1,407 and 1,146). On five short public requests (2-5K tokens: code review, a C function, a translation, a table, tools) Inkwell generates 13% faster (68.8 against 61.1) and reads 3% slower (1,340 against 1,375); on an opening of <em>I promessi sposi</em> it generates 11% faster and reads 6% slower.</p>
   <div class="misure">
     <div class="bars" data-unit="token/s (prompt reading)" data-max="1407">
-      <div class="bar hi" data-value="1268" style="--v:0.9"><span class="label">32K source code · Inkwell 0.7.4</span><span class="val">1,268</span></div>
+      <div class="bar hi" data-value="1268" style="--v:0.9"><span class="label">32K source code · Inkwell 0.8</span><span class="val">1,268</span></div>
       <div class="bar alt" data-value="1407" style="--v:1"><span class="label">32K source code · Unsloth b13146 (<code>-ncmoe 1</code>)</span><span class="val">1,407</span></div>
       <div class="bar alt" data-value="1146" style="--v:0.815"><span class="label">32K source code · official b13171 (<code>-ncmoe 1</code>)</span><span class="val">1,146</span></div>
     </div>
     <div class="bars" data-unit="token/s (generation)" data-max="68.8">
-      <div class="bar hi" data-value="68.8" style="--v:1"><span class="label">Public requests 2-5K (mean) · Inkwell 0.7.4</span><span class="val">68.8</span></div>
+      <div class="bar hi" data-value="68.8" style="--v:1"><span class="label">Public requests 2-5K (mean) · Inkwell 0.8</span><span class="val">68.8</span></div>
       <div class="bar alt" data-value="61.1" style="--v:0.887"><span class="label">Public requests 2-5K (mean) · Unsloth b13146</span><span class="val">61.1</span></div>
       <div class="bar alt" data-value="56.8" style="--v:0.827"><span class="label">Public requests 2-5K (mean) · official b13171</span><span class="val">56.8</span></div>
     </div>
     <p>Generation at 32K tokens of source code: 59.8 / 53.7 / 50.9 (Inkwell / Unsloth / official).</p>
   </div>
   <h3>Resuming, needle in a haystack and longer context</h3>
-  <p>Three different tests, three answers. Resuming: a 128K-token conversation is answered 10.1 s after the server starts, with 8-bit or 4-bit memory; llama.cpp (official build) read it again in 222 s, or took 13.4 / 12.9 s when the slot had been saved and restored by hand. Needle in a haystack: 21 tests from 32K to 256K tokens, depth 10/50/90%, Inkwell 20 of 21, llama.cpp (official) 19 of 21; every miss stopped at the 600-token answer limit while the model was still reasoning; repeated 5 times each, the 32K tests found the fact 28 times of 30 with Inkwell. Longer context: both start with 393,216 tokens and 4-bit memory; with a short prompt Inkwell generates at 72.3 tokens/s and llama.cpp (official) at 68.8.</p>
+  <p>Three different tests, three answers. Resuming (measured with 0.7.4, before the checksums of 0.8): a 128K-token conversation is answered 10.1 s after the server starts, with 8-bit or 4-bit memory; llama.cpp (official build) read it again in 222 s, or took 13.4 / 12.9 s when the slot had been saved and restored by hand. Needle in a haystack: 21 tests from 32K to 256K tokens, depth 10/50/90%, Inkwell 20 of 21, llama.cpp (official) 19 of 21; every miss stopped at the 600-token answer limit while the model was still reasoning; repeated 5 times each, the 32K tests found the fact 28 times of 30 with Inkwell. Longer context: both start with 393,216 tokens and 4-bit memory; with a short prompt Inkwell generates at 72.3 tokens/s and llama.cpp (official) at 68.8.</p>
   <figure class="fig">
     <svg viewBox="0 0 640 230" role="img" aria-label="Three cards: resuming in 10.1 s against 222 s; needle in a haystack 20 of 21 against 19 of 21; context 393,216 tokens, 72.3 against 68.8 tokens/s">
       <rect x="20" y="20" width="190" height="190" rx="12" class="c-kv"/>
       <text x="115" y="52" text-anchor="middle" class="t-bold">Resuming</text>
       <text x="115" y="80" text-anchor="middle" class="t-small">128K-token conversation</text>
       <text x="115" y="120" text-anchor="middle" class="t-bold">10.1 s</text>
-      <text x="115" y="145" text-anchor="middle" class="t-small">Inkwell, 8 and 4 bits</text>
+      <text x="115" y="145" text-anchor="middle" class="t-small">Inkwell 0.7.4, 8 and 4 bits</text>
       <text x="115" y="172" text-anchor="middle" class="t-small">llama.cpp: 222 s, or 13.4 s</text>
       <text x="115" y="190" text-anchor="middle" class="t-small">with the slot saved by hand</text>
       <rect x="225" y="20" width="190" height="190" rx="12" class="c-hi"/>
@@ -3143,6 +3146,51 @@ svg text.t-bold{font-weight:700}
   <details class="domanda"><summary><b>Question 14.1</b> One run says the new build is 0.0006 worse. What do you do before believing it?</summary><p>Run both builds several times, alternating them, on a GPU with nothing else running. Compare the ranges, not single values.</p></details>
   <details class="domanda"><summary><b>Question 14.2</b> Why is the needle test not enough on its own?</summary><p>It checks that a fact can be found, not how sure the model is of every word. A small loss in perplexity can leave the needle test perfect.</p></details>
 <p class="fonte">Further reading: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#9-how-we-check-that-faster-did-not-become-worse">history: How we check that faster did not become worse</a><br><a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#long-context-inkwell-and-llamacpp">history: Long context: Inkwell and llama.cpp</a><br><a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#long-context-recall">history: Long-context recall</a></p>
+</section>
+
+<!-- 17b-v08.html -->
+<section class="chapter" id="v08" data-title="15. v0.8: checking what comes from outside">
+  <h2><span class="num">15</span> v0.8: checking what comes from outside</h2>
+  <p class="lead">In 0.8 the CUDA engine computes as in 0.7.4: same kernels, speed within 1%. What changed is everything around it: what Inkwell accepts from outside, how it keeps the projects of one person apart, and how its checks say "pass" or "fail". On the Mac, prompt reading got faster.</p>
+
+  <div class="idea">
+    <h4>The idea</h4>
+    <p>A library that takes back returned books checks the label and the pages before putting a book on the shelf, because a damaged book harms the next reader. Since 0.8 Inkwell does the same with a model file, a cache file and a network request: it checks them before using them.</p>
+  </div>
+
+  <h3>Every file and every request is checked</h3>
+  <ul>
+    <li><b>The model file:</b> every count, length and position in the header is checked against the real size of the file. A damaged file gives an error message, never a crash.</li>
+    <li><b>The disk cache:</b> every file carries a checksum, a short number computed from all its bytes, like a fingerprint. If one byte changed, the number differs: Inkwell deletes the file and reads the prompt again. The checksum runs at 6.2 GB/s on the test PC, about 0.5 s for a 3.04 GB file.</li>
+    <li><b>Network requests:</b> from another machine Inkwell needs a key, and with a key every request needs it, also from the same PC, because a tunnel on the PC makes every client look local. Bodies up to 32 MB, at most 64 open requests.</li>
+  </ul>
+
+  <h3>One person, several projects</h3>
+  <p>Only one long memory (KV) fits in 16 GB. A client can name the project with <code>X-Inkwell-Session</code>: when another project arrives, Inkwell saves the memory on the card to disk, then loads the other one. Saving costs about 3 s per GB and a resume at most 5.1 s from the disk, against 110.3 s to read a 116,569-token prompt again. Saving after every turn made the next request wait 6.5-7.6 s, so a project is saved after reading 16,384 new tokens or more, or when another project takes the card, and always after the answer has been sent.</p>
+  <div class="misure">
+    <div class="bars" data-unit="seconds, 116,569 tokens with 8-bit memory" data-max="110.3">
+      <div class="bar hi" data-value="5.1" style="--v:0.046"><span class="label">resume from disk (at most)</span><span class="val">5.1 s</span></div>
+      <div class="bar" data-value="8.3" style="--v:0.075"><span class="label">save to disk</span><span class="val">8.3 s</span></div>
+      <div class="bar alt" data-value="110.3" style="--v:1"><span class="label">read the prompt again</span><span class="val">110.3 s</span></div>
+    </div>
+  </div>
+
+  <h3>Checks that end with a verdict</h3>
+  <p><code>gpu-check</code> and <code>pcheck</code> compare the GPU with the plain CPU implementation of the model. Since 0.8 they end with PASS or FAIL against limits at least twice the worst clean run. Two faults put in on purpose gave FAIL; two other skips did not change the result, so the limits were not tested on them. Compared once with llama.cpp token by token, Inkwell puts the same token first in 96.9-100% of the positions.</p>
+
+  <h3>On the Mac: the matrix units of the M5</h3>
+  <p>Reading a prompt is a problem of arithmetic (chapter 2), so it gains from the units of the M5 that multiply small matrices in one instruction; writing is a problem of memory (chapter 1), so it does not.</p>
+  <div class="misure">
+    <div class="bars" data-unit="token/s, 2,000-token prompt, M5 Pro, fast file" data-max="573.9">
+      <div class="bar" data-value="395.3" style="--v:0.689"><span class="label">v0.7.3</span><span class="val">395.3</span></div>
+      <div class="bar hi" data-value="573.9" style="--v:1"><span class="label">0.8</span><span class="val">573.9</span></div>
+    </div>
+    <p>Writing stays at 52.3 tokens/s in both versions.</p>
+  </div>
+
+  <details class="domanda"><summary><b>Question 15.1</b> The checksum takes about 0.5 s on a 3 GB file. Why is it worth it?</summary><p>Without it a damaged file would give the model a wrong memory without any warning. With it, the worst case is reading the prompt again: slow, but correct.</p></details>
+  <details class="domanda"><summary><b>Question 15.2</b> Why do the matrix units of the M5 speed up prompt reading and not writing?</summary><p>Reading a prompt multiplies each weight by many tokens at once, so the limit is arithmetic; writing reads every weight for one token only, so the limit is how fast memory delivers bytes.</p></details>
+  <p class="fonte">Further reading: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#13-v08-checking-what-comes-from-outside">history: v0.8: checking what comes from outside</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-cuda/results.md">0.8 measurements (CUDA)</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_sessions/results.md">sessions</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md">0.8 on the Mac</a></p>
 </section>
 
 <!-- 18-glossario.html -->
