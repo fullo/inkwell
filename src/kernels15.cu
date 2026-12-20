@@ -8,6 +8,11 @@
 // at this visit) and plans a swap: the expert in RAM goes to the slot, the one in the slot goes to the host place the
 // first one leaves. expert_swap then exchanges the bytes (PCIe reads one way, writes the other). The weights only
 // move: the GEMVs read the same bytes as before, from VRAM. No CPU work and no synchronization per token.
+//
+// Elastic places (slots s >= n_base): VRAM in the part of the KV cache the conversation has not reached yet. They
+// hold copies: an expert brought into one keeps its place in RAM (home[g]), so filling one is a copy one way and
+// leaving one moves no bytes (the tables point at the home again). The host retires them (slot_cls = -1) before the
+// KV grows into them and gives them back when a shorter conversation starts. An empty one has owner -1.
 // =============================================================================================
 
 // planned swaps of one visit: entries 2j (gate_up) and 2j+1 (down) of swap j, n swaps
@@ -26,7 +31,7 @@ extern "C" __global__ void expert_lru(int il, const int* ids, int k, int n_exp, 
                                       const unsigned long long* slot_gu, const unsigned long long* slot_dn,
                                       const unsigned long long* hs_gu, const unsigned long long* hs_dn,
                                       unsigned long long* const* tabs, const unsigned* cls_n16, unsigned* tick_p,
-                                      LruSwaps* sw, unsigned long long* stats) {
+                                      LruSwaps* sw, unsigned long long* stats, int n_base, int* home) {
     __shared__ unsigned tick;
     __shared__ int miss[16];
     __shared__ int nmiss;
@@ -69,22 +74,33 @@ extern "C" __global__ void expert_lru(int il, const int* ids, int k, int n_exp, 
                 int s = (int)(best & 0xffffffffu);
                 int go = owner[s];
                 int h = -loc[g] - 1;
+                bool el = s >= n_base;
+                unsigned once = el ? 0x80000000u : 0u;
                 sw->a[2 * out] = slot_gu[s];
                 sw->b[2 * out] = hs_gu[h];
-                sw->n16[2 * out] = cls_n16[2 * c];
+                sw->n16[2 * out] = cls_n16[2 * c] | once;
                 sw->a[2 * out + 1] = slot_dn[s];
                 sw->b[2 * out + 1] = hs_dn[h];
-                sw->n16[2 * out + 1] = cls_n16[2 * c + 1];
+                sw->n16[2 * out + 1] = cls_n16[2 * c + 1] | once;
                 ++out;
                 loc[g] = s;
                 owner[s] = g;
                 age[s] = tick;
-                loc[go] = -h - 1;
-                int li = g / n_exp, ei = g % n_exp, lo = go / n_exp, eo = go % n_exp;
+                int li = g / n_exp, ei = g % n_exp;
                 tabs[2 * li][ei] = slot_gu[s];
                 tabs[2 * li + 1][ei] = slot_dn[s];
-                tabs[2 * lo][eo] = hs_gu[h];
-                tabs[2 * lo + 1][eo] = hs_dn[h];
+                // the expert leaving: to the place the new one left (VRAM place), or back to its home (elastic)
+                int hg = h;
+                if (el) {
+                    home[g] = h;
+                    hg = go >= 0 ? home[go] : -1;
+                }
+                if (go >= 0) {
+                    int lo = go / n_exp, eo = go % n_exp;
+                    loc[go] = -hg - 1;
+                    tabs[2 * lo][eo] = hs_gu[hg];
+                    tabs[2 * lo + 1][eo] = hs_dn[hg];
+                }
                 stats[0] += 1;
                 stats[2] += 16ull * (cls_n16[2 * c] + cls_n16[2 * c + 1]);
             }
@@ -102,21 +118,32 @@ extern "C" __global__ void expert_swap(const LruSwaps* sw) {
     int e = blockIdx.y;
     if (e >= 2 * sw->n) return;
     uint4* A = (uint4*)sw->a[e];
-    uint4* B = (uint4*)sw->b[e];
+    const uint4* B = (const uint4*)sw->b[e];
     unsigned m = sw->n16[e];
     unsigned stride = gridDim.x * blockDim.x;
     unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (m & 0x80000000u) {
+        // elastic place: the copy in RAM stays where it is
+        m &= 0x7fffffffu;
+        for (; i + 3 * stride < m; i += 4 * stride) {
+            uint4 x0 = B[i], x1 = B[i + stride], x2 = B[i + 2 * stride], x3 = B[i + 3 * stride];
+            A[i] = x0; A[i + stride] = x1; A[i + 2 * stride] = x2; A[i + 3 * stride] = x3;
+        }
+        for (; i < m; i += stride) A[i] = B[i];
+        return;
+    }
+    uint4* Bw = (uint4*)sw->b[e];
     // four loads from each side in flight before the stores: the host reads are latency bound
     for (; i + 3 * stride < m; i += 4 * stride) {
         uint4 x0 = B[i], x1 = B[i + stride], x2 = B[i + 2 * stride], x3 = B[i + 3 * stride];
         uint4 y0 = A[i], y1 = A[i + stride], y2 = A[i + 2 * stride], y3 = A[i + 3 * stride];
         A[i] = x0; A[i + stride] = x1; A[i + 2 * stride] = x2; A[i + 3 * stride] = x3;
-        B[i] = y0; B[i + stride] = y1; B[i + 2 * stride] = y2; B[i + 3 * stride] = y3;
+        Bw[i] = y0; Bw[i + stride] = y1; Bw[i + 2 * stride] = y2; Bw[i + 3 * stride] = y3;
     }
     for (; i < m; i += stride) {
         uint4 x = B[i], y = A[i];
         A[i] = x;
-        B[i] = y;
+        Bw[i] = y;
     }
     __threadfence_system();
 }

@@ -986,6 +986,7 @@ impl Engine {
         if t == 0 || t > self.pt {
             bail!("bad chunk size {t}");
         }
+        self.kv_write(t)?;
         let c = &self.cfg;
         let p = &self.pb;
         let d = c.n_embd;

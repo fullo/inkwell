@@ -1,0 +1,10 @@
+console: {'delay_ms': 0, 'mode': 'token'}
+{"tag": "token-warm", "kind": "short", "prompt_tokens": 1127, "cached": 0, "completion_tokens": 178, "prompt_tps": 1138.563018301264, "gen_tps": 69.21531991670831, "wall_s": 3.57, "warmup": true}
+{"tag": "token-short0", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 201, "prompt_tps": 1286.4155092443439, "gen_tps": 69.32922628376515, "wall_s": 3.78}
+{"tag": "token-short1", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 209, "prompt_tps": 1287.1538734259893, "gen_tps": 68.80322744417869, "wall_s": 3.92}
+{"tag": "token-short2", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 221, "prompt_tps": 1292.2713352794542, "gen_tps": 68.95857296567452, "wall_s": 4.08}
+{"tag": "token-long0", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 246, "prompt_tps": 1468.9303098472164, "gen_tps": 66.33001398349941, "wall_s": 15.97}
+{"tag": "token-long1", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 186, "prompt_tps": 1461.859994669123, "gen_tps": 66.26548260937226, "wall_s": 16.91}
+{"tag": "token-long2", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 186, "prompt_tps": 1473.3409020457548, "gen_tps": 66.4559607781207, "wall_s": 16.66}
+{"polls": 65, "visits": 48, "routing_rows": 48, "routing_decode_sum": 71040, "tokens": 256, "tokens_with_alts": 256, "ids_per_token": 384, "config": {"delay_ms": 0, "mode": "token"}, "last_req_traced": true}
+SUMMARY {"state": "token", "short": {"prompt_tps": 1287.1538734259893, "gen_tps": 68.95857296567452, "prompt_tokens": 1128, "completion_tokens": [201, 209, 221]}, "long": {"prompt_tps": 1468.9303098472164, "gen_tps": 66.33001398349941, "prompt_tokens": 17976, "completion_tokens": [246, 186, 186]}}
