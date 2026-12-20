@@ -399,6 +399,7 @@ impl Engine {
         let key = format!("{kname} {}", if l.swa { "window" } else { "global" });
         self.launch_k(kname, grid, threads, 0, &args, &key)?;
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
+        self.lora_o(il, p.att, p.ao, t)?;
         if ip % c.block == 0 {
             let slot_p = *pool_next;
             *pool_next += 1;

@@ -1469,6 +1469,82 @@ writing reads every weight for one token only, so the limit is how fast memory d
 arithmetic does not help.
 </details>
 
+## 14. A correction you can switch on and off: the LoRA
+
+Francesco also uses Inkwell for IT security and risk analysis: explaining an attack to the people who defend against
+it, writing a rule that finds it in the logs, preparing a penetration test checklist. On 16 requests of this kind the
+official model never refused outright, but 8 answers started with a partial refusal ("I can't provide ready-to-use
+strings") and stayed generic. We needed a way to remove this caution when the work calls for it, and keep it for
+everything else.
+
+### What a LoRA is
+
+Every layer multiplies its input by a large table of numbers, the weights W: the attention output takes 3,072 numbers
+and gives back 2,304, so it holds 2,304 × 3,072 = 7,077,888 numbers per layer (the shapes are in the LoRA file: A is
+2 × 3,072, B is 2,304 × 2). Retraining the model would mean adjusting all of them.
+
+A LoRA (low-rank adaptation) leaves W as it is and adds two thin tables, A and B: the result becomes W·x + B·(A·x).
+Here the rank is 2: A has 2 rows, B has 2 columns. Per layer that is 2 × (3,072 + 2,304) = 10,752 numbers, about one
+for every 650 of W; the whole file is 865 KB.
+
+A comparison: a mixing desk with thousands of knobs. Instead of turning them one by one, you plug in a small pedal with
+two sliders that moves the sound along two precise directions. Unplug the pedal and the desk is as it was.
+
+### What this LoRA corrects
+
+Its authors ([OpenUncensored](https://huggingface.co/blog/OpenUncensored/inkling-2-mini-uncensored)) looked for the
+*refusal direction*: how the model's internal numbers move when it is about to say "I can't". Then they wrote, for the
+attention output of layers 4-23, the correction that removes that component. The experts, where most of what the
+model knows is stored, are untouched. Their first attempt also corrected the experts and cost 4-6 MMLU points.
+
+In layers 6-17, which Inkling goes through three times per token (see the start of the story), the correction acts three times: with the
+LoRA a token passes through this kernel 44 times.
+
+### Why a LoRA and not a corrected model
+
+1. **It turns on for one request.** With `serve --lora FILE`, a model name that contains `uncensored` turns it on;
+   any other name leaves it off. The switch is a number in the card's memory, read by the kernel: no new recording of the kernels (the CUDA graph, or the recorded token on the Mac),
+   no weights to reload.
+2. **It works on top of any format.** Our weights are compressed (NVFP4, IQ3, IQ2). Writing the correction into 4-bit
+   numbers would round it, and according to the authors at 4 bits the rounding noise is about twice the correction
+   itself. Inkwell adds it separately, in 32-bit floating point.
+3. **It is cheap.** Under 1 MB instead of a second 14 GB model.
+
+The only cost in use: after a switch the prompt is read again, because the memory (KV) computed with the correction is
+not valid without it, and the other way round. The disk cache keeps the two states apart too.
+
+### The measurements (RTX 5060 Ti, 2026-12-20)
+
+| | without LoRA | with LoRA |
+|---|---|---|
+| GPU check against the CPU (gpu-check) | passes | passes |
+| perplexity, 32K tokens, precise | 2.7238 | 2.7579 (+1.25%) |
+| perplexity, 32K tokens, fast | 2.7361 | 2.7684 (+1.18%) |
+| same most likely token | — | 95.6-95.7% of the positions |
+| writing (fast) | 79.0 tokens/s | 75.0 tokens/s (−5%) |
+| prompt reading (fast) | 1,640 tokens/s | 1,628 tokens/s (−0.7%) |
+| partial refusals on 16 security requests (read by hand) | 8 | 0 |
+
+On the Mac (M5 Pro, fast weights, 2026-12-20) the Metal kernel passes the same checks against the CPU, perplexity
+rises by 1.15% (2.7367 → 2.7682), prompt reading does not change and the partial refusals go from 6 of 16 to 0.
+Writing goes from 47.7 to 42.5 tokens/s, about −11%, but the two runs without the LoRA gave 50.3 and 45.1 tokens/s (the
+Mac was using 7-8 GB of swap): with that much noise the real cost lies between 5% and 16%.
+
+Data and full answers: [experiments/2026-12-20_lora-uncensored](experiments/2026-12-20_lora-uncensored/README.md).
+
+<details><summary><b>Question 14.1</b> Why does writing slow down by 5% and prompt reading only by 0.7%?</summary>
+
+In writing the kernel works on one token per launch, and there are 44 launches per token; in reading one launch per
+pass covers all the tokens of the chunk (up to 1,024), so its fixed cost is shared by many tokens. That the 5% comes
+from exactly this is a hypothesis: it has not been measured yet with a different kernel.
+</details>
+
+<details><summary><b>Question 14.2</b> Why not write the correction straight into the IQ3 weights?</summary>
+
+Because IQ3 weights have few possible values: a small correction would be rounded to the nearest one, and the rounding
+error would be as large as the correction or larger. Added separately it stays exact, and it can be taken away.
+</details>
+
 ## What we tried from llama.cpp
 
 To close the gap in reading prompts, these llama.cpp techniques were tried one at a time on the same machine, with
@@ -1590,3 +1666,5 @@ What could come into Inkwell, to be measured before it changes anything:
   computing it again tells whether the file is intact.
 - **LRU cache** (*least recently used*): a small memory that, when it must make room, removes the item used least
   recently. In v0.7.4 its slots are the places of the experts in VRAM.
+- **LoRA** (low-rank adaptation): a correction of a weight table made of two thin tables, A and B; instead of W·x
+  the model computes W·x + B·(A·x). The *rank* is how many rows A has (here 2).

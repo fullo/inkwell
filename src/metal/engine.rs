@@ -229,6 +229,13 @@ pub struct Engine {
     tr: TraceBufs,
     trace_on: std::cell::Cell<bool>,
     alts_on: std::cell::Cell<bool>,
+    /// LoRA on the attention output (lora.rs): per physical layer A and B in the arena, the rank, the on/off number
+    /// read by the kernel, and the adapter id (None: no adapter)
+    lora_w: Vec<Option<(u64, u64)>>,
+    lora_rank: usize,
+    lora_on_d: u64,
+    lora_id: Option<String>,
+    lora_on: std::cell::Cell<bool>,
 }
 
 /// Where the console's telemetry lands: [slot][k] expert ids and weights of the last decoded token, the
@@ -310,8 +317,12 @@ impl Engine {
             + cfg.n_expert + k * (2 + 3 * cfg.n_ff_exp + d) + output_rows + n_loop_q + 64;
         // the console's telemetry (TraceBufs), each rounded up to the arena's 256-byte alignment
         let trace_bytes = 2 * (4 * n_slots * k).next_multiple_of(256) + (4 * n_slots * cfg.n_expert).next_multiple_of(256) + 256;
+        // the LoRA's A and B (lora.rs), each rounded up to the arena's alignment, and its on/off number
+        let lora_bytes: usize = crate::lora::get()
+            .map_or(0, |lo| lo.layers.values().map(|l| (4 * l.a.len()).next_multiple_of(256) + (4 * l.b.len()).next_multiple_of(256)).sum())
+            + 256;
         let size_of = |pt: usize| -> usize {
-            kv_bytes_of(pt) + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + PBufs::bytes(&cfg, pt) + trace_bytes
+            kv_bytes_of(pt) + 3 * hist_bytes + 4 * bufs_f32 + 4 * max_ctx + 256 * 64 + (1 << 20) + PBufs::bytes(&cfg, pt) + trace_bytes + lora_bytes
         };
         // the prompt chunk: the largest that fits next to the weights and this context in what Metal may use
         // (see metal_chunk); what is already allocated counts, the mapped file at least
@@ -541,7 +552,30 @@ impl Engine {
         }
         let head_bytes = g.tensor("output.weight")?.size + g.tensor("output_norm.weight")?.size;
         let n_phys = cfg.n_phys;
+        let mut lora_w = vec![None; cfg.n_phys];
+        let (mut lora_rank, mut lora_id) = (0, None);
+        let lora_on_d = arena.alloc(4)?;
+        let put = |addr: u64, v: &[f32]| unsafe {
+            std::ptr::copy_nonoverlapping(v.as_ptr() as *const u8, arena.host(addr), 4 * v.len())
+        };
+        put(lora_on_d, &[if crate::lora::default_on() { 1.0 } else { 0.0 }]);
+        if let Some(lo) = crate::lora::get() {
+            lo.check(cfg.n_head * cfg.head_dim, cfg.n_embd, cfg.n_phys)?;
+            for (&il, ll) in &lo.layers {
+                let (a, b) = (arena.alloc(4 * ll.a.len())?, arena.alloc(4 * ll.b.len())?);
+                put(a, &ll.a);
+                put(b, &ll.b);
+                lora_w[il] = Some((a, b));
+            }
+            lora_rank = lo.rank;
+            lora_id = Some(lo.id.clone());
+        }
         let e = Engine {
+            lora_w,
+            lora_rank,
+            lora_on_d,
+            lora_id,
+            lora_on: std::cell::Cell::new(crate::lora::default_on()),
             vram_used: file + size,
             host_weight_bytes: 0,
             cfg,
@@ -1042,6 +1076,7 @@ impl Engine {
             ],
         )?;
         self.mv(&l.wo, b.att, b.ao)?;
+        self.lora_o(il, b.att, b.ao, 1)?;
         if ip % c.block == 0 {
             let p = *pool_next;
             *pool_next += 1;
@@ -1262,20 +1297,45 @@ impl Engine {
         self.temp = temp;
         self.set_sampling_now(temp, seed)
     }
-    /// LoRA (lora.rs) is CUDA only: main.rs refuses --lora on the Mac, so the Metal engine never has one.
+    /// The loaded adapter's id (lora.rs), if there is one.
     pub fn lora_id(&self) -> Option<&str> {
-        None
+        self.lora_id.as_deref()
     }
 
     pub fn lora_active(&self) -> bool {
-        false
+        self.lora_on.get()
     }
 
+    /// Turn the adapter on or off for the next steps: the kernel reads the number (a recorded token stays valid).
     pub fn set_lora(&self, on: bool) -> Result<()> {
-        if on {
-            anyhow::bail!("--lora is not available on Metal yet (CUDA only)");
+        if on && self.lora_id.is_none() {
+            bail!("no LoRA loaded (serve --lora FILE)");
         }
+        self.write(self.lora_on_d, &[if on { 1.0f32 } else { 0.0 }])?;
+        self.lora_on.set(on);
         Ok(())
+    }
+
+    /// y += B (A x) for `n` tokens when layer `il` has a LoRA (lora_add in kernels.metal).
+    pub(crate) fn lora_o(&self, il: usize, x: u64, y: u64, n: usize) -> Result<()> {
+        let Some((a, bm)) = self.lora_w.get(il).copied().flatten() else { return Ok(()) };
+        let c = &self.cfg;
+        self.launch(
+            "lora_add",
+            (n as u32, 1),
+            256,
+            0,
+            &[
+                A::P(x),
+                A::P(a),
+                A::P(bm),
+                A::P(y),
+                A::P(self.lora_on_d),
+                A::I((c.n_head * c.head_dim) as i32),
+                A::I(self.lora_rank as i32),
+                A::I(c.n_embd as i32),
+            ],
+        )
     }
 
     pub fn set_sampling_now(&self, temp: f32, seed: u64) -> Result<()> {

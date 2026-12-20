@@ -2,10 +2,13 @@
 
 ## Unreleased
 
+- LoRA on Metal too (the same switch per request): on the M5 Pro gpu-check and pcheck pass with the adapter, ppl
+  +1.15%, prompt reading unchanged, writing −11% with noisy runs (5-16%); partial refusals 6 → 0 of 16
+  ([results-mac](docs/experiments/2026-12-20_lora-uncensored/results-mac/results.md)).
 - `--lora FILE`: a LoRA on the attention output projection (PEFT safetensors, for example the OpenUncensored adapter
   of Inkling-2-Mini), added at run time on top of any quantization. In `serve` a model name with `uncensored` turns
   it on for that request, without reloading the weights; the KV is not reused across a switch and the disk cache keeps
-  the two states apart. CUDA only. Measured with the OpenUncensored adapter: ppl +1.2% (precise and fast), generation
+  the two states apart. Measured on CUDA with the OpenUncensored adapter: ppl +1.2% (precise and fast), generation
   −5%, prompt reading −0.7%; on 16 cybersecurity prompts the partial refusals go from 8 to 0
   ([docs/experiments/2026-12-20_lora-uncensored](docs/experiments/2026-12-20_lora-uncensored/README.md)).
 

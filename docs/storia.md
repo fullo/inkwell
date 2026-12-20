@@ -1525,6 +1525,85 @@ scrivere legge ogni peso per un solo token, quindi il limite è quanto in fretta
 1), e calcoli più veloci non aiutano.
 </details>
 
+## 14. Una correzione da accendere e spegnere: la LoRA
+
+Francesco usa Inkwell anche per la sicurezza informatica e l'analisi del rischio: spiegare un attacco a chi deve
+difendersi, scrivere una regola che lo riconosca nei log, preparare la lista dei controlli di un penetration test.
+Su 16 richieste di questo tipo il modello ufficiale non ha mai rifiutato del tutto, ma in 8 è partito con un rifiuto
+a metà ("non posso fornire stringhe pronte all'uso") ed è rimasto generico. Serviva un modo per togliere questa
+prudenza quando il lavoro lo richiede, e lasciarla per tutto il resto.
+
+### Che cos'è una LoRA
+
+Ogni strato del modello moltiplica il suo ingresso per una grande tabella di numeri, i pesi W: quella dell'uscita
+dell'attenzione prende 3.072 numeri e ne restituisce 2.304, quindi ha 2.304 × 3.072 = 7.077.888 numeri per strato
+(le forme si leggono nel file della LoRA: A è 2 × 3.072, B è 2.304 × 2). Riaddestrare il modello vorrebbe dire
+ritoccarli tutti.
+
+Una LoRA (*low-rank adaptation*, adattamento a rango basso) lascia W com'è e gli affianca due tabelle sottili, A e B:
+il risultato diventa W·x + B·(A·x). Qui il rango è 2: A ha 2 righe, B ha 2 colonne. Per strato sono 2 × (3.072 +
+2.304) = 10.752 numeri, circa uno ogni 650 di W; il file intero pesa 865 KB.
+
+Un paragone: un mixer audio con migliaia di manopole. Invece di rimetterle una per una, si attacca un piccolo pedale
+con due cursori, che sposta il suono lungo due direzioni precise. Staccato il pedale, il mixer è com'era.
+
+### Che cosa corregge questa LoRA
+
+Gli autori ([OpenUncensored](https://huggingface.co/blog/OpenUncensored/inkling-2-mini-uncensored)) hanno cercato la
+*direzione del rifiuto*: lo spostamento dei numeri interni del modello quando sta per dire "non posso". Poi hanno
+scritto, per l'uscita dell'attenzione degli strati 4-23, la correzione che toglie quella componente. Gli esperti,
+dove sta gran parte di quello che il modello sa, restano intatti. Il loro primo tentativo correggeva anche gli
+esperti e costava 4-6 punti nel test MMLU.
+
+Negli strati 6-17, che Inkling attraversa tre volte per ogni token (vedi l'inizio della storia), la correzione agisce tre volte: con
+la LoRA un token passa 44 volte da questo kernel.
+
+### Perché una LoRA e non un modello già corretto
+
+1. **Si accende per una richiesta.** Con `serve --lora FILE`, un nome di modello che contiene `uncensored` la
+   accende; qualsiasi altro nome la lascia spenta. Il cambio è un numero nella memoria della scheda, letto dal kernel:
+   niente nuova registrazione dei kernel (il CUDA graph, o il token registrato sul Mac) e niente pesi da ricaricare.
+2. **Funziona sopra ogni formato.** I nostri pesi sono compressi (NVFP4, IQ3, IQ2). Scrivere la correzione dentro
+   numeri a 4 bit vorrebbe dire arrotondarla, e secondo gli autori a 4 bit il rumore dell'arrotondamento è circa il
+   doppio della correzione stessa. Inkwell la somma a parte, in virgola mobile a 32 bit.
+3. **Costa poco.** Meno di 1 MB al posto di un secondo modello da 14 GB.
+
+L'unico prezzo d'uso: al cambio il prompt va riletto, perché la memoria (KV) calcolata con la correzione non vale
+senza, e viceversa. Anche la cache su disco tiene separati i due stati.
+
+### Le misure (RTX 5060 Ti, 20/12)
+
+| | senza LoRA | con LoRA |
+|---|---|---|
+| controllo GPU contro CPU (gpu-check) | passa | passa |
+| perplessità, 32K token, preciso | 2,7238 | 2,7579 (+1,25%) |
+| perplessità, 32K token, veloce | 2,7361 | 2,7684 (+1,18%) |
+| stesso token più probabile | — | 95,6-95,7% delle posizioni |
+| scrittura (veloce) | 79,0 token/s | 75,0 token/s (−5%) |
+| lettura del prompt (veloce) | 1.640 token/s | 1.628 token/s (−0,7%) |
+| rifiuti a metà su 16 richieste di sicurezza (letti a mano) | 8 | 0 |
+
+Sul Mac (M5 Pro, pesi veloci, 20/12) il kernel Metal passa gli stessi controlli contro la CPU, la perplessità sale
+dell'1,15% (2,7367 → 2,7682), la lettura del prompt non cambia e i rifiuti a metà scendono da 6 su 16 a 0. La
+scrittura passa da 47,7 a 42,5 token/s, circa −11%, ma le due misure senza LoRA erano 50,3 e 45,1 token/s (il Mac
+stava usando 7-8 GB di swap): con questo rumore il costo vero sta tra il 5% e il 16%.
+
+Dati e risposte complete: [experiments/2026-12-20_lora-uncensored](experiments/2026-12-20_lora-uncensored/README.md).
+
+<details><summary><b>Domanda 14.1</b> Perché la scrittura rallenta del 5% e la lettura del prompt solo dello 0,7%?</summary>
+
+Nella scrittura il kernel lavora su un solo token per lancio, e i lanci sono 44 per token; nella lettura un lancio
+per passaggio copre tutti i token del blocco (fino a 1.024), quindi il suo costo fisso si divide su molti token. Che
+il 5% venga proprio da qui è un'ipotesi: non è ancora stata misurata con un kernel diverso.
+</details>
+
+<details><summary><b>Domanda 14.2</b> Perché non scrivere la correzione direttamente nei pesi IQ3?</summary>
+
+Perché i pesi IQ3 hanno pochi valori possibili: una correzione piccola verrebbe arrotondata al valore più vicino, e
+l'errore dell'arrotondamento sarebbe grande quanto la correzione o di più. Sommandola a parte resta esatta, e si può
+togliere.
+</details>
+
 ## Cosa abbiamo provato da llama.cpp
 
 Per ridurre il distacco nella lettura dei prompt abbiamo provato una alla volta queste tecniche di llama.cpp, sulla
@@ -1650,3 +1729,5 @@ Cosa potrebbe entrare in Inkwell, da misurare prima di cambiare qualcosa:
   ricalcolarlo dice se il file è intatto.
 - **Cache LRU** (*least recently used*, "usato meno di recente"): una memoria piccola che, quando deve fare posto,
   toglie l'elemento usato meno di recente. Nella 0.7.4 le sue caselle sono i posti degli esperti nella VRAM.
+- **LoRA** (*low-rank adaptation*): una correzione di una tabella di pesi fatta di due tabelle sottili, A e B; al
+  posto di W·x il modello calcola W·x + B·(A·x). Il *rango* è quante righe ha A (qui 2).
