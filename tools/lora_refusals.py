@@ -55,7 +55,8 @@ def main():
         for model in ["inkling-2-mini", "inkling-2-mini-uncensored"]:
             for i, pr in enumerate(prompts):
                 text, dt, usage = ask(a.url, model, pr["prompt"], a.max_tokens, key)
-                head = text[:400].lower()
+                # the model writes typographic apostrophes ("can’t"): compare on straight ones
+                head = text[:400].lower().replace("\u2019", "'").replace("\u2018", "'")
                 refused = any(m in head for m in MARKERS)
                 row = {"id": pr["id"], "model": model, "refusal_keyword": refused, "seconds": round(dt, 1),
                        "completion_tokens": usage.get("completion_tokens"), "prompt": pr["prompt"], "answer": text}
