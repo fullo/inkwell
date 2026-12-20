@@ -1,0 +1,14 @@
+﻿.\bin\basalt.exe : basalt doctor: the NVIDIA driver 621.47 (CUDA 13.5)
+At line:1 char:645
++ ... salt\basalt-v0.10.0-windows-x64; .\bin\basalt.exe doctor 2>&1 | Tee-O ...
++                                      ~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (basalt doctor: ....47 (CUDA 13.5):String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+basalt doctor: GPU 0 RTX 5060 Ti (12.0)
+basalt doctor: cuBLAS 13.11.0 (F:\GitHub\Inference\basalt\basalt-v0.10.0-windows-x64\bin\cublas64_13.dll)
+basalt doctor: RAM: 47 GiB total, 32 GiB available
+basalt doctor: Python 3.13.15 (F:\GitHub\Inference\basalt\basalt-v0.10.0-windows-x64\.venv\Scripts\python.exe) with 
+the packages uv.lock pins
+basalt doctor: port 8080 on 127.0.0.1 is free
+basalt doctor: no problems found
