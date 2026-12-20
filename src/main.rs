@@ -594,7 +594,8 @@ fn main() -> Result<()> {
                 .map(|s| s.trim().parse())
                 .collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
-            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            // INKWELL_CTX: a larger context, e.g. with INKWELL_HOST_GB to check the expert cache and its elastic places
+            let mut eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, check_ctx())?;
             if std::env::var("INKWELL_NO_GRAPH").is_err() {
                 eng.capture()?;
             }
@@ -659,7 +660,7 @@ fn main() -> Result<()> {
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(4);
             let lim = check::Limits::from_flags(&parse_flags(args.get(5..).unwrap_or(&[])).0)?;
             let mut steps = Vec::new();
-            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, 4096)?;
+            let eng = gpu::Engine::new(g, model::Model::load(g)?.cfg, check_ctx())?;
             let mut st = m.new_state();
             let mut lc = Vec::new();
             for &t in &toks {
@@ -980,6 +981,11 @@ fn main() -> Result<()> {
         Some(c) => anyhow::bail!("unknown command {c}"),
         None => unreachable!(),
     }
+}
+
+/// The context of gpu-check and pcheck: 4096, or INKWELL_CTX.
+fn check_ctx() -> usize {
+    std::env::var("INKWELL_CTX").ok().and_then(|v| v.parse().ok()).unwrap_or(4096)
 }
 
 fn inspect(path: &PathBuf) -> Result<()> {
