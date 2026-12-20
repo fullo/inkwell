@@ -1,0 +1,85 @@
+basalt-bench: starting F:\GitHub\Inference\basalt\basalt-v0.10.0-windows-x64\bin\basalt.exe (log: F:\GitHub\Inference\basalt\runs\community-logs\engine.log)
+basalt-bench: loading 17.0 GiB
+basalt-bench: loading 4.5 / 17.0 GiB (26%)
+basalt-bench: loading 9.7 / 17.0 GiB (57%)
+basalt-bench: loading 14.9 / 17.0 GiB (87%)
+basalt-bench: loading weights 17.0 / 17.0 GiB done (36 s)
+basalt-bench: engine ready in 41 s
+  run 1 conv    59.1 tok/s, 1200 tokens
+  run 1 struct  198.0 tok/s, 8192 tokens
+  run 1 prose   76.1 tok/s, 877 tokens
+basalt-bench: starting F:\GitHub\Inference\basalt\basalt-v0.10.0-windows-x64\bin\basalt.exe (log: F:\GitHub\Inference\basalt\runs\community-logs\engine-1.log)
+basalt-bench: loading 17.0 GiB
+basalt-bench: loading 4.4 / 17.0 GiB (26%)
+basalt-bench: loading 9.6 / 17.0 GiB (56%)
+basalt-bench: loading 14.8 / 17.0 GiB (87%)
+basalt-bench: loading weights 17.0 / 17.0 GiB done (35 s)
+basalt-bench: engine ready in 39 s
+  run 1 pp16384 15810 tokens, 3535 t/s engine, 3445 t/s wall
+basalt-bench: starting F:\GitHub\Inference\basalt\basalt-v0.10.0-windows-x64\bin\basalt.exe (log: F:\GitHub\Inference\basalt\runs\community-logs\engine-2.log)
+basalt-bench: loading 17.0 GiB
+basalt-bench: loading 4.5 / 17.0 GiB (26%)
+basalt-bench: loading 9.6 / 17.0 GiB (56%)
+basalt-bench: loading 14.9 / 17.0 GiB (87%)
+basalt-bench: loading weights 17.0 / 17.0 GiB done (35 s)
+basalt-bench: engine ready in 40 s
+  run 1 pp65536 63189 tokens, 3039 t/s engine, 3008 t/s wall
+basalt-bench  build a4cfc94f79  power limit 180 W
+
+| test      |  t/s | accept % | draft len |
+| --------- | ---: | -------: | --------: |
+| pp16384   | 3535 |        - |         - |
+| pp65536   | 3039 |        - |         - |
+| tg conv   |   59 |     51.8 |      2.85 |
+| tg struct |  198 |     89.0 |      7.05 |
+| tg prose  |   76 |     37.8 |      1.88 |
+
+hardware (measured before the engine starts)
+  CPU   AMD Ryzen 5 3600, 6 cores
+  RAM   read 36.3 GB/s
+  GPU   RTX 5060 Ti  PCIe 4.0 x8  host-to-device 14.1 GB/s
+
+community-1: prefill 16K 3535.3 t/s (4.5 s), prefill 64K 3039.1 t/s (20.8 s), decode 140.3 t/s (10269 tokens in 73.2 s), each measured cold
+
+COMMUNITY ROW:
+{
+  "submitter": "TELETRAN-1",
+  "date": "2026-12-20",
+  "commit": "a4cfc94f79",
+  "engine_version": "0.10.0",
+  "preset": "community-1",
+  "model": "Inkling-2-Mini",
+  "gpus": [
+    {
+      "name": "RTX 5060 Ti",
+      "vram_gib": 16,
+      "power_w": 180,
+      "pcie": "4.0 x8",
+      "h2d_gbps": 14.1,
+      "sm_mhz": 2835,
+      "mem_mhz": 13801
+    }
+  ],
+  "ram_gib": 48,
+  "cpu": "AMD Ryzen 5 3600, 6 cores",
+  "ram_gbps": 36.3,
+  "os": "Windows",
+  "quant": "NVFP4",
+  "kv": "int8",
+  "prefill_16k_tps": 3535.3,
+  "prefill_64k_tps": 3039.1,
+  "decode_tps": 140.3,
+  "decode_conv_tps": 59.1,
+  "decode_struct_tps": 198.0,
+  "decode_prose_tps": 76.1,
+  "accept_conv_pct": 51.8,
+  "accept_struct_pct": 89.0,
+  "accept_prose_pct": 37.8,
+  "draft_len_conv": 2.9,
+  "draft_len_struct": 7.1,
+  "draft_len_prose": 1.9,
+  "engine_args": "--gpu 0 --max-context 63233 --kv int8"
+}
+basalt-bench: the run was written to F:\GitHub\Inference\basalt\runs/runs/inkling-2-mini/6384ee0b2c00.json; review it, commit it and open a pull request (docs/community.md)
+
+[exited with code 0]
