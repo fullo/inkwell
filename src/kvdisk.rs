@@ -91,6 +91,8 @@ impl Engine {
         let blobs: usize = self.slots.iter().flat_map(|s| s.blobs.iter().map(|b| b.1)).sum();
         e.check(ckpt, &self.row_streams(), blobs + self.hist_bytes, self.max_ctx)?;
         let (pos, off, len) = e.ckpts[ckpt];
+        // the rows [0, pos) are written below: no elastic expert place may stay there
+        self.kv_reach(pos)?;
         let mut chk = e.row_check(ckpt);
         let mut f = std::fs::File::open(&e.path)?;
         let mut buf = vec![0u8; 64 << 20];

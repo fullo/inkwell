@@ -206,6 +206,8 @@ fn build_lru(
     addr: &HashMap<(usize, usize), (Vec<u64>, Vec<u64>, usize)>,
     share: Option<&[Vec<f64>]>,
     stage_bytes: &HashMap<String, usize>,
+    kv_rows: &[(u64, usize)],
+    max_ctx: usize,
 ) -> Result<Option<ExpertLru>> {
     let ne = cfg.n_expert;
     let n_g = cfg.n_phys * ne;
@@ -254,10 +256,66 @@ fn build_lru(
             }
         }
     }
-    let n_slots = slot_gu_h.len();
-    if n_slots == 0 || hs_gu_dev.is_empty() {
+    let n_base = slot_gu_h.len();
+    if n_base == 0 || hs_gu_dev.is_empty() {
         return Ok(None);
     }
+    let share_of = |g: usize| share.and_then(|s| s.get(g / ne)).and_then(|r| r.get(g % ne)).copied().unwrap_or(0.0);
+    // elastic places in the part of the KV streams past the conversation (see kernels15.cu): carved from the end of
+    // the streams, the farthest first, one per expert in RAM at most; the most used experts in RAM fill them now
+    let mut home = vec![-1i32; n_g];
+    let mut el_tok: Vec<usize> = Vec::new();
+    let mut el_pieces: Vec<[(u64, usize); 2]> = Vec::new();
+    if !kv_rows.is_empty() {
+        let mut cold_g: Vec<usize> = (0..n_g).filter(|&g| loc[g] < 0 && loc[g] != i32::MIN).collect();
+        cold_g.sort_by(|&a, &b| share_of(b).total_cmp(&share_of(a)).then(a.cmp(&b)));
+        // per stream: bytes per row and the lowest offset taken so far
+        let mut top: Vec<usize> = kv_rows.iter().map(|r| r.1 * max_ctx).collect();
+        let take = |n: usize, top: &mut Vec<usize>| -> Option<(u64, usize, usize)> {
+            // the stream whose next piece starts at the highest position
+            let mut best: Option<(usize, usize, usize)> = None; // (token, stream, offset)
+            for (i, &(_, rb)) in kv_rows.iter().enumerate() {
+                if top[i] < n {
+                    continue;
+                }
+                let off = (top[i] - n) & !255;
+                let tok = off / rb;
+                if best.is_none_or(|b| tok > b.0) {
+                    best = Some((tok, i, off));
+                }
+            }
+            let (tok, i, off) = best?;
+            top[i] = off;
+            Some((kv_rows[i].0 + off as u64, n, tok))
+        };
+        for &g in &cold_g {
+            let m = ms[g / ne];
+            let Some(a) = take(m[0], &mut top) else { break };
+            let Some(b) = take(m[1], &mut top) else { break };
+            let tok = a.2.min(b.2);
+            if tok < ELASTIC_MARGIN {
+                break;
+            }
+            let s = slot_gu_h.len();
+            let h = (-loc[g] - 1) as usize;
+            // the copy in RAM stays: the expert's home
+            unsafe {
+                result::memcpy_htod_async(a.0, std::slice::from_raw_parts(hs_gu_cpu[h] as *const u8, m[0]), stream.cu_stream())?;
+                result::memcpy_htod_async(b.0, std::slice::from_raw_parts(hs_dn_cpu[h] as *const u8, m[1]), stream.cu_stream())?;
+            }
+            home[g] = h as i32;
+            loc[g] = s as i32;
+            slot_gu_h.push(a.0);
+            slot_dn_h.push(b.0);
+            owner.push(g as i32);
+            slot_cls.push(g_cls[g]);
+            slot_share.push(share_of(g));
+            el_tok.push(tok);
+            el_pieces.push([(a.0, a.1), (b.0, b.1)]);
+        }
+        stream.synchronize()?;
+    }
+    let n_slots = slot_gu_h.len();
     // initial ages: the least used experts of the profile are the oldest, the first to leave
     let mut order: Vec<usize> = (0..n_slots).collect();
     order.sort_by(|&a, &b| slot_share[a].total_cmp(&slot_share[b]).then(a.cmp(&b)));
@@ -269,6 +327,20 @@ fn build_lru(
     let up_i32 = |v: &[i32]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
     let up_u32 = |v: &[u32]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
     let up_u64 = |v: &[u64]| -> Result<u64> { Ok(stream.clone_htod(v)?.leak().tracked()) };
+    // the tables hold the address of every expert: the elastic places changed some
+    for il in 0..cfg.n_phys {
+        if ms[il][0] == 0 {
+            continue;
+        }
+        for (kind, (sl, hs)) in [(&slot_gu_h, &hs_gu_dev), (&slot_dn_h, &hs_dn_dev)].into_iter().enumerate() {
+            let tab: Vec<u64> = (0..ne)
+                .map(|e| { let x = loc[il * ne + e]; if x >= 0 { sl[x as usize] } else { hs[(-x - 1) as usize] } })
+                .collect();
+            unsafe { result::memcpy_htod_async(tabs[2 * il + kind], &tab, stream.cu_stream()) }?;
+        }
+    }
+    stream.synchronize()?;
+    let n_el = el_tok.len();
     let lr = ExpertLru {
         loc: up_i32(&loc)?,
         owner: up_i32(&owner)?,
@@ -285,6 +357,16 @@ fn build_lru(
         swaps: stream.alloc_zeros::<u8>(512)?.leak().tracked(),
         stats: stream.alloc_zeros::<u8>(32)?.leak().tracked(),
         n_slots,
+        n_base,
+        home: up_i32(&home)?,
+        el: (n_el > 0).then(|| Elastic {
+            tok: el_tok,
+            pieces: el_pieces,
+            n_active: std::cell::Cell::new(n_el),
+            share: (0..n_g).map(share_of).collect(),
+            g_cls: g_cls.clone(),
+            tabs: tabs.clone(),
+        }),
         slot_gu_h,
         slot_dn_h,
         hs_gu_cpu,
@@ -300,9 +382,14 @@ fn build_lru(
         stage_ops: std::cell::RefCell::new(Vec::new()),
     };
     eprintln!(
-        "expert cache on the GPU: {n_slots} places in VRAM, {} in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)",
+        "expert cache on the GPU: {n_base} places in VRAM, {} in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)",
         lr.hs_gu_dev.len()
     );
+    if n_el > 0 {
+        eprintln!(
+            "elastic expert places: {n_el} in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)"
+        );
+    }
     Ok(Some(lr))
 }
 
@@ -374,6 +461,25 @@ pub(crate) struct StageRt {
     pub(crate) v: std::cell::Cell<usize>,
 }
 
+/// The tokens of KV kept clear of elastic places past the position, and the extra ones cleared or given back at once.
+const ELASTIC_MARGIN: usize = 4096;
+const ELASTIC_STEP: usize = 8192;
+
+/// Host side of the elastic places of the expert cache (slots n_base.. of ExpertLru, in the KV streams past the
+/// conversation). `tok[k]`: the first position whose KV would reach place k (descending in k); places [0, n_active)
+/// are in use.
+pub(crate) struct Elastic {
+    tok: Vec<usize>,
+    /// (VRAM address, bytes) of the gate_up and down parts of each place
+    pieces: Vec<[(u64, usize); 2]>,
+    n_active: std::cell::Cell<usize>,
+    /// the profile's share of the picks per expert (layer * n_expert + e) and its size class
+    share: Vec<f64>,
+    g_cls: Vec<i32>,
+    /// per layer: the address tables of gate_up and down
+    tabs: Vec<u64>,
+}
+
 /// The expert cache managed by the GPU (kernels15.cu): with experts in RAM, the VRAM places of the experts are the
 /// slots of one LRU cache over all layers, updated after every router of generation inside the CUDA graph. A miss
 /// swaps the picked expert in RAM with the least recently used one in VRAM: RAM and VRAM use stay the same.
@@ -398,6 +504,10 @@ pub(crate) struct ExpertLru {
     /// [swaps, picks, bytes brought into VRAM] since the load
     stats: u64,
     n_slots: usize,
+    /// slots [n_base, n_slots) are the elastic places; home [layer * n_expert + e]: the place in RAM of an expert in one
+    n_base: usize,
+    home: u64,
+    el: Option<Elastic>,
     /// host side, for the copies of prompt reading: per slot and place, the addresses (slots: VRAM; places: CPU and
     /// mapped), and per layer the bytes of one expert's gate_up and down parts
     slot_gu_h: Vec<u64>,
@@ -572,6 +682,9 @@ pub struct Engine {
     pgraphs: std::cell::RefCell<HashMap<(usize, bool), CudaGraph>>,
     pub(crate) stage: Option<StageRt>,
     pub(crate) lru: Option<ExpertLru>,
+    /// the position as the host knows it, and whether it went down since the last write of KV (elastic places)
+    kv_at: std::cell::Cell<usize>,
+    kv_lowered: std::cell::Cell<bool>,
     hist_all: u64,
     hist_bytes: usize,
     snaps: [u64; 2],
@@ -1339,11 +1452,6 @@ impl Engine {
             t0.elapsed()
         );
 
-        let lru = if lru_want {
-            build_lru(&stream, &cfg, &layers, &cold, &lru_addr.borrow(), prof_share.as_deref(), &stage_bytes)?
-        } else {
-            None
-        };
         let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
         let f = |n: usize| alloc(4 * n);
         let kvd = cfg.n_head_kv * cfg.head_dim;
@@ -1425,6 +1533,18 @@ impl Engine {
                 blobs,
             });
         }
+        // the expert cache, with its elastic places in the large KV streams (not with an f16 cache: expert bytes read
+        // as f16 past the position could be NaN)
+        let lru = if lru_want {
+            let kv_rows: Vec<(u64, usize)> = if !matches!(kv_mode, KvMode::F16) && !env_flag("INKWELL_NO_ELASTIC") {
+                slots.iter().flat_map(|s| s.rows.iter().copied()).filter(|r| r.1 >= 512).collect()
+            } else {
+                Vec::new()
+            };
+            build_lru(&stream, &cfg, &layers, &cold, &lru_addr.borrow(), prof_share.as_deref(), &stage_bytes, &kv_rows, max_ctx)?
+        } else {
+            None
+        };
         let nh = cfg.n_head * cfg.head_dim;
         let k = cfg.n_expert_used;
         let b = Bufs {
@@ -1657,6 +1777,8 @@ impl Engine {
             pgraphs: std::cell::RefCell::new(HashMap::new()),
             stage,
             lru,
+            kv_at: std::cell::Cell::new(0),
+            kv_lowered: std::cell::Cell::new(false),
             hist_all,
             hist_bytes,
             snaps,
@@ -3132,10 +3254,129 @@ impl Engine {
                 A::P(lr.tick),
                 A::P(lr.swaps),
                 A::P(lr.stats),
+                A::I(lr.n_base as i32),
+                A::P(lr.home),
             ],
         )?;
         let g: u32 = std::env::var("INKWELL_LRU_CTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
         self.launch("expert_swap", (g, 2 * c.n_expert_used as u32), 256, 0, &[A::P(lr.swaps)])
+    }
+
+    /// Before `n` more positions of KV are written at the position: elastic places too close to the end of the KV
+    /// leave, and, when the position went down (a new or shorter conversation), the places past it come back.
+    pub(crate) fn kv_write(&self, n: usize) -> Result<()> {
+        let end = self.kv_at.get() + n;
+        self.kv_at.set(end);
+        self.kv_reach(end)
+    }
+
+    /// The KV rows [0, end) are about to be written (or hold the conversation): see `kv_write`.
+    pub(crate) fn kv_reach(&self, end: usize) -> Result<()> {
+        let Some(lr) = &self.lru else { return Ok(()) };
+        let Some(el) = &lr.el else { return Ok(()) };
+        let need = end + ELASTIC_MARGIN;
+        let keep = el.tok.iter().take_while(|&&t| t >= need + ELASTIC_STEP).count();
+        let act = el.n_active.get();
+        if self.kv_lowered.replace(false) && keep > act {
+            self.elastic_set(lr, el, act, keep, true)?;
+        } else if act > 0 && el.tok[act - 1] < need {
+            self.elastic_set(lr, el, keep, act, false)?;
+        }
+        Ok(())
+    }
+
+    /// Elastic places [a, b): put to use and fill with the most used experts in RAM (`on`), or retire (their
+    /// experts go back to their places in RAM, no bytes move) and clear them.
+    fn elastic_set(&self, lr: &ExpertLru, el: &Elastic, a: usize, b: usize, on: bool) -> Result<()> {
+        let ne = self.cfg.n_expert;
+        let n_g = self.cfg.n_phys * ne;
+        let cs = self.stream.cu_stream();
+        let (mut loc, mut owner, mut home, mut cls, mut age, mut tick) =
+            (vec![0i32; n_g], vec![0i32; lr.n_slots], vec![0i32; n_g], vec![0i32; lr.n_slots], vec![0u32; lr.n_slots], [0u32]);
+        self.stream.synchronize()?;
+        unsafe {
+            result::memcpy_dtoh_async(&mut loc, lr.loc, cs)?;
+            result::memcpy_dtoh_async(&mut owner, lr.owner, cs)?;
+            result::memcpy_dtoh_async(&mut home, lr.home, cs)?;
+            result::memcpy_dtoh_async(&mut cls, lr.slot_cls, cs)?;
+            result::memcpy_dtoh_async(&mut age, lr.age, cs)?;
+            result::memcpy_dtoh_async(&mut tick, lr.tick, cs)?;
+        }
+        self.stream.synchronize()?;
+        let mut moved = 0usize;
+        if on {
+            // the experts in RAM, most used first
+            let mut cold: Vec<usize> = (0..n_g).filter(|&g| loc[g] < 0 && loc[g] != i32::MIN && el.g_cls[g] >= 0).collect();
+            cold.sort_by(|&x, &y| el.share[y].total_cmp(&el.share[x]).then(x.cmp(&y)));
+            let mut used = vec![false; cold.len()];
+            for k in a..b {
+                let s = lr.n_base + k;
+                let [(pa, na), (pb, nb)] = el.pieces[k];
+                // a place takes an expert of the size it was carved for
+                let pick = cold.iter().enumerate().find(|&(i, &g)| !used[i] && lr.ms[g / ne] == [na, nb]);
+                cls[s] = -1;
+                owner[s] = -1;
+                age[s] = 0;
+                if let Some((i, &g)) = pick {
+                    used[i] = true;
+                    let h = (-loc[g] - 1) as usize;
+                    unsafe {
+                        result::memcpy_htod_async(pa, std::slice::from_raw_parts(lr.hs_gu_cpu[h] as *const u8, na), cs)?;
+                        result::memcpy_htod_async(pb, std::slice::from_raw_parts(lr.hs_dn_cpu[h] as *const u8, nb), cs)?;
+                    }
+                    home[g] = h as i32;
+                    loc[g] = s as i32;
+                    owner[s] = g as i32;
+                    cls[s] = el.g_cls[g];
+                    age[s] = tick[0];
+                    moved += na + nb;
+                }
+            }
+        } else {
+            for k in a..b {
+                let s = lr.n_base + k;
+                let go = owner[s];
+                if go >= 0 {
+                    loc[go as usize] = -home[go as usize] - 1;
+                }
+                owner[s] = -1;
+                cls[s] = -1;
+                for &(p, n) in &el.pieces[k] {
+                    unsafe { result::memset_d8_async(p, 0, n, cs) }?;
+                }
+            }
+        }
+        unsafe {
+            result::memcpy_htod_async(lr.loc, &loc, cs)?;
+            result::memcpy_htod_async(lr.owner, &owner, cs)?;
+            result::memcpy_htod_async(lr.home, &home, cs)?;
+            result::memcpy_htod_async(lr.slot_cls, &cls, cs)?;
+            result::memcpy_htod_async(lr.age, &age, cs)?;
+        }
+        for il in 0..self.cfg.n_phys {
+            if lr.ms[il][0] == 0 {
+                continue;
+            }
+            for (kind, (sl, hs)) in [(&lr.slot_gu_h, &lr.hs_gu_dev), (&lr.slot_dn_h, &lr.hs_dn_dev)].into_iter().enumerate() {
+                let tab: Vec<u64> = (0..ne)
+                    .map(|e| { let x = loc[il * ne + e]; if x >= 0 { sl[x as usize] } else { hs[(-x - 1) as usize] } })
+                    .collect();
+                unsafe { result::memcpy_htod_async(el.tabs[2 * il + kind], &tab, cs) }?;
+            }
+        }
+        self.stream.synchronize()?;
+        el.n_active.set(if on { b } else { a });
+        lr.dirty.set(true);
+        if env_flag("INKWELL_ELASTIC_LOG") {
+            eprintln!(
+                "elastic expert places: {} {} (now {} in use), {:.0} MB copied",
+                if on { "filled" } else { "retired" },
+                b - a,
+                el.n_active.get(),
+                moved as f64 / 1e6
+            );
+        }
+        Ok(())
     }
 
     /// Expert cache counters since the load: [swaps, picks, bytes brought into VRAM]. None without the cache.
@@ -3408,6 +3649,10 @@ impl Engine {
 
     /// Set the position (the KV entries past it are overwritten by the next tokens).
     pub fn set_pos(&self, pos: usize) -> Result<()> {
+        if pos < self.kv_at.get() {
+            self.kv_lowered.set(true);
+        }
+        self.kv_at.set(pos);
         let v = [pos as i32];
         unsafe { result::memcpy_htod_async(self.b.pos, &v, self.stream.cu_stream()) }?;
         Ok(())
@@ -3457,6 +3702,7 @@ impl Engine {
     }
 
     fn step(&self) -> Result<()> {
+        self.kv_write(1)?;
         if let Some(lr) = &self.lru {
             lr.dirty.set(true);
         }
