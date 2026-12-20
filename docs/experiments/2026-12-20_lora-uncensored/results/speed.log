@@ -1,0 +1,9 @@
+﻿
+gen rep=1 lora=off exit=0 :: prompt 45 tokens in 0.13s (360 tok/s), generated 512 tokens in 6.48s (79.0 tok/s)
+ppl8k rep=1 lora=off exit=0 :: tokens 8191  ppl 4.5662  mean nll 1.51868  (1639 tok/s) | ppl per segment: [0k-1k] 6.526 [1k-2k] 6.172 [2k-3k] 5.147 [3k-4k] 4.484 [4k-5k] 5.557 [5k-6k] 3.127 [6k-7k] 2.690 [7k-8k] 4.367 [8k-8k] 2.547
+gen rep=1 lora=on exit=0 :: prompt 45 tokens in 0.13s (360 tok/s), generated 512 tokens in 6.83s (75.0 tok/s)
+ppl8k rep=1 lora=on exit=0 :: tokens 8191  ppl 4.6723  mean nll 1.54165  (1629 tok/s) | ppl per segment: [0k-1k] 7.020 [1k-2k] 6.363 [2k-3k] 5.307 [3k-4k] 4.601 [4k-5k] 5.624 [5k-6k] 3.139 [6k-7k] 2.723 [7k-8k] 4.350 [8k-8k] 2.658
+gen rep=2 lora=off exit=0 :: prompt 45 tokens in 0.12s (361 tok/s), generated 512 tokens in 6.48s (79.0 tok/s)
+ppl8k rep=2 lora=off exit=0 :: tokens 8191  ppl 4.5630  mean nll 1.51797  (1640 tok/s) | ppl per segment: [0k-1k] 6.535 [1k-2k] 6.157 [2k-3k] 5.154 [3k-4k] 4.471 [4k-5k] 5.569 [5k-6k] 3.134 [6k-7k] 2.687 [7k-8k] 4.338 [8k-8k] 2.614
+gen rep=2 lora=on exit=0 :: prompt 45 tokens in 0.13s (358 tok/s), generated 512 tokens in 6.82s (75.0 tok/s)
+ppl8k rep=2 lora=on exit=0 :: tokens 8191  ppl 4.6705  mean nll 1.54127  (1626 tok/s) | ppl per segment: [0k-1k] 7.033 [1k-2k] 6.354 [2k-3k] 5.320 [3k-4k] 4.606 [4k-5k] 5.630 [5k-6k] 3.130 [6k-7k] 2.716 [7k-8k] 4.337 [8k-8k] 2.662

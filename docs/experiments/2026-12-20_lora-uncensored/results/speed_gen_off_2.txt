@@ -1,0 +1,9 @@
+A modern CPU is best understood not as a simple “fetch–decode–execute” machine, but as a speculative, deeply pipelined, memory-aware system that tries to keep many instructions in flight while preserving the illusion that they execute in program order. The central challenge is that instructions are not independent: they depend on registers, memory, branches, and sometimes on each other’s side effects. The CPU’s job is to extract parallelism from that dependency structure without violating the semantics of the instruction stream.
+
+At a high level, the execution path begins with instruction fetch. The processor reads bytes from memory, usually through a front end that includes an instruction cache, a branch predictor, and a decode stage. The fetched bytes are grouped into instructions, decoded into micro-operations, and then sent into a scheduler. From there, the machine may execute them out of order, retire them in order, and maintain precise exceptions. This combination—speculation, reordering, caching, and pipelining—is what allows modern processors to approach high throughput even when the underlying program has limited obvious parallelism.
+
+## 1. The pipeline: overlap without losing correctness
+
+A classic pipeline divides work into stages such as fetch, decode, execute, memory access, and writeback. In a simple pipeline, each stage works on a different instruction at the same time. If the clock period is short enough, the throughput approaches one instruction per cycle, even though the latency of any single instruction remains several cycles.
+
+Modern CPUs use much deeper and more complex pipelines than the textbook five-stage model. Fetch may include instruction-cache lookup

@@ -1,0 +1,9 @@
+A modern CPU is best understood not as a single “processor” but as a tightly coupled system of control logic, arithmetic units, memory hierarchy, and speculative machinery. Its central problem is simple: programs are written as sequential instruction streams, while the hardware is built from many parallel resources. The CPU’s job is to extract as much useful parallelism as possible from that sequential stream without violating the illusion that each instruction executes in program order.
+
+At a high level, execution proceeds through a repeating cycle: fetch an instruction, decode it, read operands, execute it, write back results, and eventually retire it. In a modern out-of-order superscalar processor, however, “execute” is not a single moment. Instructions are fetched and decoded in order, but they may wait in queues, execute in different orders, overlap with one another, and be committed only when it is safe to do so. The result is a machine that behaves like a precise sequential machine to the programmer while internally behaving like a highly parallel, speculative engine.
+
+## 1. The instruction stream and the sequential model
+
+A program is a sequence of instructions stored in memory. Each instruction has an opcode, operands, and sometimes addressing modes. A simple instruction such as `add r1, r2, r3` means: read the values in `r2` and `r3`, add them, and place the result in `r1`. A branch instruction such as `if condition goto label` means: evaluate a condition and either continue to the next instruction or jump to a different address.
+
+The programmer’s model is sequential: instruction 1 happens before instruction 2, which happens before instruction 

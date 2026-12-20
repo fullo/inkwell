@@ -1253,8 +1253,7 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<DiskConf>, index: &Optio
     crate::telemetry::engine_ready(&gname, &mode_name, &eng);
     let disk = disk.clone().map(|DiskConf { dir, max_bytes, min_tokens, keep }| {
         let _ = std::fs::create_dir_all(&dir);
-        let model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
-        let sig = eng.kv_signature(&model_id);
+        let sig = disk_sig(&eng, g);
         let index = index.clone().unwrap_or_else(|| Arc::new(Mutex::new(crate::sessions::Index::load(&dir))));
         crate::sessions::evict(&dir, max_bytes, &mut index.lock().unwrap(), keep); // also the .tmp files a killed server left
         let entries = gpu::kvdisk::scan(&dir, &sig);
@@ -1263,6 +1262,40 @@ fn load_mode(models: &Models, mode: Mode, disk: &Option<DiskConf>, index: &Optio
     });
     eprintln!("{mode:?} mode ready in {:.1}s (context {ctx})", t.elapsed().as_secs_f64());
     Ok(Loaded { mode, eng, sess: Session { cached: Vec::new(), snap_at: [0, 0], disk, mem: Vec::new() } })
+}
+
+/// The disk-cache signature of the engine's state: the weights, the KV layout and, while it is on, the LoRA (a KV
+/// computed with the adapter is not valid without it, and the other way round).
+fn disk_sig(eng: &Engine, g: &Gguf) -> String {
+    let mut model_id = format!("{}:{}", g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"), g.mmap.len());
+    if eng.lora_active() {
+        model_id += &format!(":lora-{}", eng.lora_id().unwrap_or("?"));
+    }
+    eng.kv_signature(&model_id)
+}
+
+/// Turn the LoRA on or off for a request (model name with "uncensored"). The KV in VRAM was computed with the
+/// other state, so the session starts clean: nothing of it is reused, and the disk cache looks only at the files
+/// saved with the same state.
+fn switch_lora(models: &Models, l: &mut Loaded, on: bool) -> Result<()> {
+    if l.eng.lora_active() == on {
+        return Ok(());
+    }
+    l.eng.set_lora(on)?;
+    l.sess.cached.clear();
+    l.sess.snap_at = [0, 0];
+    l.sess.mem.clear();
+    let g = match l.mode {
+        Mode::Fast => models.fast,
+        Mode::Precise => models.precise.unwrap_or(models.fast),
+        Mode::UltraFast => models.ultra.unwrap_or(models.fast),
+    };
+    if let Some(dc) = l.sess.disk.as_mut() {
+        dc.sig = disk_sig(&l.eng, g);
+        dc.entries = gpu::kvdisk::scan(&dc.dir, &dc.sig);
+    }
+    eprintln!("LoRA {}", if on { "on" } else { "off" });
+    Ok(())
 }
 
 fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, disk: Option<DiskConf>, index: Option<Arc<Mutex<crate::sessions::Index>>>, status: Arc<Mutex<Value>>) {
@@ -1368,6 +1401,11 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
             }
         }
         let l = cur.as_mut().unwrap();
+        let want_lora = crate::lora::get().is_some() && crate::lora::wanted_by_name(&job.model);
+        if let Err(e) = switch_lora(&models, l, want_lora) {
+            let _ = job.tx.send(Ev::Error(format!("LoRA switch failed: {e:#}")));
+            continue;
+        }
         // the console's routing kernels go into the graphs only while a console is open
         let (open, alts) = crate::telemetry::wanted();
         if let Err(e) = l.eng.set_trace(open, alts) {
@@ -1507,6 +1545,7 @@ fn harness_hints() -> Value {
         "Put stable content first (system prompt, memory files, the book or documents) and append new turns at the end: a prompt that starts like an earlier one reuses its KV (in VRAM, or from the disk cache in about a second) instead of prefilling again.",
         "Do not edit or reorder earlier messages: any change invalidates the cached state from that point on.",
         "Model 'inkling-2-mini' picks the weights automatically: precise weights while the conversation fits contexts.precise (prompt + max_tokens up to 8192), fast weights beyond (ultra_fast weights instead when the fast ones do not fit in VRAM). 'inkling-2-mini-precise' / 'inkling-2-mini-fast' / 'inkling-2-mini-ultra-fast' force a mode; switching weights takes 15-30 s.",
+        "With serve --lora FILE, a model name that contains 'uncensored' (e.g. 'inkling-2-mini-uncensored', 'inkling-2-mini-fast-uncensored') turns the adapter on for that request; switching it on or off does not reload the weights, but the KV in VRAM is not reused across the switch (the prompt is read again).",
         "Short follow-up turns are cheap; very long prompts prefill at the rate given in the profile (tokens/s), plan compaction from contexts.* and those rates.",
         "A reserved context costs no speed while every weight is in VRAM: what slows generation is the number of tokens in the context. Take contexts.* as given and choose when to compact; engine.* says what the loaded engine really got (context, prefill_chunk, experts_in_ram_gib) and vram.modes.* the largest context that keeps every weight in VRAM for each prompt chunk.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
@@ -2400,14 +2439,18 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                                      "ultra_fast": format!("{MODEL_NAME}-ultra-fast")});
                 boxed(json_response(200, &v))
             }
-            (Get, "/v1/models") => boxed(json_response(
-                200,
-                &json!({"object": "list", "data": [
-                {"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.auto},
-                {"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.fast},
-                {"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.precise},
-                {"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.ultra}]}),
-            )),
+            (Get, "/v1/models") => {
+                let mut data = vec![
+                    json!({"id": MODEL_NAME, "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.auto}),
+                    json!({"id": format!("{MODEL_NAME}-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.fast}),
+                    json!({"id": format!("{MODEL_NAME}-precise"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.precise}),
+                    json!({"id": format!("{MODEL_NAME}-ultra-fast"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.ultra}),
+                ];
+                if crate::lora::get().is_some() {
+                    data.push(json!({"id": format!("{MODEL_NAME}-uncensored"), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.contexts.auto}));
+                }
+                boxed(json_response(200, &json!({"object": "list", "data": data})))
+            }
             (Post, "/v1/chat/completions") => openai_chat(ctx, &parse()?, sess_hdr()?)?,
             (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?, sess_hdr()?)?,
             (Post, "/v1/messages/count_tokens") => boxed(json_response(200, &anthropic_count(ctx, g, &parse()?)?)),

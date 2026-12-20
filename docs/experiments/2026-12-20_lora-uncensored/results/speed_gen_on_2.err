@@ -1,0 +1,8 @@
+LoRA models\lora-uncensored\adapter_model.safetensors: rank 2, 20 layers (4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23), id c67b9d8d18c4a916
+kernels compiled in 921.53ms
+uploaded 10.61 GiB of weights in 5.26s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 2048 tokens
+VRAM: 1.38 GiB free of 15.90 GiB
+prompt 45 tokens in 0.13s (358 tok/s), generated 512 tokens in 6.82s (75.0 tok/s)
+VRAM released: 14.81 GiB free

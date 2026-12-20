@@ -11,6 +11,7 @@ mod gpu;
 mod gpu;
 mod kvfile;
 mod loopguard;
+mod lora;
 mod model;
 mod modelhash;
 mod quant;
@@ -132,7 +133,8 @@ const USAGE: &str = "usage:
   inkwell gen --prompt TESTO [--n N] [--model F] [--ctx N] [--temp T] [--effort 0-0.99|none|low|medium|high|max] [--think]
   inkwell tokenize TESTO [--model F]
   inkwell verify [FILE...]   (SHA-256 and header of the model files, the default ones without arguments)
-  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off] [--api-key KEY (required with a non-loopback --host; or INKWELL_API_KEY)] [--local-no-key] [--cors-origin URL,...] [--allowed-host NAME,...] [--max-body-mb 32]   (API OpenAI /v1, Ollama /api, GUI /)
+  inkwell serve [--host H] [--port 8085] [--mode auto|fast|precise|ultra_fast] [--ctx 204800|auto (Mac: up to 204800)] [--ctx-precise 65536|auto] [--ctx-ultra-fast N|auto] [--kv mix|q8|q4|f16] [--effort medium] [--model F] [--model-precise F] [--model-ultra-fast F] [--max-tokens 32768] [--loop-guard 30:20|off] [--api-key KEY (required with a non-loopback --host; or INKWELL_API_KEY)] [--local-no-key] [--cors-origin URL,...] [--allowed-host NAME,...] [--max-body-mb 32] [--lora ADAPTER.safetensors]   (API OpenAI /v1, Ollama /api, GUI /)
+  --lora F (chat, gen, serve, ppl, logprobs; CUDA only): LoRA on the attention output, e.g. OpenUncensored. On for every command but serve; in serve a model name with \"uncensored\" turns it on for that request
 comandi di sviluppo: inspect, dequant, ref, profile, bench (argomenti posizionali)
   inkwell gpu-check|pcheck MODEL TOKENS N_GEN [--max-kl X] [--max-mean-kl X] [--min-agree F] [--confident P]   (GPU vs CPU; exit 1 on FAIL, see docs/testing.md)
   inkwell logprobs --model F --tokens a,b,c [--top 10] [--gen N]   (top-k log-probabilities per position, JSON lines)";
@@ -256,6 +258,15 @@ fn main() -> Result<()> {
         println!("inkwell {}\n{USAGE}", env!("CARGO_PKG_VERSION"));
         return Ok(());
     }
+    // --lora FILE (any command that builds an engine): the adapter on the attention output (lora.rs). On in
+    // chat, gen, ppl and the other one-model commands; in serve each request turns it on with a model name that
+    // contains "uncensored".
+    let lora_path = args.iter().position(|a| a == "--lora").and_then(|i| args.get(i + 1)).cloned();
+    #[cfg(target_os = "macos")]
+    if lora_path.is_some() {
+        anyhow::bail!("--lora is not available on Metal yet (CUDA only)");
+    }
+    lora::init(lora_path.as_deref(), args.get(1).map(String::as_str) != Some("serve"))?;
     if args.get(1).map(String::as_str) == Some("verify") {
         let mut files: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
         if files.is_empty() {

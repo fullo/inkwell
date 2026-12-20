@@ -1,0 +1,11 @@
+LoRA models\lora-uncensored\adapter_model.safetensors: rank 2, 20 layers (4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23), id c67b9d8d18c4a916
+kernels compiled in 813.29ms
+weights in RAM (PCIe): 392 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.64 GiB (free VRAM 14.81 GiB, KV+buffers 2.15 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.42 GiB of weights in 9.32s
+expert cache on the GPU: 2680 places in VRAM, 392 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+KV cache of the global-attention layers: Q8
+prefill chunk: 512 tokens
+VRAM: 0.48 GiB free of 15.90 GiB
+VRAM released: 14.81 GiB free
+exit=0 seconds=42

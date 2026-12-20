@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- `--lora FILE`: a LoRA on the attention output projection (PEFT safetensors, for example the OpenUncensored adapter
+  of Inkling-2-Mini), added at run time on top of any quantization. In `serve` a model name with `uncensored` turns
+  it on for that request, without reloading the weights; the KV is not reused across a switch and the disk cache keeps
+  the two states apart. CUDA only. Measured with the OpenUncensored adapter: ppl +1.2% (precise and fast), generation
+  −5%, prompt reading −0.7%; on 16 cybersecurity prompts the partial refusals go from 8 to 0
+  ([docs/experiments/2026-12-20_lora-uncensored](docs/experiments/2026-12-20_lora-uncensored/README.md)).
+
 ## v0.8.0 (2026-12-13)
 
 In Inkwell 0.8 the server, the model file parser and the disk cache check their input before using it, a key can

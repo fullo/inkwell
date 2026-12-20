@@ -1,0 +1,20 @@
+A modern CPU is best understood not as a single “processor” but as a tightly coupled system of control logic, arithmetic units, memory hierarchy, and speculative execution engines. Its central problem is simple to state and hard to solve: given a stream of instructions, fetch them, decode them, read their operands, execute them, write results, and keep all of that moving fast enough that the machine is rarely idle. The difficulty is that instructions are not independent. They depend on one another through data, control flow, memory ordering, and resource contention. Modern CPUs therefore combine several techniques—pipelining, caching, branch prediction, out-of-order execution, speculation, and memory-level parallelism—to hide latency and keep execution units busy.
+
+## 1. The basic instruction cycle
+
+At the conceptual level, a CPU executes instructions in a loop:
+
+1. Fetch the next instruction from memory.
+2. Decode it into an internal representation.
+3. Read operands from registers or memory.
+4. Execute the operation.
+5. Write the result back.
+6. Advance to the next instruction.
+
+This is the classic fetch–decode–execute model. It is useful for understanding the machine, but it is not how a high-performance CPU actually works. A modern CPU does not wait for one instruction to finish before starting the next. Instead, it overlaps many stages of many instructions.
+
+The key performance metric is throughput: how many instructions are completed per unit time. Latency—the time for one instruction to finish—is also important, especially for short dependency chains, but throughput is usually the dominant concern in server and desktop workloads.
+
+## 2. Pipelining: overlapping stages
+
+
