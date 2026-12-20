@@ -1262,6 +1262,22 @@ impl Engine {
         self.temp = temp;
         self.set_sampling_now(temp, seed)
     }
+    /// LoRA (lora.rs) is CUDA only: main.rs refuses --lora on the Mac, so the Metal engine never has one.
+    pub fn lora_id(&self) -> Option<&str> {
+        None
+    }
+
+    pub fn lora_active(&self) -> bool {
+        false
+    }
+
+    pub fn set_lora(&self, on: bool) -> Result<()> {
+        if on {
+            anyhow::bail!("--lora is not available on Metal yet (CUDA only)");
+        }
+        Ok(())
+    }
+
     pub fn set_sampling_now(&self, temp: f32, seed: u64) -> Result<()> {
         self.write(self.b.rng, &[seed])?;
         self.write(self.b.temp_d, &[temp])
