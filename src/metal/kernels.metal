@@ -2078,3 +2078,50 @@ kernel void top_alts(constant AltsArgs& a [[buffer(0)]], TG_ARGS) {
         threadgroup_barrier(mem_flags::mem_threadgroup);
     }
 }
+
+// ---------------------------------------------------------------------------------------------------------
+// LoRA on the attention output projection (lora.rs, lora_add of kernels16.cu): y += B (A x), rank r <= 16, one
+// threadgroup per token. A is [r][n_in], B is [n_out][r] with the scale in it. *on == 0: off, nothing is done
+// (the kernel stays in a recorded token, so a request can switch it without recording again).
+struct LoraArgs {
+    device const float* x;
+    device const float* A;
+    device const float* B;
+    device float* y;
+    device const float* on;
+    int n_in;
+    int r;
+    int n_out;
+};
+kernel void lora_add(constant LoraArgs& a [[buffer(0)]], TG_ARGS) {
+    if (*a.on == 0.0f) return;
+    device const float* xt = a.x + (long)bid * a.n_in;
+    device float* yt = a.y + (long)bid * a.n_out;
+    threadgroup float red[16][32];
+    threadgroup float u[16];
+    float acc[16];
+    for (int j = 0; j < 16; j++) acc[j] = 0.0f;
+    for (int i = tid; i < a.n_in; i += nt) {
+        float xi = xt[i];
+        for (int j = 0; j < 16; j++)
+            if (j < a.r) acc[j] += a.A[(long)j * a.n_in + i] * xi;
+    }
+    for (int j = 0; j < 16; j++) {
+        if (j < a.r) {
+            float v = simd_sum(acc[j]);
+            if (lane == 0) red[j][sg] = v;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if ((int)tid < a.r) {
+        float s = 0.0f;
+        for (uint w = 0; w < nsg; w++) s += red[tid][w];
+        u[tid] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int o = tid; o < a.n_out; o += nt) {
+        float s = 0.0f;
+        for (int j = 0; j < a.r; j++) s += a.B[(long)o * a.r + j] * u[j];
+        yt[o] += s;
+    }
+}
