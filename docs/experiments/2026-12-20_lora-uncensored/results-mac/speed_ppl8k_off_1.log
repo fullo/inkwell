@@ -1,0 +1,5 @@
+Metal: Apple M5 Pro kernels compiled in 39.14ms
+Metal: model file mapped in 1 view(s) in 309.33µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.78 GiB (prompt chunk 2048: 1.14 GiB), context 9216, KV Q8
+tokens 8191  ppl 4.5668  mean nll 1.51882  (39 tok/s)
+ppl per segment: [0k-1k] 6.520 [1k-2k] 6.152 [2k-3k] 5.176 [3k-4k] 4.467 [4k-5k] 5.582 [5k-6k] 3.134 [6k-7k] 2.685 [7k-8k] 4.361 [8k-8k] 2.608

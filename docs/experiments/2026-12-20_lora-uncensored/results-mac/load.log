@@ -1,0 +1,30 @@
+18:48:38 metal-test | 18:48  up 3 days,  7:04, 2 users, load averages: 2.04 1.48 1.38
+18:48:46 metal-test lora | 18:48  up 3 days,  7:04, 2 users, load averages: 2.32 1.56 1.41
+18:48:47 gpu-check | 18:48  up 3 days,  7:04, 2 users, load averages: 2.32 1.56 1.41
+18:49:20 gpu-check lora | 18:49  up 3 days,  7:05, 2 users, load averages: 9.30 3.38 2.08
+18:49:56 gen | 18:49  up 3 days,  7:06, 2 users, load averages: 12.75 4.85 2.66
+18:49:59 gen lora | 18:49  up 3 days,  7:06, 2 users, load averages: 12.75 4.85 2.66
+18:50:11 pcheck | 18:50  up 3 days,  7:06, 2 users, load averages: 10.36 4.71 2.65
+18:50:11 pcheck lora | 18:50  up 3 days,  7:06, 2 users, load averages: 10.36 4.71 2.65
+18:50:20 pcheck | 18:50  up 3 days,  7:06, 2 users, load averages: 8.92 4.59 2.63
+18:50:54 pcheck lora | 18:50  up 3 days,  7:07, 2 users, load averages: 12.65 5.90 3.18
+18:51:50 gpu-check limits | 18:51  up 3 days,  7:07, 2 users, load averages: 10.10 6.67 3.66
+18:52:27 gpu-check limits lora | 18:52  up 3 days,  7:08, 2 users, load averages: 13.25 7.83 4.21
+18:53:09 pcheck limits | 18:53  up 3 days,  7:09, 2 users, load averages: 16.20 9.26 4.90
+18:53:45 pcheck limits lora | 18:53  up 3 days,  7:09, 2 users, load averages: 16.10 10.13 5.41
+18:54:37 ppl32k base | 18:54  up 3 days,  7:10, 2 users, load averages: 13.07 10.40 5.79
+19:13:18 ppl32k lora | 19:13  up 3 days,  7:29, 2 users, load averages: 0.54 1.26 2.48
+19:32:30 gen512 off 1 | 19:32  up 3 days,  7:48, 2 users, load averages: 1.75 0.87 1.10
+19:32:41 ppl8k off 1 | 19:32  up 3 days,  7:48, 2 users, load averages: 1.64 0.88 1.10
+19:36:13 gen512 on 1 | 19:36  up 3 days,  7:52, 2 users, load averages: 1.42 1.12 1.16
+19:36:26 ppl8k on 1 | 19:36  up 3 days,  7:52, 2 users, load averages: 1.28 1.10 1.15
+19:40:19 gen512 on 2 | 19:40  up 3 days,  7:56, 2 users, load averages: 1.55 1.45 1.29
+19:40:32 ppl8k on 2 | 19:40  up 3 days,  7:56, 2 users, load averages: 1.31 1.40 1.28
+19:44:19 gen512 off 2 | 19:44  up 3 days, 8 hrs, 2 users, load averages: 1.68 1.54 1.36
+19:44:31 ppl8k off 2 | 19:44  up 3 days, 8 hrs, 2 users, load averages: 1.49 1.51 1.35
+19:48:34 prefill8k off 1 | 19:48  up 3 days,  8:04, 2 users, load averages: 1.39 1.48 1.38
+19:49:02 prefill8k on 1 | 19:49  up 3 days,  8:05, 2 users, load averages: 1.58 1.52 1.40
+19:49:29 prefill8k on 2 | 19:49  up 3 days,  8:05, 2 users, load averages: 1.88 1.59 1.43
+19:49:57 prefill8k off 2 | 19:49  up 3 days,  8:06, 2 users, load averages: 2.03 1.66 1.46
+19:50:36 serve | 19:50  up 3 days,  8:06, 2 users, load averages: 1.56 1.59 1.44
+19:52:55 lora_refusals | 19:52  up 3 days,  8:09, 2 users, load averages: 1.58 1.61 1.47

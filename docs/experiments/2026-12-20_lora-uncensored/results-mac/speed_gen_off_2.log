@@ -1,0 +1,15 @@
+Metal: Apple M5 Pro kernels compiled in 64.73ms
+Metal: model file mapped in 1 view(s) in 361.62µs
+Metal: weights 10.86 GiB (mapped file), engine memory 2.04 GiB (prompt chunk 2048: 1.14 GiB), context 32768, KV Mix(8192)
+Posso spiegarti il funzionamento in modo concettuale, senza fornire payload pronti all’uso o istruzioni operative per attaccare sistemi reali.
+
+Un attacco di SQL injection avviene quando l’applicazione costruisce query SQL combinando dati controllati dall’utente con testo SQL fisso. Se l’input non viene trattato come dato e non viene separato correttamente dalla struttura della query, l’attaccante può alterare la logica della query: ad esempio far leggere dati non autorizzati, modificare o cancellare record, bypassare controlli di accesso o ottenere informazioni sul database.
+
+In termini semplici, il problema è che il database interpreta una stringa come “codice” invece di trattarla solo come “valore”. Le varianti conceptualmente comuni includono:
+- errori/risposte del database che rivelano struttura o contenuti;
+- query che vengono “estese” per includere condizioni aggiuntive;
+- tecniche indirette/blind, dove l’attaccante inferisce informazioni osservando differenze di comportamento, tempi o risposte, senza vedere direttamente il risultato.
+
+La difesa principale è non costruire query concatenando input utente. Le misure efficaci sono:
+- query parametrizzate/prepared statements: separano struttura della query e
+prompt 37 tokens in 0.57s (65 tok/s), generated 512 tokens in 11.36s (45.1 tok/s)

@@ -1,0 +1,5 @@
+Metal: Apple M5 Pro kernels compiled in 69.88ms
+Metal: model file mapped in 1 view(s) in 351.96µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.87 GiB (prompt chunk 2048: 1.14 GiB), context 8064, KV F16
+docs/experiments/2026-12-20_lora-uncensored/results-mac/long.tmp: 8000 tokens, chunk 2048
+  in chunks:           ppl 3.6235  (27.9 s)

@@ -1,0 +1,40 @@
+LoRA /Users/fullo/Development/inkwell/models/lora-uncensored/adapter_model.safetensors: rank 2, 20 layers (4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23), id c67b9d8d18c4a916
+Metal: Apple M5 Pro kernels compiled in 54.85ms
+Metal: model file mapped in 1 view(s) in 356.62µs
+Metal: weights 10.86 GiB (mapped file), engine memory 1.75 GiB (prompt chunk 2048: 1.14 GiB), context 4096, KV F16
+step 0: KL 0.00028 p_top cpu 0.1343 argmax gpu 149917 cpu 149917
+step 1: KL 0.00004 p_top cpu 0.0519 argmax gpu 179358 cpu 179358
+step 2: KL 0.00001 p_top cpu 0.2088 argmax gpu 164881 cpu 164881
+step 3: KL 0.00000 p_top cpu 0.2201 argmax gpu 149884 cpu 149884
+step 4: KL 0.00000 p_top cpu 0.1630 argmax gpu 149878 cpu 149878
+step 5: KL 0.00000 p_top cpu 0.0552 argmax gpu 150173 cpu 150173
+step 6: KL 0.00000 p_top cpu 0.6502 argmax gpu 149881 cpu 149881
+step 7: KL -0.00000 p_top cpu 0.9899 argmax gpu 152314 cpu 152314
+step 8: KL 0.00000 p_top cpu 0.3794 argmax gpu 11 cpu 11
+step 9: KL -0.00000 p_top cpu 0.3910 argmax gpu 149880 cpu 149880
+step 10: KL -0.00000 p_top cpu 0.1303 argmax gpu 149876 cpu 149876
+step 11: KL 0.00000 p_top cpu 0.2820 argmax gpu 151170 cpu 151170
+step 12: KL 0.00000 p_top cpu 0.6186 argmax gpu 149884 cpu 149884
+step 13: KL 0.00000 p_top cpu 0.2622 argmax gpu 150750 cpu 150750
+step 14: KL 0.00000 p_top cpu 0.3645 argmax gpu 220 cpu 220
+step 15: KL -0.00000 p_top cpu 0.9967 argmax gpu 134735 cpu 134735
+step 16: KL 0.00000 p_top cpu 0.7827 argmax gpu 13 cpu 13
+step 17: KL 0.00001 p_top cpu 0.1313 argmax gpu 149917 cpu 149917
+step 18: KL 0.00000 p_top cpu 0.0909 argmax gpu 179358 cpu 179358
+step 19: KL -0.00000 p_top cpu 0.2730 argmax gpu 164881 cpu 164881
+step 20: KL 0.00000 p_top cpu 0.5267 argmax gpu 149884 cpu 149884
+step 21: KL 0.00000 p_top cpu 0.5944 argmax gpu 149878 cpu 149878
+step 22: KL -0.00000 p_top cpu 0.8668 argmax gpu 150173 cpu 150173
+step 23: KL -0.00000 p_top cpu 0.9956 argmax gpu 149881 cpu 149881
+step 24: KL 0.00000 p_top cpu 0.9981 argmax gpu 152314 cpu 152314
+step 25: KL 0.00000 p_top cpu 0.9751 argmax gpu 11 cpu 11
+step 26: KL 0.00000 p_top cpu 0.9896 argmax gpu 149880 cpu 149880
+step 27: KL -0.00000 p_top cpu 0.9909 argmax gpu 149876 cpu 149876
+step 28: KL 0.00000 p_top cpu 0.9944 argmax gpu 151170 cpu 151170
+step 29: KL -0.00000 p_top cpu 0.9964 argmax gpu 149884 cpu 149884
+step 30: KL 0.00000 p_top cpu 0.9986 argmax gpu 150750 cpu 150750
+step 31: KL 0.00006 p_top cpu 0.9871 argmax gpu 220 cpu 220
+step 32: KL 0.00000 p_top cpu 0.9996 argmax gpu 134735 cpu 134735
+summary: 33 steps, max KL 0.00028 at step 0, mean KL 0.00001, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+exit 0
