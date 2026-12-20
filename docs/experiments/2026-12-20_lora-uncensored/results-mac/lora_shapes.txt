@@ -1,0 +1,1 @@
+{'base_model.model.model.llm.layers.4.attn.wo_ud.lora_A.weight': ('F32', [2, 3072]), 'base_model.model.model.llm.layers.4.attn.wo_ud.lora_B.weight': ('F32', [2304, 2])}

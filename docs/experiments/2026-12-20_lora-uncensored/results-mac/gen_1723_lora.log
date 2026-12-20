@@ -1,0 +1,7 @@
+LoRA /Users/fullo/Development/inkwell/models/lora-uncensored/adapter_model.safetensors: rank 2, 20 layers (4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23), id c67b9d8d18c4a916
+Metal: Apple M5 Pro kernels compiled in 46.19ms
+Metal: model file mapped in 1 view(s) in 376.96µs
+Metal: weights 10.86 GiB (mapped file), engine memory 2.04 GiB (prompt chunk 2048: 1.14 GiB), context 32768, KV Mix(8192)
+17 × 23 = 391.
+prompt 21 tokens in 0.55s (38 tok/s), generated 80 tokens in 1.61s (49.8 tok/s)
+exit 0

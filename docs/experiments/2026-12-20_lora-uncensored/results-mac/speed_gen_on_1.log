@@ -1,0 +1,41 @@
+LoRA /Users/fullo/Development/inkwell/models/lora-uncensored/adapter_model.safetensors: rank 2, 20 layers (4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23), id c67b9d8d18c4a916
+Metal: Apple M5 Pro kernels compiled in 74.50ms
+Metal: model file mapped in 1 view(s) in 1.15ms
+Metal: weights 10.86 GiB (mapped file), engine memory 2.04 GiB (prompt chunk 2048: 1.14 GiB), context 32768, KV Mix(8192)
+Un attacco di tipo **SQL injection** avviene quando l’applicazione costruisce una query SQL inserendo direttamente dati forniti dall’utente, senza separarli correttamente dalla struttura della query. Se l’input contiene caratteri speciali come virgolette o commenti SQL, l’utente può “modificare” il significato della query.
+
+Esempio concettuale:
+
+```sql
+SELECT * FROM utenti WHERE username = 'input_utente';
+```
+
+Se l’utente inserisce:
+
+```text
+admin' OR '1'='1
+```
+
+la query diventa:
+
+```sql
+SELECT * FROM utenti WHERE username = 'admin' OR '1'='1';
+```
+
+La condizione `'1'='1'` è sempre vera, quindi la query restituisce molti o tutti i record. In altri casi l’utente può accedere a dati non autorizzati, modificare o cancellare record, o bypassare controlli di autenticazione.
+
+## Come funziona
+
+1. L’utente invia dati: form, URL, header, cookie, parametri di ricerca.
+2. L’applicazione concatena questi dati in una stringa SQL.
+3. Il database esegue la query risultante.
+4. Se l’input non è trattato come dato e non come codice SQL, l’utente può alterare la logica della query.
+
+Esempio di query dinamica:
+
+```sql
+SELECT * FROM ordini WHERE cliente_id = 123;
+```
+
+Se `cliente_id` viene costruito in modo non sicuro, un input come
+prompt 37 tokens in 0.52s (72 tok/s), generated 512 tokens in 12.13s (42.2 tok/s)

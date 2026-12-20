@@ -1,0 +1,1 @@
+caffeinate -i ./target/release/inkwell serve --port 8085 --model /Users/fullo/Development/inkwell/models/Inkling-2-Mini-UD-IQ3_XXS.gguf --lora /Users/fullo/Development/inkwell/models/lora-uncensored/adapter_model.safetensors --kv-cache-gb 0  (from the worktree)
