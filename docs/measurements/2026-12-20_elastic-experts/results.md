@@ -99,7 +99,31 @@ With a large reserved context a short request now runs about as fast as with 32K
 because the places leave only as its KV grows. The one row that did not gain is the 99K book with q4 at 128K, where
 generation went from 58.3 to 58.2 tokens/s; no row lost more than that.
 
-## 3. Not measured
+## 3. Checks before 0.8.1 (`checks/`)
+
+Binary of commit `2920dbd` (this branch, rebased on main `4d47fb2` with the LoRA of #113-#115; built from the same
+tree as the local commit `54373c1`), 2026-12-20 evening.
+
+- **gpu-check and pcheck** (`checks/check.sh`): the 82-token prompt and 32 steps of the 0.8 measurements, limits
+  `--max-kl 0.35 --max-mean-kl 0.03 --min-agree 0.85 --confident 0.6`, precise and fast files, KV q8 and mix, each
+  three ways: the usual 4,096-token context; 65,536 tokens with 3 GB of experts forced to RAM (`INKWELL_HOST_GB=3`)
+  and the elastic places on (221 places for precise q8, 109 for precise mix); the same with `INKWELL_NO_ELASTIC=1`.
+  24 of 24 PASS (`checks/run.log`). gpu-check, which generates token by token through the expert cache, gives the same
+  digits in the three ways for each file: precise max KL 0.04211, mean 0.00305, 110/114 agreement; fast 0.10811,
+  0.00741, 113/114. pcheck (prompt chunks) varies from run to run within the limits (worst: fast mix at 4,096 tokens,
+  max KL 0.167, 30/33).
+- **Default server** (`checks/fast.sh`, `checks/fast.jsonl`): `inkwell serve` with no options (fast file, 204,800
+  tokens, mixed KV) keeps every fast weight on the card, so the elastic places take no part: e-table-reasoning
+  1,785 / 75.6 off and 1,791 / 75.8 on, code-32k 1,706 / 70.4 and 1,703 / 70.6 (2 runs each). The precise mode it
+  loads next to it gets 109 elastic places at 65,536 tokens.
+- **Console** (`checks/console/`, the script of the 0.7.2 check with the model as a second argument): console closed,
+  open in cumulative mode, open in token-by-token mode, fast and precise. Short prompt, generation in tokens/s: fast
+  76.5 / 75.2 (−1.6%) / 72.7 (−5.0%); precise 72.4 / 71.2 (−1.7%) / 69.0 (−4.8%). Telemetry answered every poll, the
+  routing had 48 rows and the top-5 alternatives came with every token in token-by-token mode.
+- **Inkpen**: `npm test` (45 pass) and the five mock e2e runs pass; `pi -p` with `inkwell/inkling-2-mini-fast` and
+  `inkwell/inkling-2-mini-precise` read a file of a project and answered correctly.
+
+## 4. Not measured
 
 - The f16 KV (elastic places off there) and the `mix` KV.
 - Speculative decoding (off by default) and the resume of a conversation from the disk cache with elastic places.

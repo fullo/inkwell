@@ -1,0 +1,123 @@
+[2026-12-20 22:09:58] precise_q8_gpu-check_plain vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 276 least used experts (22 in the looped layers; profile: built-in, prefill weight 4), 1.15 GiB (
+[2026-12-20 22:13:09] precise_q8_gpu-check_ram_on vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+elastic expert places: 221 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:15:17] precise_q8_gpu-check_ram_off vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+[2026-12-20 22:17:23] precise_q8_pcheck_plain vram_before=751
+summary: 33 steps, max KL 0.01919 at step 0, mean KL 0.00282, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 276 least used experts (22 in the looped layers; profile: built-in, prefill weight 4), 1.15 GiB (
+[2026-12-20 22:19:25] precise_q8_pcheck_ram_on vram_before=751
+summary: 33 steps, max KL 0.00539 at step 28, mean KL 0.00172, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+elastic expert places: 221 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:21:26] precise_q8_pcheck_ram_off vram_before=751
+summary: 33 steps, max KL 0.02556 at step 0, mean KL 0.00353, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+[2026-12-20 22:23:28] precise_mix_gpu-check_plain vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 285 least used experts (25 in the looped layers; profile: built-in, prefill weight 4), 1.19 GiB (
+[2026-12-20 22:25:33] precise_mix_gpu-check_ram_on vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+elastic expert places: 109 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:27:39] precise_mix_gpu-check_ram_off vram_before=751
+summary: 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+[2026-12-20 22:29:48] precise_mix_pcheck_plain vram_before=751
+summary: 33 steps, max KL 0.03285 at step 0, mean KL 0.00289, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 285 least used experts (25 in the looped layers; profile: built-in, prefill weight 4), 1.19 GiB (
+[2026-12-20 22:31:49] precise_mix_pcheck_ram_on vram_before=751
+summary: 33 steps, max KL 0.00476 at step 0, mean KL 0.00138, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+elastic expert places: 109 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:33:53] precise_mix_pcheck_ram_off vram_before=751
+summary: 33 steps, max KL 0.09871 at step 0, mean KL 0.00574, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 778 least used experts (139 in the looped layers; profile: built-in, prefill weight 4), 3.25 GiB 
+[2026-12-20 22:35:55] fast_q8_gpu-check_plain vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-20 22:37:54] fast_q8_gpu-check_ram_on vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+elastic expert places: 300 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:39:30] fast_q8_gpu-check_ram_off vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+[2026-12-20 22:41:07] fast_q8_pcheck_plain vram_before=751
+summary: 33 steps, max KL 0.08890 at step 0, mean KL 0.00639, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-20 22:42:38] fast_q8_pcheck_ram_on vram_before=751
+summary: 33 steps, max KL 0.07793 at step 0, mean KL 0.00565, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+elastic expert places: 300 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:44:10] fast_q8_pcheck_ram_off vram_before=751
+summary: 33 steps, max KL 0.07351 at step 0, mean KL 0.00535, argmax agreement 31/33 (93.9%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+[2026-12-20 22:45:44] fast_mix_gpu-check_plain vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-20 22:47:18] fast_mix_gpu-check_ram_on vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+elastic expert places: 147 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:48:54] fast_mix_gpu-check_ram_off vram_before=751
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+[2026-12-20 22:50:30] fast_mix_pcheck_plain vram_before=751
+summary: 33 steps, max KL 0.16684 at step 0, mean KL 0.01152, argmax agreement 30/33 (90.9%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-20 22:52:01] fast_mix_pcheck_ram_on vram_before=751
+summary: 33 steps, max KL 0.07863 at step 0, mean KL 0.00564, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+elastic expert places: 147 in the part of the KV cache past the conversation, filled with the most used experts in RAM; 
+[2026-12-20 22:53:35] fast_mix_pcheck_ram_off vram_before=751
+summary: 33 steps, max KL 0.07080 at step 0, mean KL 0.00497, argmax agreement 33/33 (100.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+weights in RAM (PCIe): 1054 least used experts (268 in the looped layers; profile: built-in, prefill weight 4), 3.27 GiB
+[2026-12-20 22:55:08] checks done
+[2026-12-20 22:55:08] fast default off vram_before=751
+weights in RAM (PCIe): 427 least used experts (57 in the looped layers; profile: built-in, prefill weight 4), 1.78 GiB (free VRAM 14.81 GiB, KV+buffers 2.30 GiB
+KV cache of the global-attention layers: Mix(8192)
+Precise mode ready in 9.7s (context 65536)
+{"label": "fast-default-off", "run": 1, "id": "e-table-reasoning", "seconds": 7.98, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1784.8764004739414, "gen_tok_s": 75.56301307396565, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 75.56301307396565, "prompt_per_second": 1784.8764004739414}}
+{"label": "fast-default-off", "run": 1, "id": "a-python-review", "seconds": 9.44, "prompt_tokens": 4752, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1842.8027944677292, "gen_tok_s": 74.7694592519371, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 74.7694592519371, "prompt_per_second": 1842.8027944677292}}
+{"label": "fast-default-off", "run": 1, "id": "code-32k", "seconds": 19.44, "prompt_tokens": 30005, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 1705.6828035856597, "gen_tok_s": 70.37764313410558, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 70.37764313410558, "prompt_per_second": 1705.6828035856597}}
+{"label": "fast-default-off", "run": 2, "id": "e-table-reasoning", "seconds": 10.29, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1780.8009950257133, "gen_tok_s": 75.58579098736583, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 75.58579098736583, "prompt_per_second": 1780.8009950257133}}
+{"label": "fast-default-off", "run": 2, "id": "a-python-review", "seconds": 9.43, "prompt_tokens": 4752, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1841.3448885474859, "gen_tok_s": 74.81286518851739, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 74.81286518851739, "prompt_per_second": 1841.3448885474859}}
+{"label": "fast-default-off", "run": 2, "id": "code-32k", "seconds": 19.46, "prompt_tokens": 30005, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 1705.8340878875283, "gen_tok_s": 70.41757235309285, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 70.41757235309285, "prompt_per_second": 1705.8340878875283}}
+[2026-12-20 22:56:48] fast default on vram_before=751
+weights in RAM (PCIe): 427 least used experts (57 in the looped layers; profile: built-in, prefill weight 4), 1.78 GiB (free VRAM 14.81 GiB, KV+buffers 2.30 GiB
+KV cache of the global-attention layers: Mix(8192)
+elastic expert places: 109 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL
+Precise mode ready in 9.9s (context 65536)
+{"label": "fast-default-on", "run": 1, "id": "e-table-reasoning", "seconds": 7.94, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1791.2582026286525, "gen_tok_s": 75.78343793223942, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 75.78343793223942, "prompt_per_second": 1791.2582026286525}}
+{"label": "fast-default-on", "run": 1, "id": "a-python-review", "seconds": 9.42, "prompt_tokens": 4752, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1845.6466876836835, "gen_tok_s": 74.97897440185596, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 74.97897440185596, "prompt_per_second": 1845.6466876836835}}
+{"label": "fast-default-on", "run": 1, "id": "code-32k", "seconds": 19.47, "prompt_tokens": 30005, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 1703.3746215711014, "gen_tok_s": 70.5612119064548, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 70.5612119064548, "prompt_per_second": 1703.3746215711014}}
+{"label": "fast-default-on", "run": 2, "id": "e-table-reasoning", "seconds": 8.0, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1787.6625420544442, "gen_tok_s": 75.46218858711333, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 75.46218858711333, "prompt_per_second": 1787.6625420544442}}
+{"label": "fast-default-on", "run": 2, "id": "a-python-review", "seconds": 9.44, "prompt_tokens": 4752, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1843.6968729550852, "gen_tok_s": 74.76010730002807, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 74.76010730002807, "prompt_per_second": 1843.6968729550852}}
+{"label": "fast-default-on", "run": 2, "id": "code-32k", "seconds": 19.47, "prompt_tokens": 30005, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 1703.5784026297324, "gen_tok_s": 70.56477121054361, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 70.56477121054361, "prompt_per_second": 1703.5784026297324}}
+[2026-12-20 22:58:25] fast done
