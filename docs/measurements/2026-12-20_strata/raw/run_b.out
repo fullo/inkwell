@@ -1,0 +1,6 @@
+[01:24:04] strata-sq20-v10-k8v4-32k vram_before=1920
+[strata] 2026-12-20 01:20:43 engine started: C:\Users\fullo\AppData\Local\Strata\components\shapes\inkling2\engine\0.1.83-windows-x86_64-cuda-cuda13\strata-inkling.exe --serve --native F:\Claude-Data\F--GitHub-Inference\
+unknown option: --prompt-cache
+[Ink5060Ti] COMPACT refused: --vram-experts-gb 10.00 skips the compact layout; the old path (every RTX 50 part off) runs
+[kv] cuda: K/V cache k8v4 (--kv given)
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=3.67 GB (7.62s), experts=2027 VRAM / 1045 host (30.50s, hyb=1, promo=0, pf_buf=64

@@ -21,7 +21,9 @@ ogni capitolo finisce con qualche domanda, e le risposte sono nascoste in blocch
   di scrittura non dipende più dall'argomento;
 - come si verifica che un motore più veloce non sia diventato peggiore;
 - che cosa controlla la 0.8 prima di fidarsi di un file o di una richiesta, e come tiene separati i diversi progetti
-  di una persona.
+  di una persona;
+- che cosa fa più in fretta e più piano un altro motore per la stessa scheda, Strata, e cosa Inkwell potrebbe
+  impararne.
 
 **Cosa serve sapere prima:** che cos'è uno strato (*layer*) di una rete neurale, cioè dei pesi moltiplicati per dei
 numeri; che una scheda grafica (GPU) ha una memoria tutta sua (la VRAM); come si lancia un comando in un terminale. I
@@ -1548,6 +1550,47 @@ moltiplicazioni degli esperti aspettavano la memoria a ogni passo. Dopo la riscr
 due blocchi per SM, chiavi divise in onde intere, letture lanciate due passi prima) un prompt da 128K token si legge
 circa 1,5 volte più in fretta e la generazione a 128K è circa 1,35 volte più veloce. Cosa resta: fino a 128K token
 llama.cpp legge ancora i prompt nuovi il 9-26% più in fretta su IQ3_XXS.
+
+## Cosa abbiamo imparato da Strata
+
+[Strata](https://github.com/Niko1221/Strata) è un altro motore per Inkling-2-Mini, con un modo scritto per la stessa
+scheda. Il 2026-12-20 i due motori hanno fatto le stesse richieste su questo PC
+([benchmark](benchmark.it.md#inkwell-e-strata), [dati](measurements/2026-12-20_strata/results.md)). Con i pesi
+ufficiali e 32K token di contesto Strata ha letto i prompt 1,2-1,5 volte più in fretta di Inkwell. Inkwell ha scritto
+il 2-11% più in fretta, ha scelto più spesso lo stesso token del riferimento (97,8% contro 95,5% con la memoria a 8 bit)
+e con 100-120K token di testo ha letto da 1,7 a 3,3 volte più in fretta.
+
+**Motore o modello?** Il pacchetto SQ-20 di Strata contiene gli stessi pesi NVFP4 del checkpoint ufficiale, solo
+disposti di nuovo per i suoi kernel. Con lo stesso file GGUF Strata è stato più lento di Inkwell in ogni colonna
+(728 / 60,6 per Inkwell, 518 / 40,4 per Strata). Quindi la velocità viene dal motore, non da pesi diversi. Dal lato del
+modello ci sono solo SQ-15 (una ricompressione più piccola) e un modello di bozza separato, che era spento.
+
+Cosa fa di diverso il codice di Strata (commit 1503ce9):
+
+1. **Moltiplica a 4 bit.** Le schede Blackwell hanno un'istruzione dei tensor core che moltiplica direttamente numeri a
+   4 bit, ogni gruppo di 16 con la sua scala. Strata la usa per gli esperti e comprime a 4 bit anche le *attivazioni*,
+   i numeri che passano da un layer all'altro. Inkwell spacchetta i pesi a 4 bit in interi a 8 bit e moltiplica con
+   attivazioni a 8 bit. Un paragone di tutti i giorni: per sommare due liste della spesa Strata arrotonda entrambe le
+   liste all'euro; Inkwell arrotonda solo i prezzi che erano già arrotondati e tiene i centesimi delle quantità. Il modo
+   di Strata è più veloce; l'arrotondamento delle attivazioni è una causa probabile del fatto che le sue risposte
+   coincidono meno spesso con il riferimento. Quanta velocità venga solo da questo non è stato misurato.
+2. **Tutti gli esperti sulla scheda.** Attenzione e layer di uscita stanno a 8 bit, la tabella degli embedding resta
+   nella memoria del PC, la memoria della conversazione è in FP8. Così c'è posto per tutti i 3.072 esperti. Il modo
+   preciso di Inkwell a 32K ne tiene 392 nella memoria del PC.
+3. **Una memoria che cresce con la conversazione.** La memoria della conversazione parte piccola e prende posto agli
+   esperti meno usati solo quando il testo cresce, 2 MiB alla volta; gli esperti tornano quando la conversazione
+   finisce. Inkwell decide la divisione una volta, all'avvio, per tutto il contesto. Con 262.144 token riservati e una
+   richiesta breve Strata ha perso il 28% della velocità di lettura rispetto a 32K, Inkwell il 61%. Quando il
+   testo è davvero lungo il modo di Strata perde: a 128K token ha letto il libro a 381 token/s, Inkwell a 819.
+
+Cosa potrebbe entrare in Inkwell, da misurare prima di cambiare qualcosa:
+
+| idea | cosa darebbe | la domanda aperta |
+|---|---|---|
+| i pesi a 4 bit dati direttamente ai tensor core, con attivazioni a 8 bit (FP8) | la velocità di lettura dell'istruzione nativa senza arrotondare le attivazioni a 4 bit | che l'istruzione accetti questa coppia di formati, e quanto va veloce sulla 5060 Ti |
+| attenzione e layer di uscita a 8 bit | più esperti sulla scheda nel modo preciso | quanta qualità costa; il modo preciso esiste per tenere i formati originali |
+| memoria della conversazione che cresce e prende posto agli esperti freddi | la velocità di una conversazione breve su un server avviato con un contesto grande | il lavoro della memoria virtuale CUDA, e le conversazioni lunghe non devono rallentare |
+| attivazioni a 4 bit | la velocità di Strata | già misurate come peggiori in qualità: non per il default di Inkwell |
 
 ## Prova tu
 

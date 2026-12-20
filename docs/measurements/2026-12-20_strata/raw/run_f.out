@@ -1,0 +1,65 @@
+[12:32:04] inkwell-max-q8-131072 vram_before=790
+weights in RAM (PCIe): 770 least used experts (136 in the looped layers; profile: built-in, prefill weight 4), 3.21 GiB (free VRAM 14.81 GiB, KV+buffers 3.73 GiB)
+VRAM: 0.49 GiB free of 15.90 GiB
+Precise mode ready in 50.6s (context 131072)
+[('inkling-2-mini', 131072), ('inkling-2-mini-fast', 204800), ('inkling-2-mini-precise', 131072), ('inkling-2-mini-ultra-fast', 262144)]
+{"label": "inkwell-nvfp4-q8-ctx131072", "run": 1, "id": "e-table-reasoning", "seconds": 10.32, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 887.3499020369903, "gen_tok_s": 64.55285811183445, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 64.55285811183445, "prompt_per_second": 887.3499020369903}}
+[12:33:14] inkwell-max-q8-262144 vram_before=790
+weights in RAM (PCIe): 1279 least used experts (276 in the looped layers; profile: built-in, prefill weight 4), 5.34 GiB (free VRAM 14.81 GiB, KV+buffers 5.85 GiB)
+VRAM: 0.49 GiB free of 15.90 GiB
+Precise mode ready in 12.1s (context 262144)
+[('inkling-2-mini', 262144), ('inkling-2-mini-fast', 204800), ('inkling-2-mini-precise', 262144), ('inkling-2-mini-ultra-fast', 262144)]
+{"label": "inkwell-nvfp4-q8-ctx262144", "run": 1, "id": "e-table-reasoning", "seconds": 13.21, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 485.0246739963412, "gen_tok_s": 57.8561655496321, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 57.8561655496321, "prompt_per_second": 485.0246739963412}}
+[12:33:52] inkwell-max-q4-131072 vram_before=790
+weights in RAM (PCIe): 530 least used experts (76 in the looped layers; profile: built-in, prefill weight 4), 2.21 GiB (free VRAM 14.81 GiB, KV+buffers 2.73 GiB)
+VRAM: 0.49 GiB free of 15.90 GiB
+Precise mode ready in 9.6s (context 131072)
+[('inkling-2-mini', 131072), ('inkling-2-mini-fast', 204800), ('inkling-2-mini-precise', 131072), ('inkling-2-mini-ultra-fast', 262144)]
+{"label": "inkwell-nvfp4-q4-ctx131072", "run": 1, "id": "e-table-reasoning", "seconds": 9.32, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1194.1101406543182, "gen_tok_s": 67.82385556549643, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 67.82385556549643, "prompt_per_second": 1194.1101406543182}}
+[12:34:19] inkwell-max-q4-262144 vram_before=790
+weights in RAM (PCIe): 800 least used experts (142 in the looped layers; profile: built-in, prefill weight 4), 3.34 GiB (free VRAM 14.81 GiB, KV+buffers 3.85 GiB)
+VRAM: 0.49 GiB free of 15.90 GiB
+Precise mode ready in 9.6s (context 262144)
+[('inkling-2-mini', 262144), ('inkling-2-mini-fast', 204800), ('inkling-2-mini-precise', 262144), ('inkling-2-mini-ultra-fast', 262144)]
+{"label": "inkwell-nvfp4-q4-ctx262144", "run": 1, "id": "e-table-reasoning", "seconds": 10.23, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 859.9491666360703, "gen_tok_s": 65.91016557714931, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 65.91016557714931, "prompt_per_second": 859.9491666360703}}
+[12:34:49] strata-max-sq20-fp8-256k vram_before=790
+[kv] cuda: K/V cache fp8 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (8.60s), experts=3072 VRAM / 0 host (16.36s, hyb=0, promo=0, pf_buf=0MB),
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=1): K/V starts at 256 tokens on the card (own virtual memory) and grows to 262144 with no host K/V; at most 5.12 GiB of the coldest experts leave the card for it (11.34 GiB m
+[('inkling-2-mini-sq-20', 262144)]
+{"label": "strata-sq20-fp8-256k", "run": 1, "id": "e-table-reasoning", "seconds": 8.81, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1439.7, "gen_tok_s": 68.4, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 2115, "prompt_ms": 1469.1, "prompt_per_token_ms": 0.695, "prompt_per_second": 1439.7, "predicted_n": 512, "predicted_ms": 7268.0, "predicted_per_token_ms": 14.624, "predicted_per_second": 68.4, "draft_n": 0, "draft_n_accepted": 0}}
+[12:35:44] strata-max-sq20-k8v4-256k vram_before=775
+[kv] cuda: K/V cache k8v4 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (1.99s), experts=3072 VRAM / 0 host (5.72s, hyb=0, promo=0, pf_buf=0MB), 
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=3): K/V starts at 256 tokens on the card (own virtual memory) and grows to 262144 with no host K/V; at most 4.12 GiB of the coldest experts leave the card for it (11.34 GiB m
+[('inkling-2-mini-sq-20', 262144)]
+{"label": "strata-sq20-k8v4-256k", "run": 1, "id": "e-table-reasoning", "seconds": 8.46, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1508.5, "gen_tok_s": 70.8, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 2115, "prompt_ms": 1402.1, "prompt_per_token_ms": 0.663, "prompt_per_second": 1508.5, "predicted_n": 512, "predicted_ms": 7022.6, "predicted_per_token_ms": 14.13, "predicted_per_second": 70.8, "draft_n": 0, "draft_n_accepted": 0}}
+[12:36:23] strata-max-sq20-fp8-384k vram_before=747
+[kv] cuda: K/V cache fp8 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[InkCUDA] COMPACT elastic expert pool off: max-context 393216 is above 262144 (STRATA_INK_ELASTIC_COMPACT_MAX_CTX); the K/V beyond the card stays in host memory as before
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (2.05s), experts=3072 VRAM / 0 host (5.21s, hyb=0, promo=0, pf_buf=0MB), 
+[('inkling-2-mini-sq-20', 393216)]
+{"label": "strata-sq20-fp8-384k", "run": 1, "id": "e-table-reasoning", "seconds": 12.39, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 555.3, "gen_tok_s": 58.4, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 2115, "prompt_ms": 3808.8, "prompt_per_token_ms": 1.801, "prompt_per_second": 555.3, "predicted_n": 512, "predicted_ms": 8507.6, "predicted_per_token_ms": 17.118, "predicted_per_second": 58.4, "draft_n": 0, "draft_n_accepted": 0}}
+[12:37:00] strata-max-sq20-k8v4-384k vram_before=715
+[kv] cuda: K/V cache k8v4 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[InkCUDA] COMPACT elastic expert pool off: max-context 393216 is above 262144 (STRATA_INK_ELASTIC_COMPACT_MAX_CTX); the K/V beyond the card stays in host memory as before
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (2.17s), experts=3072 VRAM / 0 host (5.22s, hyb=0, promo=0, pf_buf=0MB), 
+[('inkling-2-mini-sq-20', 393216)]
+{"label": "strata-sq20-k8v4-384k", "run": 1, "id": "e-table-reasoning", "seconds": 11.64, "prompt_tokens": 2115, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 628.2, "gen_tok_s": 60.5, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 2115, "prompt_ms": 3366.9, "prompt_per_token_ms": 1.592, "prompt_per_second": 628.2, "predicted_n": 512, "predicted_ms": 8215.8, "predicted_per_token_ms": 16.531, "predicted_per_second": 60.5, "draft_n": 0, "draft_n_accepted": 0}}
+[12:37:35] maxctx done

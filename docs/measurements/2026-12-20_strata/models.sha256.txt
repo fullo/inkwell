@@ -1,0 +1,2 @@
+2ea32eed533afba257e2cbee7b073dc2c3da80fe55d1d2d794779b5498e30737 *Inkling-2-Mini-SQ-15.strata
+429671f8eb5b50e593856e6eb82ebb7da9d1f07e99b553438b196f72cc86a6d6 *Inkling-2-Mini-SQv2-20.strata

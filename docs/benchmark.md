@@ -250,6 +250,45 @@ Inkwell puts the same token first in 124-128 of 128 positions (96.9-100%); the m
 log-probability of that token is 0.017-0.043. Where the two greedy answers part, both engines put the same two tokens
 on top, less than 0.25 apart in log-probability, in opposite order.
 
+## Inkwell and Strata
+
+[Strata](https://github.com/Niko1221/Strata) is another engine that runs Inkling-2-Mini, with a fast mode written for
+this card (the RTX 5060 Ti 16 GB). Inkwell 0.8.0 (the release binary) and Strata (server 0.2.35, engine 0.1.83) ran on
+2026-12-20 on the same PC, with the desktop programs that use the GPU closed, the same requests and the same quality
+reference ([data](measurements/2026-12-20_strata/results.md)). Strata ran its own packs: SQ-20, the official NVFP4
+weights laid out for its kernels, and SQ-15, a smaller re-quantization. Strata's drafters and its disk cache were off.
+Strata's `fp8` and `k8v8` KV are compared with Inkwell's `q8`; Strata has no 4-bit K, so its `k8v4` (K at 8 bits, V
+at 4) is compared with Inkwell's `q4`.
+
+**Official weights, 32K context.** Prompt / generation in tokens/s, median of 2 runs; "short" is 6 requests of 1,946
+to 4,752 tokens, "code" is 29,990 tokens of source code. Quality against UD-Q8_K_XL on the same 4,096 positions of the
+llama.cpp corpus.
+
+| engine, KV | short | code | same top-1 token | ΔNLL |
+|---|---|---|---|---|
+| Inkwell, `q8` | 1,368 / **69.0** | 1,380 / **60.5** | **97.83%** | **+0.0013** |
+| Strata SQ-20, `fp8` | **2,092** / 66.9 | **1,626** / 59.3 | 95.53% | +0.0051 |
+| Inkwell, `q4` | 1,425 / **69.7** | 1,415 / **63.9** | **97.36%** | **+0.0006** |
+| Strata SQ-20, `k8v4` | **2,037** / 64.7 | **1,622** / 57.8 | 94.04% | +0.0135 |
+| Strata SQ-15, `fp8` | 1,441 / 34.8 | 1,236 / 33.0 | 96.07% | +0.0055 |
+
+- Strata reads prompts 1.2-1.5 times as fast; Inkwell writes 2-11% faster and stays closer to the reference, more so
+  at 4 bits.
+- **The same UD-Q4_K_XL file:** Inkwell 728 / 60.6 on the short requests and 701 / 53.2 on the code; Strata 518 / 40.4
+  and 448 / 16.2.
+- **Long context (131,072), 8 bits:** *I promessi sposi* (99,206 tokens) Inkwell 819 / 48.2, Strata 381 / 36.6;
+  120,000 tokens of code Inkwell 553 / 43.6, Strata 325 / 32.4. At 4 bits Inkwell 1,090 / 58.3 and 1,067 / 53.7,
+  Strata (`k8v4`) 375 / 38.3 and 321 / 34.8.
+- **A large context on a short request** (2,115 tokens): started with 262,144 tokens instead of 32K, Strata (`fp8`)
+  goes from 2,010 / 70.1 to 1,440 / 68.4, because its memory grows with the conversation; Inkwell's precise mode
+  (`q8`) places its experts for the whole context at the start and goes from 1,243 / 69.4 to 485 / 57.9.
+- On this PC Strata never gets its full fast mode (COMPACT asks for 15,534 MiB free, Windows leaves 15,158): it runs
+  COMPACT_HYBRID, with every expert still on the card and part of the KV in the PC's memory. With the KV kept on the
+  card it starts with at most 10,240 tokens.
+
+What Strata does differently, and what Inkwell could take from it, is in
+[the history](history.md#what-we-learned-from-strata).
+
 ## Long context
 
 ### Resume after a restart
@@ -413,6 +452,7 @@ Which script gives which number:
 | gpu-check / pcheck limits, faults | `scripts/check.sh`, `check_limits.sh`, `check_fault.sh` (same folder) |
 | the same tokens as llama.cpp | `scripts/llamacmp.sh`, `llama_side.py`, `compare.py` (same folder) |
 | the API key, pi and Inkpen | `scripts/auth.sh`, `auth_pi.sh` (same folder) |
+| Inkwell and Strata | `scripts/run_d.sh` (requests and quality), `run_e.sh` (128K), `run_f.sh` (largest context), `make_ref.py` (the quality reference for Strata) in [measurements/2026-12-20_strata](measurements/2026-12-20_strata/results.md) |
 | the Mac | `run.sh` in [measurements/2026-12-13_v0.8-mac-m5/readme](measurements/2026-12-13_v0.8-mac-m5/readme/results.md) |
 | the version charts | `python -I tools/plot_versions.py docs` |
 

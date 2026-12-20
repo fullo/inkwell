@@ -1,0 +1,15 @@
+[strata] 2026-12-20 10:58:45 engine started: C:\Users\fullo\AppData\Local\Strata\components\shapes\inkling2\engine\0.1.83-windows-x86_64-cuda-cuda13\strata-inkling.exe --serve --native F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQ-15.strata --max-context 33792 --kv k8v8 --draft off --kv-offload auto
+[kv] cuda: K/V cache k8v8 (--kv given)
+[InkCUDA] expert codecs (gate_up/down code: count, mean MB): 3/3: 1022, 3.18; 4/4: 509, 4.17; 5/4: 1, 4.84; 5/5: 2, 5.17; 15/15: 1538, 4.48;
+[InkTier] adaptive expert tier on: 5 classes, pool 10.24 GiB, slots 1022 x 3.18 MB (of 1022 experts) 1494 x 4.48 MB (of 1538 experts) 249 x 4.17 MB (of 509 experts) 2 x 5.17 MB (of 2 experts) 1 x 4.84 MB (of 1 experts); a round every 4 tokens, 16 swaps
+[InkHybrid] host expert arena 12.28 GB pinned (within min(16 GiB, 35% of the available RAM); available RAM 35.2 GB): the card reads the cold experts itself
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQ-15.strata (SQ-15): trunk=2.07 GB (0.63s), experts=2768 VRAM / 304 host (6.48s, hyb=1, promo=0, pf_buf=64MB), sm120_tc=1, screen=0
+[InkCUDA] prefill chunk 512 (auto: 2034 MiB free after the experts, 412 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Elastic expert pool (kv_fmt=2): K/V starts at 8192 tokens on the card and grows to 33792 with no host K/V; at most 0.66 GiB of the coldest experts leave the card for it (8.74 GiB may)
+[InkCUDA] memory: 2034 MiB free after load, runner+KV took 1214 MiB (max_batch=512), DSpark took 0 MiB, 820 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [16.5 16.8 17.3], copy lane [17.9 18.0 18.0]; best CPU 16.5 / copy 17.9 = 0.92 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 16.8 ms/token, copy into the card 18.0 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)
+[InkElastic] VRAM guard on: driver + dxgi + adapter counters (LUID match) (low 192 MiB, target 352 MiB, high 512 MiB)
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 8192 -> 16384 tokens (max_ctx=33792)
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 16384 -> 24576 tokens (max_ctx=33792)
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 24576 -> 32768 tokens (max_ctx=33792)

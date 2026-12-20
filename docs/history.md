@@ -18,7 +18,8 @@ questions, and the answers are hidden in blocks you can open.
 - how v0.7.4 moves experts between RAM and the card while the model writes, and why since then writing speed no
   longer depends on the topic;
 - how to check that a faster engine did not get worse;
-- what 0.8 checks before it trusts a file or a request, and how it keeps several projects of one person apart.
+- what 0.8 checks before it trusts a file or a request, and how it keeps several projects of one person apart;
+- what another engine for the same card, Strata, does faster and slower, and what Inkwell could learn from it.
 
 **What you need to know first:** what a neural network layer is (weights multiplied by numbers), that a graphics
 card (GPU) has its own memory (VRAM), and how to run a command in a terminal. Terms are explained the first time
@@ -1492,6 +1493,47 @@ maximum context instead of the current one) and the expert multiplications waite
 rewrite (vector loads, `ldmatrix`, two blocks per SM, key splits in whole waves, loads issued two steps ahead) a
 128K-token prompt reads about 1.5 times faster and generation at 128K is about 1.35 times faster. What is left: up to
 128K tokens llama.cpp still reads new prompts 9-26% faster on IQ3_XXS.
+
+## What we learned from Strata
+
+[Strata](https://github.com/Niko1221/Strata) is another engine for Inkling-2-Mini, with a mode written for the same
+card. On 2026-12-20 both engines ran the same requests on this PC
+([benchmark](benchmark.md#inkwell-and-strata), [data](measurements/2026-12-20_strata/results.md)). With the official
+weights and 32K tokens of context, Strata read prompts 1.2-1.5 times as fast as Inkwell. Inkwell wrote 2-11% faster,
+agreed more often with the reference (97.8% of top tokens against 95.5% with 8-bit memory), and with 100-120K tokens of
+text read 1.7-3.3 times as fast.
+
+**Engine or model?** Strata's SQ-20 pack holds the same NVFP4 weights as the official checkpoint, only laid out again
+for its kernels. With the same GGUF file Strata was slower than Inkwell in every column (728 / 60.6 for Inkwell, 518 /
+40.4 for Strata). So the speed comes from the engine, not from different weights. The only model-side parts are SQ-15
+(a smaller re-quantization) and a separate draft model, which was off.
+
+What Strata's code (commit 1503ce9) does differently:
+
+1. **It multiplies in 4 bits.** Blackwell cards have a tensor-core instruction that multiplies 4-bit numbers directly,
+   each group of 16 with its own scale. Strata uses it for the experts and also squeezes the *activations*, the
+   numbers that flow between layers, to 4 bits. Inkwell unpacks the 4-bit weights to 8-bit integers and multiplies
+   with 8-bit activations. An everyday comparison: to add up two shopping lists Strata rounds both lists to the nearest
+   euro; Inkwell rounds only the prices it was given already rounded and keeps the cents of the quantities. Strata's
+   way is faster; the rounding of the activations is a likely reason why its answers agree less often with the
+   reference. How much of the speed comes from this alone was not measured.
+2. **Every expert on the card.** Attention and the output layer are stored in 8 bits, the token-embedding table stays
+   in the PC's memory, the conversation memory is in FP8. That frees enough room for all 3,072 experts. Inkwell's
+   precise mode at 32K keeps 392 of them in the PC's memory.
+3. **Memory that grows with the conversation.** The conversation memory starts small and takes room from the least
+   used experts only as the text grows, 2 MiB at a time; the experts come back when the conversation ends. Inkwell
+   decides the split once, at the start, for the whole context. With 262,144 tokens reserved and a short request,
+   Strata lost 28% of its prompt speed against 32K and Inkwell 61%. When the text really is long, Strata's way
+   loses: at 128K tokens it read the book at 381 tokens/s, Inkwell at 819.
+
+What could come into Inkwell, to be measured before it changes anything:
+
+| idea | what it would give | the open question |
+|---|---|---|
+| the 4-bit weights fed directly to the tensor cores, with 8-bit (FP8) activations | the prompt speed of the native instruction without rounding the activations to 4 bits | that the instruction takes this mix of formats, and how fast it runs on the 5060 Ti |
+| attention and the output layer in 8 bits | more experts on the card in the precise mode | how much quality it costs; the precise mode exists to keep the original formats |
+| conversation memory that grows and takes room from cold experts | the speed of a short conversation on a server started with a large context | the work of CUDA virtual memory, and long conversations must not get slower |
+| 4-bit activations | the speed Strata has | already measured as worse in quality: not for Inkwell's default |
 
 ## Try it yourself
 

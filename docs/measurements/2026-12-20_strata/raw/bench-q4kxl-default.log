@@ -1,0 +1,15 @@
+vram_before=1859 env= args=--kv fp8 --draft off
+[InkCUDA] RTX 50 fast mode is the default on GPU 0 (NVIDIA GeForce RTX 5060 Ti, table row '5060ti-16'): STRATA_INK_SM120=0 turns it off, STRATA_INK_SM120_EXACT=1 gives the bit-identical form
+[Ink5060Ti] COMPACT refused on GPU 0: non-.strata model does not use COMPACT; the old path (every RTX 50 part off) runs
+[kv] cuda: K/V cache fp8 (--kv given)
+[InkTier] adaptive expert tier on: 2 classes, pool 9.36 GiB, slots 1914 x 4.48 MB (of 2560 experts) 174 x 8.46 MB (of 512 experts); a round every 4 tokens, 16 swaps
+[InkHybrid] host expert arena 15.80 GB not pinned (larger than min(16 GiB, 35% of the available RAM); available RAM 20.3 GB): pageable memory with a pinned bounce ring
+[InkHybrid] host expert arena 15.80 GB allocated as pageable RAM + pinned bounce ring (avail=20.3 GB)
+[InkCUDA] Loaded F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf (GGUF-NVFP4, fmt=gguf): trunk=3.29 GB (0.83s), experts=2088 GPU0 + 0 GPU-1 / 984 host (74.24s, ep2=0, p2p=0, hyb=1), sm120_tc=1
+[InkCUDA] prefill chunk 512 (auto: 1001 MiB free after the experts, 1980 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Auto Host KV Offload (kv_fmt=1, 1.12 GiB free VRAM): global KV = 0 VRAM + 39360 mapped host tokens (634.2 MiB host RAM, max_ctx=39360)
+[InkCUDA] memory: 1001 MiB free after load, runner+KV took 681 MiB (max_batch=256), DSpark took 0 MiB, 320 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [35.9 34.5 34.0], copy lane [76.9 70.7 73.5]; best CPU 34.0 / copy 70.7 = 0.48 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 34.5 ms/token, copy into the card 73.5 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)
+[InkTier] 31 rounds, 464 swaps
+[bench] backend=cuda format=gguf parallel=1 gpus=1 kv=fp8 prompt=4096 gen=128 | prefill=363.5 ppts (11.27s) | decode=24.5 tps agg (24.5 tps/slot, 5.23s)

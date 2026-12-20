@@ -1,0 +1,20 @@
+loading the model (the first start takes a minute or two) ...
+[strata] starting the engine: reading the model's weights ...
+[strata] still starting (20 s) - please wait ...
+[strata] pictures: scaled down to at most 0.80 MP before the engine reads them (inkling_image_max_mp in the run config, in megapixels, sets another size, 0 turns it off)
+[strata] thinking level: low (the Inkling default, no reasoning_effort in the config; a request, or the Chat settings shared with other apps, can set its own)
+ready: http://127.0.0.1:8090/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/messages, context 262144 tokens)
+       open http://127.0.0.1:8090/ in a browser to chat; close this window to stop the model
+[strata] reading the prompt: 16 of 17 tokens, 3 s so far
+[strata] thinking budget reached (4 tokens): wrapping up the thinking
+[strata] done: 8 tokens in 3 s (91.1 tok/s) (length, cancel=False) [request 16dcad466408, 2026-12-20 12:35:28]
+[strata] reading the prompt: 2,048 of 2,115 tokens, 1 s so far
+[strata] thinking: 53 of budget 256 (max 512) tokens, 66.4 tok/s, 2 s
+[strata] thinking: 122 of budget 256 (max 512) tokens, 67.5 tok/s, 3 s
+[strata] thinking: 192 of budget 256 (max 512) tokens, 68.2 tok/s, 4 s
+[strata] thinking budget reached (256 tokens): wrapping up the thinking
+[strata] thinking: 273 of budget 256 (max 512) tokens, 71.4 tok/s, 5 s
+[strata] answering: 341 of max 512 tokens, 70.7 tok/s, 6 s
+[strata] answering: 410 of max 512 tokens, 70.3 tok/s, 7 s
+[strata] answering: 479 of max 512 tokens, 70.0 tok/s, 8 s
+[strata] done: 512 tokens in 9 s (68.4 tok/s) (length, cancel=False) [request 60c0d7d48d51, 2026-12-20 12:35:37]

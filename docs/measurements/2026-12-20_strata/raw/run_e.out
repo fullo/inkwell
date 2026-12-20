@@ -1,0 +1,33 @@
+[11:57:54] inkwell-long-q8 vram_before=1043
+weights in RAM (PCIe): 770 least used experts (136 in the looped layers; profile: built-in, prefill weight 4), 3.21 GiB (free VRAM 14.81 GiB, KV+buffers 3.73 GiB)
+VRAM: 0.44 GiB free of 15.90 GiB
+Precise mode ready in 9.7s (context 131072)
+{"label": "inkwell-nvfp4-q8-128k", "run": 1, "id": "public-long", "seconds": 132.02, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 818.6238123721549, "gen_tok_s": 48.22770575632426, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 48.22770575632426, "prompt_per_second": 818.6238123721549}}
+{"label": "inkwell-nvfp4-q8-128k", "run": 1, "id": "code-128k", "seconds": 226.87, "prompt_tokens": 120014, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 553.1357738466518, "gen_tok_s": 43.609070305044085, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 43.609070305044085, "prompt_per_second": 553.1357738466518}}
+[12:04:12] inkwell-long-q4 vram_before=1027
+weights in RAM (PCIe): 530 least used experts (76 in the looped layers; profile: built-in, prefill weight 4), 2.21 GiB (free VRAM 14.81 GiB, KV+buffers 2.73 GiB)
+VRAM: 0.49 GiB free of 15.90 GiB
+Precise mode ready in 11.3s (context 131072)
+{"label": "inkwell-nvfp4-q4-128k", "run": 1, "id": "public-long", "seconds": 100.02, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1090.2483125097804, "gen_tok_s": 58.333079835086, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 58.333079835086, "prompt_per_second": 1090.2483125097804}}
+{"label": "inkwell-nvfp4-q4-128k", "run": 1, "id": "code-128k", "seconds": 118.61, "prompt_tokens": 120014, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 1067.313235053362, "gen_tok_s": 53.73461447848962, "finish": "length", "tool_calls": 0, "timings": {"predicted_per_second": 53.73461447848962, "prompt_per_second": 1067.313235053362}}
+[12:08:11] strata-long-fp8 vram_before=1027
+[kv] cuda: K/V cache fp8 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (2.88s), experts=3072 VRAM / 0 host (17.29s, hyb=0, promo=0, pf_buf=0MB),
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=1): K/V starts at 256 tokens on the card (own virtual memory) and grows to 131072 with no host K/V; at most 2.56 GiB of the coldest experts leave the card for it (11.34 GiB m
+{"label": "strata-sq20-fp8-128k", "run": 1, "id": "public-long", "seconds": 274.24, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 381.1, "gen_tok_s": 36.6, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 99206, "prompt_ms": 260294.4, "prompt_per_token_ms": 2.624, "prompt_per_second": 381.1, "predicted_n": 512, "predicted_ms": 13574.1, "predicted_per_token_ms": 27.312, "predicted_per_second": 36.6, "draft_n": 0, "draft_n_accepted": 0}}
+{"label": "strata-sq20-fp8-128k", "run": 1, "id": "code-128k", "seconds": 373.02, "prompt_tokens": 120026, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 325.3, "gen_tok_s": 32.4, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 120026, "prompt_ms": 368969.2, "prompt_per_token_ms": 3.074, "prompt_per_second": 325.3, "predicted_n": 128, "predicted_ms": 3485.2, "predicted_per_token_ms": 30.842, "predicted_per_second": 32.4, "draft_n": 0, "draft_n_accepted": 0}}
+[12:19:44] strata-long-k8v4 vram_before=859
+[kv] cuda: K/V cache k8v4 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, th
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (8.82s), experts=3072 VRAM / 0 host (24.92s, hyb=0, promo=0, pf_buf=0MB),
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=3): K/V starts at 256 tokens on the card (own virtual memory) and grows to 131072 with no host K/V; at most 2.06 GiB of the coldest experts leave the card for it (11.34 GiB m
+{"label": "strata-sq20-k8v4-128k", "run": 1, "id": "public-long", "seconds": 277.58, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 375.4, "gen_tok_s": 38.3, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 99206, "prompt_ms": 264261.3, "prompt_per_token_ms": 2.664, "prompt_per_second": 375.4, "predicted_n": 512, "predicted_ms": 12960.2, "predicted_per_token_ms": 26.077, "predicted_per_second": 38.3, "draft_n": 0, "draft_n_accepted": 0}}
+{"label": "strata-sq20-k8v4-128k", "run": 1, "id": "code-128k", "seconds": 378.26, "prompt_tokens": 120026, "completion_tokens": 128, "cached": 0, "prompt_tok_s": 320.5, "gen_tok_s": 34.8, "finish": "length", "tool_calls": 0, "timings": {"cache_n": 0, "prompt_n": 120026, "prompt_ms": 374513.9, "prompt_per_token_ms": 3.12, "prompt_per_second": 320.5, "predicted_n": 128, "predicted_ms": 3243.2, "predicted_per_token_ms": 28.701, "predicted_per_second": 34.8, "draft_n": 0, "draft_n_accepted": 0}}
+[12:31:33] long done

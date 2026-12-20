@@ -1,0 +1,85 @@
+[strata] 2026-12-20 12:08:16 engine started: C:\Users\fullo\AppData\Local\Strata\components\shapes\inkling2\engine\0.1.83-windows-x86_64-cuda-cuda13\strata-inkling.exe --serve --native F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata --max-context 131072 --kv fp8 --draft off --kv-offload auto
+[InkCUDA] RTX 50 fast mode is the default on GPU 0 (NVIDIA GeForce RTX 5060 Ti, table row '5060ti-16'): STRATA_INK_SM120=0 turns it off, STRATA_INK_SM120_EXACT=1 gives the bit-identical form
+[kv] cuda: K/V cache fp8 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, the rest in RAM; PACK / PREFILL / PLD / CORE_GRAPH / C64_SPEC off as on the 12 GB row; STRATA_INK_SM120_COMPACT_HYBRID=0 refuses COMPACT here)
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[InkCUDA] expert codecs (gate_up/down code: count, mean MB): 15/15: 2560, 4.49; 16/16: 512, 8.22;
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 433 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (2.88s), experts=3072 VRAM / 0 host (17.29s, hyb=0, promo=0, pf_buf=0MB), sm120_tc=1, screen=1
+[InkCUDA] prefill chunk 512 (auto: 431 MiB free after the experts, 2079 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[Ink5060Ti] compact sizing: free 229 MiB, swa 123.8 MiB, sconv 3.7 MiB, ws reserve 1808.0 MiB, 20992 B per global position, device KV that fits 0 tokens
+[Ink5060Ti] compact keeps 128 MiB free: device K/V 7680 -> 0 tokens, the rest in mapped host memory
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=1): K/V starts at 256 tokens on the card (own virtual memory) and grows to 131072 with no host K/V; at most 2.56 GiB of the coldest experts leave the card for it (11.34 GiB may)
+[InkCUDA] memory: 431 MiB free after load, runner+KV took 431 MiB (max_batch=512), DSpark took 0 MiB, 0 MiB free now
+[InkElastic] VRAM guard on: driver + dxgi + adapter counters (LUID match) (low 96 MiB, target 144 MiB, high 320 MiB)
+[InkHybrid] host expert arena 3.20 GB pinned (within min(16 GiB, 35% of the available RAM); available RAM 34.8 GB): the card reads the cold experts itself
+[InkElastic] cold experts: copied into the card and computed by its kernels (exact, identical answers), staged inside the CUDA graph
+[InkElastic] armed: host copy 2.98 GiB (pinned)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (144 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (288 MiB shed in all)
+[InkElastic] 112 chunks (224.0 MiB) of the coldest experts went to the K/V: 2910 of 3072 experts stay on the card, 162 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 256 -> 16384 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (432 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 75 MiB): 70 MiB of experts / idle chunks went back to the OS (502 MiB shed in all)
+[InkElastic] 40 chunks (80.0 MiB) of the coldest experts went to the K/V: 2841 of 3072 experts stay on the card, 231 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 16384 -> 24576 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2811 of 3072 experts stay on the card, 261 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 24576 -> 32768 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2781 of 3072 experts stay on the card, 291 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 32768 -> 40960 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (554 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2751 of 3072 experts stay on the card, 321 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 40960 -> 49152 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (606 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2722 of 3072 experts stay on the card, 350 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 49152 -> 57344 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (658 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2692 of 3072 experts stay on the card, 380 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 57344 -> 65536 tokens (max_ctx=131072)
+[InkElastic] 80 chunks (160.0 MiB) of the coldest experts went to the K/V: 2654 of 3072 experts stay on the card, 418 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 65536 -> 73728 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2624 of 3072 experts stay on the card, 448 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 73728 -> 81920 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (710 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2594 of 3072 experts stay on the card, 478 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 81920 -> 90112 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2564 of 3072 experts stay on the card, 508 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 90112 -> 98304 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2535 of 3072 experts stay on the card, 537 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 98304 -> 106496 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (762 MiB shed in all)
+[InkElastic] context ended: K/V back to 8192 tokens, 784 chunks went back to the experts (2889 on the card, 183 on the host)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2871 of 3072 experts stay on the card, 201 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 8192 -> 16384 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2841 of 3072 experts stay on the card, 231 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 16384 -> 24576 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2811 of 3072 experts stay on the card, 261 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 24576 -> 32768 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2781 of 3072 experts stay on the card, 291 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 32768 -> 40960 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (814 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2751 of 3072 experts stay on the card, 321 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 40960 -> 49152 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (866 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2722 of 3072 experts stay on the card, 350 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 49152 -> 57344 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2692 of 3072 experts stay on the card, 380 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 57344 -> 65536 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (918 MiB shed in all)
+[InkElastic] 54 chunks (108.0 MiB) of the coldest experts went to the K/V: 2654 of 3072 experts stay on the card, 418 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 65536 -> 73728 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (970 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2624 of 3072 experts stay on the card, 448 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 73728 -> 81920 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2594 of 3072 experts stay on the card, 478 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 81920 -> 90112 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 92 MiB): 52 MiB of experts / idle chunks went back to the OS (1022 MiB shed in all)
+[InkElastic] 38 chunks (76.0 MiB) of the coldest experts went to the K/V: 2564 of 3072 experts stay on the card, 508 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 90112 -> 98304 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2535 of 3072 experts stay on the card, 537 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 98304 -> 106496 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2505 of 3072 experts stay on the card, 567 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 106496 -> 114688 tokens (max_ctx=131072)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2475 of 3072 experts stay on the card, 597 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 114688 -> 122880 tokens (max_ctx=131072)

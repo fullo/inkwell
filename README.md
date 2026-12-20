@@ -23,7 +23,9 @@ raw output, the exact commands and the state of the GPU during the run:
 [docs/measurements/2026-12-13_v0.8-cuda](docs/measurements/2026-12-13_v0.8-cuda/results.md). How the speed changed
 from one version to the next: [benchmark.md](docs/benchmark.md#version-by-version). The llama.cpp numbers come from the two newest public builds on
 2026-12-12, measured the same day on the same PC: the official build b13171 and Unsloth's build b13146
-([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). Every test uses public files and texts, so anyone can repeat it:
+([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). The comparison with
+[Strata](#measured-against-strata) was measured on 2026-12-20 with the 0.8.0 release binary
+([data](docs/measurements/2026-12-20_strata/results.md)). Every test uses public files and texts, so anyone can repeat it:
 [how](docs/benchmark.md#reproducing). Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
@@ -178,9 +180,30 @@ the smallest `-ncmoe` that leaves 400 MiB of VRAM free was found (0 everywhere e
 All the numbers of this table were measured on 2026-12-12, on the same PC with the same files; the 0.8 numbers of
 2026-12-13 are within 1% of them ([0.8 data](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only-rawspeed)). The requests are in [K/requests](docs/measurements/2026-12-09_v0.7-release/K/requests/).
 
+### Measured against Strata
+
+[Strata](https://github.com/Niko1221/Strata) is another engine for Inkling-2-Mini, with a fast mode for this card.
+Inkwell 0.8.0 (the release binary) and Strata (server 0.2.35, engine 0.1.83, its SQ-20 pack of the official NVFP4
+weights) ran on 2026-12-20 on the same PC, with the same requests and the same quality reference; Strata's drafters
+were off ([data](docs/measurements/2026-12-20_strata/results.md), [details](docs/benchmark.md#inkwell-and-strata)).
+Prompt / generation in tokens/s; Inkwell's 8-bit memory against Strata's FP8, Inkwell's 4-bit memory against
+Strata's `k8v4` (K at 8 bits, V at 4: Strata has no 4-bit K).
+
+| one RTX 5060 Ti 16 GB, official weights | Inkwell 0.8, 8 bits | Strata, FP8 | Inkwell 0.8, 4 bits | Strata, `k8v4` |
+|---|---|---|---|---|
+| six requests of 2-5K tokens, median | 1,368 / **69.0** | **2,092** / 66.9 | 1,425 / **69.7** | **2,037** / 64.7 |
+| 30K tokens of source code | 1,380 / **60.5** | **1,626** / 59.3 | 1,415 / **63.9** | **1,622** / 57.8 |
+| *I promessi sposi*, 99K tokens (context 128K) | **819 / 48.2** | 381 / 36.6 | **1,090 / 58.3** | 375 / 38.3 |
+| 120K tokens of source code (context 128K) | **553 / 43.6** | 325 / 32.4 | **1,067 / 53.7** | 321 / 34.8 |
+| same top-1 token / ΔNLL against UD-Q8_K_XL | **97.83% / +0.0013** | 95.53% / +0.0051 | **97.36% / +0.0006** | 94.04% / +0.0135 |
+
+Up to about 30K tokens Strata reads prompts 1.2-1.5 times as fast; Inkwell writes faster, stays closer to the
+reference, and with 100-120K tokens of text reads 1.7-3.3 times as fast. With the same UD-Q4_K_XL file Inkwell is faster in every
+column (short requests 728 / 60.6 against 518 / 40.4).
+
 <a id="machine"></a>
 > Inkwell is an independent project. It is not affiliated with or endorsed by Thinking Machines (who built Inkling)
-> or Unsloth (who publish the GGUF quantizations it runs). Every measurement was taken on one machine: AMD Ryzen 5
+> or Unsloth (who publish the GGUF quantizations it runs), and not related to Strata. Every measurement was taken on one machine: AMD Ryzen 5
 > 3600, 48 GB RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120, driver 621.47), Windows 11, with 0.4-0.7 GB of
 > VRAM held by the desktop and no other engine running.
 
