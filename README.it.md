@@ -26,7 +26,11 @@ recenti al 12/12/2026, misurate lo stesso giorno sullo stesso PC: la build uffic
 Unsloth ([dati](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). Il confronto
 con [Strata](#misurato-contro-strata) è stato misurato il 2026-12-20 con il binario della release 0.8.0
 ([dati](docs/measurements/2026-12-20_strata/results.md)). Ogni prova usa file
-e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#riprodurre-le-misure). I numeri delle
+e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#riprodurre-le-misure). La **0.8.1** aggiunge i
+[posti elastici per gli esperti](#quali-esperti-vanno-nella-ram): con esperti in RAM e una conversazione più corta del
+contesto riservato, il prompt viene letto più velocemente che nei numeri di questo README, misurati prima (circa il 6%
+con 32K riservati, 2,9 volte per una richiesta breve con 262.144 riservati). La modalità veloce con il suo contesto
+predefinito tiene tutti i pesi nella scheda e non cambia ([dati](docs/measurements/2026-12-20_elastic-experts/results.md)). I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati
@@ -874,6 +878,7 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | peso della lettura del prompt in quella scelta (4 se non indicato) |
 | `INKWELL_STAGE_MB` | dimensione di ciascuno dei due buffer in VRAM in cui la lettura del prompt copia gli esperti in RAM (128 se non indicato; 0 = senza limite) |
 | `INKWELL_NO_STAGE_EXPERTS` | niente copia: anche la lettura del prompt legge gli esperti in RAM via PCIe, come la generazione |
+| `INKWELL_NO_ELASTIC` | niente posti elastici per gli esperti (CUDA, 0.8.1): se non indicato, con esperti in RAM, la parte della cache KV che la conversazione non ha ancora raggiunto tiene copie degli esperti in RAM più usati, che escono man mano che il contesto cresce. `INKWELL_ELASTIC_LOG=1` stampa ogni cambio |
 | `INKWELL_NO_EXPERT_LRU` | lascia ogni esperto dove l'ha messo il profilo al caricamento. Se non indicato (CUDA), la GPU gestisce i posti degli esperti in VRAM come una cache: mentre scrive, un esperto scelto che sta nella RAM prende il posto di quello in VRAM usato meno di recente |
 | `INKWELL_EMBED_GPU` | tiene la tabella degli embedding in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | cartella di `nvrtc64_130_0.dll` (Windows) o `libnvrtc.so.13` (Linux) |
@@ -1074,7 +1079,20 @@ stessi numeri (perplessità e ago nel pagliaio misurati invariati). I tre passag
 VRAM. In modalità precisa a 64K con la memoria a 8 bit è arrivato dalla RAM lo 0,22-0,60% delle scelte in ogni turno di
 una sessione di programmazione e di una che cambia argomento, e la scrittura è andata a 65,6-67,8 token/s (mediana di 3 prove) in ogni turno di
 entrambe ([misura](docs/measurements/2026-12-12_expert-lru/results.md), con il codice della 0.7.4 compilato prima della
-sua release, lo stesso codice CUDA della 0.8). `INKWELL_NO_EXPERT_LRU=1` lascia gli esperti
+sua release, lo stesso codice CUDA della 0.8).
+
+**Posti elastici (0.8.1).** La cache KV viene riservata per tutto il contesto al caricamento, ma una conversazione più
+corta ne lascia vuota la parte finale. Dalla 0.8.1 quella parte dei grandi flussi della KV tiene posti in più della
+stessa cache, riempiti al caricamento con gli esperti in RAM più usati. Un esperto in uno di questi posti conserva il
+suo posto in RAM: riempire un posto è una copia in una sola direzione, liberarlo non sposta nessun byte. Un posto esce
+prima che la KV arrivi a 4.096 token da lui, e torna quando comincia una conversazione più corta. Con 262.144 token
+riservati (file preciso, memoria a 8 bit) 935 dei 1.279 esperti in RAM trovano un posto, e una richiesta breve passa
+da 483 / 57,8 a 1.389 / 70,2 token/s, circa la velocità di un contesto di 32K; con 32K riservati solo 98 su 388, e le
+richieste brevi leggono il prompt circa il 6% più velocemente ([misura](docs/measurements/2026-12-20_elastic-experts/results.md)).
+L'idea viene da [Strata](docs/measurements/2026-12-20_strata/results.md#5-what-strata-does-differently-sources-at-1503ce9),
+che presta agli esperti la parte libera della sua KV. `INKWELL_NO_ELASTIC=1` la spegne.
+
+`INKWELL_NO_EXPERT_LRU=1` lascia gli esperti
 dove li ha messi il profilo al caricamento. Nella lettura del prompt servono quasi tutti, molte volte, quindi Inkwell copia nella
 VRAM gli esperti in RAM di ogni layer una volta per blocco, con un unico trasferimento in blocco (DMA) su una seconda
 coda della scheda, mentre la scheda calcola il layer precedente. Due buffer di 128 MB si alternano: uno viene letto

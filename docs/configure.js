@@ -1,6 +1,8 @@
 // Inkwell configuration helper: questions -> start command, variables and the reason for each choice.
 // Every number below comes from a measurement or a document in the repository; the link is next to it.
-// Data as of Inkwell 0.8. When a measurement changes, change it here and in the linked file together.
+// Data as of Inkwell 0.8.1. The numbers were measured with 0.8 or earlier; the elastic expert places of 0.8.1 change
+// only runs with experts in RAM (the precise mode here), not the fast mode, which keeps every weight on the card.
+// When a measurement changes, change it here and in the linked file together.
 (function () {
   "use strict";
   var IT = document.documentElement.lang === "it";

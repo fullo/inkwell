@@ -26,7 +26,11 @@ from one version to the next: [benchmark.md](docs/benchmark.md#version-by-versio
 ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). The comparison with
 [Strata](#measured-against-strata) was measured on 2026-12-20 with the 0.8.0 release binary
 ([data](docs/measurements/2026-12-20_strata/results.md)). Every test uses public files and texts, so anyone can repeat it:
-[how](docs/benchmark.md#reproducing). Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
+[how](docs/benchmark.md#reproducing). **0.8.1** adds the
+[elastic expert places](#which-experts-go-to-system-memory): with experts in RAM and a conversation shorter than the
+reserved context, prompt reading is faster than in the numbers of this README, measured before it (by about 6% with
+32K reserved, 2.9 times for a short request with 262,144 reserved). The fast mode with its default context keeps every
+weight on the card and is unchanged ([data](docs/measurements/2026-12-20_elastic-experts/results.md)). Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with
@@ -849,6 +853,7 @@ ask for it the first time the API answers 401 and keep it in the browser.
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | weight of prompt reading in that choice (default 4) |
 | `INKWELL_STAGE_MB` | size of each of the two VRAM buffers into which prompt reading copies the experts in host memory (default 128; 0 = no limit) |
 | `INKWELL_NO_STAGE_EXPERTS` | do not copy: prompt reading too reads the experts in host memory over PCIe, as generation does |
+| `INKWELL_NO_ELASTIC` | no elastic expert places (CUDA, 0.8.1): by default, with experts in RAM, the part of the KV cache the conversation has not reached yet holds copies of the most used experts in RAM, which leave as the context grows. `INKWELL_ELASTIC_LOG=1` prints every change |
 | `INKWELL_NO_EXPERT_LRU` | keep every expert where the profile put it at load. By default (CUDA) the GPU manages the VRAM places of the experts as a cache: during generation an expert picked in host memory is swapped with the least recently used one in VRAM |
 | `INKWELL_EMBED_GPU` | keep the embedding table in VRAM |
 | `INKWELL_CUDA_LIB_DIR` | directory of `nvrtc64_130_0.dll` (Windows) or `libnvrtc.so.13` (Linux) |
@@ -1046,6 +1051,18 @@ measured unchanged). The three passes of the loop then find the expert in VRAM. 
 memory, 0.22-0.60% of the picks came from RAM in each turn of a coding session and of one that changes topic, and
 writing ran at 65.6-67.8 tokens/s (median of 3 runs) in every turn of both ([measurement](docs/measurements/2026-12-12_expert-lru/results.md),
 with the code of 0.7.4 built before its release, the same CUDA code as 0.8).
+
+**Elastic places (0.8.1).** The KV cache is reserved for the whole context at load, but a conversation shorter than
+that leaves its end empty. Since 0.8.1 that part of the large KV streams holds extra places of the same cache, filled
+at load with the most used experts in RAM. An expert in one keeps its place in RAM, so filling a place is a copy one
+way and leaving one moves no bytes. A place leaves before the KV comes within 4,096 tokens of it, and comes back when
+a shorter conversation starts. With 262,144 tokens reserved (precise file, 8-bit memory) 935 of the 1,279 experts in
+RAM get a place, and a short request goes from 483 / 57.8 to 1,389 / 70.2 tokens/s, about the speed of a 32K context;
+at 32K reserved only 98 of 388 do, and short requests gain about 6% in prompt reading
+([measurement](docs/measurements/2026-12-20_elastic-experts/results.md)). The idea comes from
+[Strata](docs/measurements/2026-12-20_strata/results.md#5-what-strata-does-differently-sources-at-1503ce9), which
+lends the free part of its KV to the experts. `INKWELL_NO_ELASTIC=1` turns it off.
+
 `INKWELL_NO_EXPERT_LRU=1` keeps the experts where the profile put them at load. While reading a prompt it needs almost all of them, many times, so Inkwell copies the experts in
 RAM of each layer to VRAM once per block, with one bulk transfer (DMA) on a second queue of the card, while the card
 computes the previous layer. Two VRAM buffers of 128 MB take turns: one is read while the other fills. The idea comes
