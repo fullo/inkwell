@@ -1,0 +1,77 @@
+tokens 32767  ppl 2.7243  mean nll 1.00222  (1227 tok/s)
+vs reference: top-1 agreement 0.9738  mean dNLL +0.00131  agreement per segment: 0.9705 0.9800 0.9812 0.9822 0.9907 0.9138 0.9839 0.9883
+elastic expert places: 103 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+elastic expert places: retired 32 (now 71 in use), 0 MB copied
+elastic expert places: retired 32 (now 39 in use), 0 MB copied
+elastic expert places: retired 31 (now 8 in use), 0 MB copied
+elastic expert places: retired 8 (now 0 in use), 0 MB copied
+tokens 32767  ppl 2.7249  mean nll 1.00244  (1271 tok/s)
+vs reference: top-1 agreement 0.9729  mean dNLL +0.00154  agreement per segment: 0.9739 0.9753 0.9792 0.9812 0.9922 0.9128 0.9814 0.9873
+tokens 32767  ppl 2.7265  mean nll 1.00300  (1302 tok/s)
+vs reference: top-1 agreement 0.9680  mean dNLL +0.00210  agreement per segment: 0.9648 0.9688 0.9734 0.9746 0.9890 0.9111 0.9788 0.9836
+elastic expert places: 50 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+elastic expert places: retired 16 (now 34 in use), 0 MB copied
+elastic expert places: retired 16 (now 18 in use), 0 MB copied
+elastic expert places: retired 18 (now 0 in use), 0 MB copied
+tokens 32767  ppl 2.7254  mean nll 1.00260  (1314 tok/s)
+vs reference: top-1 agreement 0.9688  mean dNLL +0.00170  agreement per segment: 0.9683 0.9719 0.9744 0.9780 0.9895 0.9097 0.9771 0.9814
+[19:36:52] short q8 off vram_before=748
+weights in RAM (PCIe): 388 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.62 GiB (free VRAM 14.81 GiB, KV+buffers 2.13 GiB)
+expert cache on the GPU: 2684 places in VRAM, 388 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[19:40:02] short q8 on vram_before=748
+weights in RAM (PCIe): 388 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.62 GiB (free VRAM 14.81 GiB, KV+buffers 2.13 GiB)
+expert cache on the GPU: 2684 places in VRAM, 388 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 98 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[19:42:59] short q4 off vram_before=748
+weights in RAM (PCIe): 328 least used experts (35 in the looped layers; profile: built-in, prefill weight 4), 1.37 GiB (free VRAM 14.81 GiB, KV+buffers 1.88 GiB)
+expert cache on the GPU: 2744 places in VRAM, 328 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[19:45:59] short q4 on vram_before=748
+weights in RAM (PCIe): 328 least used experts (35 in the looped layers; profile: built-in, prefill weight 4), 1.37 GiB (free VRAM 14.81 GiB, KV+buffers 1.88 GiB)
+expert cache on the GPU: 2744 places in VRAM, 328 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 45 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[19:49:02] max q8 off vram_before=748
+weights in RAM (PCIe): 1279 least used experts (276 in the looped layers; profile: built-in, prefill weight 4), 5.34 GiB (free VRAM 14.81 GiB, KV+buffers 5.85 GiB)
+expert cache on the GPU: 1793 places in VRAM, 1279 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[19:57:31] max q8 on vram_before=748
+weights in RAM (PCIe): 1279 least used experts (276 in the looped layers; profile: built-in, prefill weight 4), 5.34 GiB (free VRAM 14.81 GiB, KV+buffers 5.85 GiB)
+expert cache on the GPU: 1793 places in VRAM, 1279 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 935 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:00:39] max q4 off vram_before=748
+weights in RAM (PCIe): 800 least used experts (142 in the looped layers; profile: built-in, prefill weight 4), 3.34 GiB (free VRAM 14.81 GiB, KV+buffers 3.85 GiB)
+expert cache on the GPU: 2272 places in VRAM, 800 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:05:11] max q4 on vram_before=748
+weights in RAM (PCIe): 800 least used experts (142 in the looped layers; profile: built-in, prefill weight 4), 3.34 GiB (free VRAM 14.81 GiB, KV+buffers 3.85 GiB)
+expert cache on the GPU: 2272 places in VRAM, 800 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 466 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:08:06] long q8 off vram_before=748
+weights in RAM (PCIe): 770 least used experts (136 in the looped layers; profile: built-in, prefill weight 4), 3.21 GiB (free VRAM 14.81 GiB, KV+buffers 3.73 GiB)
+expert cache on the GPU: 2302 places in VRAM, 770 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:14:24] long q8 on vram_before=748
+weights in RAM (PCIe): 770 least used experts (136 in the looped layers; profile: built-in, prefill weight 4), 3.21 GiB (free VRAM 14.81 GiB, KV+buffers 3.73 GiB)
+expert cache on the GPU: 2302 places in VRAM, 770 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 461 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:18:39] long q4 off vram_before=748
+weights in RAM (PCIe): 530 least used experts (76 in the looped layers; profile: built-in, prefill weight 4), 2.21 GiB (free VRAM 14.81 GiB, KV+buffers 2.73 GiB)
+expert cache on the GPU: 2542 places in VRAM, 530 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:22:47] long q4 on vram_before=748
+weights in RAM (PCIe): 530 least used experts (76 in the looped layers; profile: built-in, prefill weight 4), 2.21 GiB (free VRAM 14.81 GiB, KV+buffers 2.73 GiB)
+expert cache on the GPU: 2542 places in VRAM, 530 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 226 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+VRAM: 0.48 GiB free of 15.90 GiB
+[20:26:36] run_c done
+[20:28:16] ppl q8 off r2: vs reference: top-1 agreement 0.9743  mean dNLL +0.00124  agreement pe
+[20:28:56] ppl q8 on r2: vs reference: top-1 agreement 0.9735  mean dNLL +0.00182  agreement pe
+[20:29:37] ppl q8 off r3: vs reference: top-1 agreement 0.9731  mean dNLL +0.00112  agreement pe
+[20:30:18] ppl q8 on r3: vs reference: top-1 agreement 0.9738  mean dNLL +0.00152  agreement pe
+[20:30:18] rep done

@@ -1,0 +1,16 @@
+kernels compiled in 757.48ms
+weights in RAM (PCIe): 330 least used experts (35 in the looped layers; profile: built-in, prefill weight 4), 1.38 GiB (free VRAM 14.81 GiB, KV+buffers 1.89 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.67 GiB of weights in 8.70s
+KV cache of the global-attention layers: Q4
+expert cache on the GPU: 2742 places in VRAM, 330 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 50 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+prefill chunk: 512 tokens
+VRAM: 0.48 GiB free of 15.90 GiB
+elastic expert places: retired 16 (now 34 in use), 0 MB copied
+elastic expert places: retired 16 (now 18 in use), 0 MB copied
+elastic expert places: retired 18 (now 0 in use), 0 MB copied
+tokens 32767  ppl 2.7254  mean nll 1.00260  (1314 tok/s)
+ppl per segment: [0k-4k] 5.495 [4k-8k] 3.747 [8k-12k] 3.332 [12k-16k] 1.858 [16k-20k] 1.636 [20k-24k] 4.816 [24k-28k] 1.969 [28k-32k] 1.535 [32k-32k] 13.086
+vs reference: top-1 agreement 0.9688  mean dNLL +0.00170  agreement per segment: 0.9683 0.9719 0.9744 0.9780 0.9895 0.9097 0.9771 0.9814
+VRAM released: 14.81 GiB free

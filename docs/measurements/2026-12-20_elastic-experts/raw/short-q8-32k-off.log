@@ -1,0 +1,27 @@
+kernels compiled in 789.18ms
+weights in RAM (PCIe): 388 least used experts (52 in the looped layers; profile: built-in, prefill weight 4), 1.62 GiB (free VRAM 14.81 GiB, KV+buffers 2.13 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 12.43 GiB of weights in 8.91s
+KV cache of the global-attention layers: Q8
+expert cache on the GPU: 2684 places in VRAM, 388 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+prefill chunk: 512 tokens
+VRAM: 0.48 GiB free of 15.90 GiB
+disk KV cache: kvcache (1 usable files, 0 named sessions)
+Precise mode ready in 10.0s (context 32768)
+inkwell listening on http://127.0.0.1:8098  (GUI: /  OpenAI: /v1  Ollama: /api)
+expert cache: 50 experts brought from RAM in 8 tokens (1.63% of the picks, 28.0 MB/token)
+expert cache: 526 experts brought from RAM in 512 tokens (0.27% of the picks, 4.6 MB/token)
+expert cache: 543 experts brought from RAM in 512 tokens (0.28% of the picks, 4.8 MB/token)
+expert cache: 700 experts brought from RAM in 512 tokens (0.36% of the picks, 6.1 MB/token)
+expert cache: 554 experts brought from RAM in 512 tokens (0.28% of the picks, 4.8 MB/token)
+expert cache: 840 experts brought from RAM in 512 tokens (0.43% of the picks, 7.3 MB/token)
+expert cache: 734 experts brought from RAM in 512 tokens (0.37% of the picks, 6.4 MB/token)
+expert cache: 346 experts brought from RAM in 128 tokens (0.70% of the picks, 12.1 MB/token)
+KV saved to disk: 30005 tokens, 1 checkpoints, 2.2s
+expert cache: 564 experts brought from RAM in 512 tokens (0.29% of the picks, 4.9 MB/token)
+expert cache: 570 experts brought from RAM in 512 tokens (0.29% of the picks, 5.0 MB/token)
+expert cache: 609 experts brought from RAM in 512 tokens (0.31% of the picks, 5.3 MB/token)
+expert cache: 516 experts brought from RAM in 512 tokens (0.26% of the picks, 4.5 MB/token)
+expert cache: 847 experts brought from RAM in 512 tokens (0.43% of the picks, 7.4 MB/token)
+expert cache: 726 experts brought from RAM in 512 tokens (0.37% of the picks, 6.4 MB/token)
+expert cache: 344 experts brought from RAM in 128 tokens (0.70% of the picks, 12.0 MB/token)
