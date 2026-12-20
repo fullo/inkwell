@@ -34,7 +34,8 @@ Inside the loop (layers 6-17, three passes per token) the correction acts three 
   computed with the other state, so after a switch the prompt is read again; the disk cache keeps the two states apart
   (the adapter id is part of its signature).
 - `chat`, `gen`, `ppl`, `logprobs` with `--lora` run with the adapter on.
-- Not yet on Metal (the Mac build stops with a message).
+- Metal (Mac): the same kernel (`lora_add` in `src/metal/kernels.metal`), in the arena next to the other buffers;
+  measured on slipstream (M5 Pro), see below.
 
 ## Sources (claims of the adapter authors, not measured by us)
 

@@ -1479,12 +1479,13 @@ everything else.
 
 ### What a LoRA is
 
-Every layer multiplies its input by a large table of numbers, the weights W: the attention output table has 2,304 rows
-and a few thousand columns, millions of numbers per layer. Retraining the model would mean adjusting all of them.
+Every layer multiplies its input by a large table of numbers, the weights W: the attention output takes 3,072 numbers
+and gives back 2,304, so it holds 2,304 × 3,072 = 7,077,888 numbers per layer (the shapes are in the LoRA file: A is
+2 × 3,072, B is 2,304 × 2). Retraining the model would mean adjusting all of them.
 
 A LoRA (low-rank adaptation) leaves W as it is and adds two thin tables, A and B: the result becomes W·x + B·(A·x).
-Here the rank is 2: A has 2 rows, B has 2 columns. Per layer that is 2 × (2,304 + columns) numbers, a few thousand; the
-whole file is under 1 MB.
+Here the rank is 2: A has 2 rows, B has 2 columns. Per layer that is 2 × (3,072 + 2,304) = 10,752 numbers, about one
+for every 650 of W; the whole file is 865 KB.
 
 A comparison: a mixing desk with thousands of knobs. Instead of turning them one by one, you plug in a small pedal with
 two sliders that moves the sound along two precise directions. Unplug the pedal and the desk is as it was.
@@ -1502,7 +1503,7 @@ LoRA a token passes through this kernel 44 times.
 ### Why a LoRA and not a corrected model
 
 1. **It turns on for one request.** With `serve --lora FILE`, a model name that contains `uncensored` turns it on;
-   any other name leaves it off. The switch is a number in the card's memory, read by the kernel: no new CUDA graph,
+   any other name leaves it off. The switch is a number in the card's memory, read by the kernel: no new recording of the kernels (the CUDA graph, or the recorded token on the Mac),
    no weights to reload.
 2. **It works on top of any format.** Our weights are compressed (NVFP4, IQ3, IQ2). Writing the correction into 4-bit
    numbers would round it, and according to the authors at 4 bits the rounding noise is about twice the correction
@@ -1523,6 +1524,11 @@ not valid without it, and the other way round. The disk cache keeps the two stat
 | writing (fast) | 79.0 tokens/s | 75.0 tokens/s (−5%) |
 | prompt reading (fast) | 1,640 tokens/s | 1,628 tokens/s (−0.7%) |
 | partial refusals on 16 security requests (read by hand) | 8 | 0 |
+
+On the Mac (M5 Pro, fast weights, 2026-12-20) the Metal kernel passes the same checks against the CPU, perplexity
+rises by 1.15% (2.7367 → 2.7682), prompt reading does not change and the partial refusals go from 6 of 16 to 0.
+Writing goes from 47.7 to 42.5 tokens/s, about −11%, but the two runs without the LoRA gave 50.3 and 45.1 tokens/s (the
+Mac was using 7-8 GB of swap): with that much noise the real cost lies between 5% and 16%.
 
 Data and full answers: [experiments/2026-12-20_lora-uncensored](experiments/2026-12-20_lora-uncensored/README.md).
 

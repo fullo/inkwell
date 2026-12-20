@@ -1536,12 +1536,13 @@ prudenza quando il lavoro lo richiede, e lasciarla per tutto il resto.
 ### Che cos'è una LoRA
 
 Ogni strato del modello moltiplica il suo ingresso per una grande tabella di numeri, i pesi W: quella dell'uscita
-dell'attenzione ha 2.304 righe e qualche migliaio di colonne, milioni di numeri per strato. Riaddestrare il modello
-vorrebbe dire ritoccarli tutti.
+dell'attenzione prende 3.072 numeri e ne restituisce 2.304, quindi ha 2.304 × 3.072 = 7.077.888 numeri per strato
+(le forme si leggono nel file della LoRA: A è 2 × 3.072, B è 2.304 × 2). Riaddestrare il modello vorrebbe dire
+ritoccarli tutti.
 
 Una LoRA (*low-rank adaptation*, adattamento a rango basso) lascia W com'è e gli affianca due tabelle sottili, A e B:
-il risultato diventa W·x + B·(A·x). Qui il rango è 2: A ha 2 righe, B ha 2 colonne. Per strato sono 2 × (2.304 +
-colonne) numeri, qualche migliaio; il file intero pesa meno di 1 MB.
+il risultato diventa W·x + B·(A·x). Qui il rango è 2: A ha 2 righe, B ha 2 colonne. Per strato sono 2 × (3.072 +
+2.304) = 10.752 numeri, circa uno ogni 650 di W; il file intero pesa 865 KB.
 
 Un paragone: un mixer audio con migliaia di manopole. Invece di rimetterle una per una, si attacca un piccolo pedale
 con due cursori, che sposta il suono lungo due direzioni precise. Staccato il pedale, il mixer è com'era.
@@ -1561,7 +1562,7 @@ la LoRA un token passa 44 volte da questo kernel.
 
 1. **Si accende per una richiesta.** Con `serve --lora FILE`, un nome di modello che contiene `uncensored` la
    accende; qualsiasi altro nome la lascia spenta. Il cambio è un numero nella memoria della scheda, letto dal kernel:
-   niente nuovo CUDA graph e niente pesi da ricaricare.
+   niente nuova registrazione dei kernel (il CUDA graph, o il token registrato sul Mac) e niente pesi da ricaricare.
 2. **Funziona sopra ogni formato.** I nostri pesi sono compressi (NVFP4, IQ3, IQ2). Scrivere la correzione dentro
    numeri a 4 bit vorrebbe dire arrotondarla, e secondo gli autori a 4 bit il rumore dell'arrotondamento è circa il
    doppio della correzione stessa. Inkwell la somma a parte, in virgola mobile a 32 bit.
@@ -1581,6 +1582,11 @@ senza, e viceversa. Anche la cache su disco tiene separati i due stati.
 | scrittura (veloce) | 79,0 token/s | 75,0 token/s (−5%) |
 | lettura del prompt (veloce) | 1.640 token/s | 1.628 token/s (−0,7%) |
 | rifiuti a metà su 16 richieste di sicurezza (letti a mano) | 8 | 0 |
+
+Sul Mac (M5 Pro, pesi veloci, 20/12) il kernel Metal passa gli stessi controlli contro la CPU, la perplessità sale
+dell'1,15% (2,7367 → 2,7682), la lettura del prompt non cambia e i rifiuti a metà scendono da 6 su 16 a 0. La
+scrittura passa da 47,7 a 42,5 token/s, circa −11%, ma le due misure senza LoRA erano 50,3 e 45,1 token/s (il Mac
+stava usando 7-8 GB di swap): con questo rumore il costo vero sta tra il 5% e il 16%.
 
 Dati e risposte complete: [experiments/2026-12-20_lora-uncensored](experiments/2026-12-20_lora-uncensored/README.md).
 
