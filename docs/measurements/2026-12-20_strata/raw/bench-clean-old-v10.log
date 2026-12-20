@@ -1,0 +1,17 @@
+vram_before=819 env= args=--kv fp8 --draft off --vram-experts-gb 10 --ram-experts-gb 10
+[InkCUDA] RTX 50 fast mode is the default on GPU 0 (NVIDIA GeForce RTX 5060 Ti, table row '5060ti-16'): STRATA_INK_SM120=0 turns it off, STRATA_INK_SM120_EXACT=1 gives the bit-identical form
+[Ink5060Ti] COMPACT refused: --vram-experts-gb 10.00 skips the compact layout; the old path (every RTX 50 part off) runs
+[kv] cuda: K/V cache fp8 (--kv given)
+[InkCUDA] expert codecs (gate_up/down code: count, mean MB): 15/15: 2560, 4.49; 16/16: 512, 8.22;
+[InkTier] adaptive expert tier on: 2 classes, pool 9.00 GiB, slots 1845 x 4.49 MB (of 2560 experts) 168 x 8.22 MB (of 512 experts); a round every 4 tokens, 16 swaps
+[InkHybrid] host expert arena 15.70 GB not pinned (larger than min(16 GiB, 35% of the available RAM); available RAM 38.8 GB): pageable memory with a pinned bounce ring
+[InkHybrid] host expert arena 15.70 GB allocated as pageable RAM + pinned bounce ring (avail=38.8 GB)
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=3.67 GB (1.24s), experts=2013 VRAM / 1059 host (7.32s, hyb=1, promo=0, pf_buf=64MB), sm120_tc=1, screen=0
+[InkCUDA] prefill chunk 512 (auto: 1744 MiB free after the experts, 1980 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Elastic expert pool (kv_fmt=1): K/V starts at 8192 tokens on the card and grows to 131072 with no host K/V; at most 2.56 GiB of the coldest experts leave the card for it (7.50 GiB may)
+[InkCUDA] memory: 1744 MiB free after load, runner+KV took 1075 MiB (max_batch=512), DSpark took 0 MiB, 669 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [47.4 48.1 45.8], copy lane [76.2 81.8 86.2]; best CPU 45.8 / copy 76.2 = 0.60 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 47.4 ms/token, copy into the card 81.8 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)
+[InkElastic] VRAM guard on: driver + dxgi + adapter counters (LUID match) (low 192 MiB, target 352 MiB, high 512 MiB)
+[InkTier] 31 rounds, 496 swaps
+[bench] backend=cuda format=strata parallel=1 gpus=1 kv=fp8 prompt=4096 gen=128 | prefill=618.4 ppts (6.62s) | decode=25.7 tps agg (25.7 tps/slot, 4.98s)

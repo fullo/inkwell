@@ -1,0 +1,78 @@
+﻿loading the model (the first start takes a minute or two) ...
+[strata] conversation cache on disk: up to 8 GB in C:\Users\fullo\AppData\Local\Strata\conversations\Inkling-2-Mini-SQv2-20.strata (a chat continues after a restart; "conversation_cache_gb": 0 turns it off)
+[strata] starting the engine: reading the model's weights ...
+[strata] still starting (20 s) - please wait ...
+[strata] still starting (41 s) - please wait ...
+[strata] pictures: scaled down to at most 0.80 MP before the engine reads them (inkling_image_max_mp in the run config, in megapixels, sets another size, 0 turns it off)
+[strata] thinking level: low (the Inkling default, no reasoning_effort in the config; a request, or the Chat settings shared with other apps, can set its own)
+ready: http://127.0.0.1:8090/v1  (OpenAI: /v1/chat/completions, Anthropic: /v1/messages, context 32768 tokens)
+       open http://127.0.0.1:8090/ in a browser to chat; close this window to stop the model
+[strata] reading the prompt: 16 of 17 tokens, 2 s so far
+[strata] thinking budget reached (4 tokens): wrapping up the thinking
+[strata] thinking: 6 of budget 4 (max 8) tokens, 5.4 tok/s, 3 s
+[strata] done: 8 tokens in 3 s (7.5 tok/s) (length, cancel=False) [request 952aeee10c7a, 2026-12-20 00:23:36]
+[strata] reading the prompt: 512 of 2,115 tokens, 7 s so far
+[strata] reading the prompt: 1,024 of 2,115 tokens, 14 s so far
+[strata] reading the prompt: 1,536 of 2,115 tokens, 19 s so far
+[strata] reading the prompt: 2,048 of 2,115 tokens, 25 s so far
+[strata] reading the prompt: 2,114 of 2,115 tokens, 26 s so far
+[strata] thinking: 8 of budget 256 (max 512) tokens, 8.7 tok/s, 27 s
+[strata] thinking: 16 of budget 256 (max 512) tokens, 8.1 tok/s, 28 s
+[strata] thinking: 24 of budget 256 (max 512) tokens, 8.0 tok/s, 29 s
+[strata] thinking: 33 of budget 256 (max 512) tokens, 8.0 tok/s, 30 s
+[strata] thinking: 41 of budget 256 (max 512) tokens, 8.0 tok/s, 31 s
+[strata] thinking: 49 of budget 256 (max 512) tokens, 7.9 tok/s, 32 s
+[strata] thinking: 57 of budget 256 (max 512) tokens, 7.9 tok/s, 33 s
+[strata] thinking: 65 of budget 256 (max 512) tokens, 7.9 tok/s, 34 s
+[strata] thinking: 74 of budget 256 (max 512) tokens, 7.9 tok/s, 35 s
+[strata] thinking: 82 of budget 256 (max 512) tokens, 7.9 tok/s, 36 s
+[strata] thinking: 90 of budget 256 (max 512) tokens, 7.9 tok/s, 37 s
+[strata] thinking: 98 of budget 256 (max 512) tokens, 7.9 tok/s, 38 s
+[strata] thinking: 106 of budget 256 (max 512) tokens, 7.9 tok/s, 39 s
+[strata] thinking: 114 of budget 256 (max 512) tokens, 7.9 tok/s, 41 s
+[strata] thinking: 123 of budget 256 (max 512) tokens, 8.0 tok/s, 42 s
+[strata] thinking: 132 of budget 256 (max 512) tokens, 8.0 tok/s, 43 s
+[strata] thinking: 141 of budget 256 (max 512) tokens, 8.0 tok/s, 44 s
+[strata] thinking: 150 of budget 256 (max 512) tokens, 8.0 tok/s, 45 s
+[strata] thinking: 158 of budget 256 (max 512) tokens, 8.0 tok/s, 46 s
+[strata] thinking: 166 of budget 256 (max 512) tokens, 8.0 tok/s, 47 s
+[strata] thinking: 174 of budget 256 (max 512) tokens, 8.0 tok/s, 48 s
+[strata] thinking: 183 of budget 256 (max 512) tokens, 8.0 tok/s, 49 s
+[strata] thinking: 192 of budget 256 (max 512) tokens, 8.0 tok/s, 50 s
+[strata] thinking: 201 of budget 256 (max 512) tokens, 8.0 tok/s, 51 s
+[strata] thinking: 210 of budget 256 (max 512) tokens, 8.0 tok/s, 52 s
+[strata] thinking: 219 of budget 256 (max 512) tokens, 8.0 tok/s, 53 s
+[strata] thinking: 228 of budget 256 (max 512) tokens, 8.0 tok/s, 55 s
+[strata] thinking: 237 of budget 256 (max 512) tokens, 8.0 tok/s, 56 s
+[strata] thinking: 246 of budget 256 (max 512) tokens, 8.0 tok/s, 57 s
+[strata] thinking: 255 of budget 256 (max 512) tokens, 8.0 tok/s, 58 s
+[strata] thinking budget reached (256 tokens): wrapping up the thinking
+[strata] thinking: 275 of budget 256 (max 512) tokens, 8.4 tok/s, 59 s
+[strata] answering: 283 of max 512 tokens, 8.3 tok/s, 60 s
+[strata] answering: 292 of max 512 tokens, 8.3 tok/s, 61 s
+[strata] answering: 300 of max 512 tokens, 8.3 tok/s, 62 s
+[strata] answering: 309 of max 512 tokens, 8.3 tok/s, 63 s
+[strata] answering: 317 of max 512 tokens, 8.3 tok/s, 64 s
+[strata] answering: 326 of max 512 tokens, 8.3 tok/s, 65 s
+[strata] answering: 334 of max 512 tokens, 8.3 tok/s, 66 s
+[strata] answering: 342 of max 512 tokens, 8.3 tok/s, 67 s
+[strata] answering: 350 of max 512 tokens, 8.3 tok/s, 68 s
+[strata] answering: 359 of max 512 tokens, 8.3 tok/s, 70 s
+[strata] answering: 368 of max 512 tokens, 8.3 tok/s, 71 s
+[strata] answering: 377 of max 512 tokens, 8.3 tok/s, 72 s
+[strata] answering: 385 of max 512 tokens, 8.2 tok/s, 73 s
+[strata] answering: 394 of max 512 tokens, 8.2 tok/s, 74 s
+[strata] answering: 403 of max 512 tokens, 8.2 tok/s, 75 s
+[strata] answering: 412 of max 512 tokens, 8.2 tok/s, 76 s
+[strata] answering: 421 of max 512 tokens, 8.2 tok/s, 77 s
+[strata] answering: 430 of max 512 tokens, 8.2 tok/s, 78 s
+[strata] answering: 439 of max 512 tokens, 8.2 tok/s, 79 s
+[strata] answering: 447 of max 512 tokens, 8.2 tok/s, 80 s
+[strata] answering: 455 of max 512 tokens, 8.2 tok/s, 81 s
+[strata] answering: 463 of max 512 tokens, 8.2 tok/s, 82 s
+[strata] answering: 472 of max 512 tokens, 8.2 tok/s, 84 s
+[strata] answering: 481 of max 512 tokens, 8.2 tok/s, 85 s
+[strata] answering: 490 of max 512 tokens, 8.2 tok/s, 86 s
+[strata] answering: 499 of max 512 tokens, 8.2 tok/s, 87 s
+[strata] answering: 508 of max 512 tokens, 8.2 tok/s, 88 s
+[strata] done: 512 tokens in 88 s (8.0 tok/s) (length, cancel=False) [request 04f312275162, 2026-12-20 00:25:05]

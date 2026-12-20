@@ -1,0 +1,28 @@
+[InkCUDA] RTX 50 fast mode is the default on GPU 0 (NVIDIA GeForce RTX 5060 Ti, table row '5060ti-16'): STRATA_INK_SM120=0 turns it off, STRATA_INK_SM120_EXACT=1 gives the bit-identical form
+[kv] cuda: K/V cache fp8 (--kv given)
+[Ink5060Ti] COMPACT check: free 15158 MiB, trunk 1123 MiB + experts 13147 MiB + headroom 1264 MiB = 15534 MiB needed
+[Ink5060Ti] COMPACT needs 15534 MiB for every expert, 15158 MiB are free (a display or another program holds the rest): COMPACT_HYBRID runs instead of the old path (the compact trunk, the experts that fit on the card, the rest in RAM; PACK / PREFILL / PLD / CORE_GRAPH / C64_SPEC off as on the 12 GB row; STRATA_INK_SM120_COMPACT_HYBRID=0 refuses COMPACT here)
+[Ink5060Ti] COMPACT_HYBRID: not all experts fit (free 15158 MiB, all-VRAM needs about 15534 MiB): compact trunk 1123 MiB, the experts that fit go to the card, the rest stay in RAM
+[InkCUDA] expert codecs (gate_up/down code: count, mean MB): 15/15: 2560, 4.49; 16/16: 512, 8.22;
+[Ink5060Ti] 100%-VRAM Compact Mode: trunk=1.10 GiB (embed=host, attn=Q8_ROW, unembed=Q8_ROW), experts=3072/3072 ALL SF4 in GDDR7 (12.84 GiB, 512 MX8->SF4 transcoded), 193 MiB free
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQv2-20.strata (SQ-20): trunk=1.18 GB (2.16s), experts=3072 VRAM / 0 host (6.35s, hyb=0, promo=0, pf_buf=0MB), sm120_tc=1, screen=1
+[InkCUDA] prefill chunk 512 (auto: 191 MiB free after the experts, 2079 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[Ink5060Ti] compact sizing: free 0 MiB, swa 123.8 MiB, sconv 3.7 MiB, ws reserve 1808.0 MiB, 20992 B per global position, device KV that fits 0 tokens
+[Ink5060Ti] compact keeps 128 MiB free: device K/V 7680 -> 0 tokens, the rest in mapped host memory
+[InkCUDA] COMPACT elastic expert pool (kv_fmt=1): K/V starts at 256 tokens on the card (own virtual memory) and grows to 131072 with no host K/V; at most 2.56 GiB of the coldest experts leave the card for it (11.34 GiB may)
+[InkCUDA] memory: 191 MiB free after load, runner+KV took 191 MiB (max_batch=512), DSpark took 0 MiB, 0 MiB free now
+[InkElastic] VRAM guard on: driver + dxgi + adapter counters (LUID match) (low 96 MiB, target 144 MiB, high 320 MiB)
+[InkHybrid] host expert arena 3.20 GB pinned (within min(16 GiB, 35% of the available RAM); available RAM 19.9 GB): the card reads the cold experts itself
+[InkElastic] cold experts: copied into the card and computed by its kernels (exact, identical answers), staged inside the CUDA graph
+[InkElastic] armed: host copy 2.98 GiB (pinned)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (144 MiB shed in all)
+[InkElastic] 112 chunks (224.0 MiB) of the coldest experts went to the K/V: 2944 of 3072 experts stay on the card, 128 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 256 -> 16384 tokens (max_ctx=131072)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (288 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (432 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (576 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (720 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 0 MiB): 144 MiB of experts / idle chunks went back to the OS (864 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 16 MiB): 130 MiB of experts / idle chunks went back to the OS (994 MiB shed in all)
+[InkElastic] VRAM pressure (headroom 48 MiB): 98 MiB of experts / idle chunks went back to the OS (1092 MiB shed in all)
+[bench] backend=cuda format=strata parallel=1 gpus=1 kv=fp8 prompt=4096 gen=128 | prefill=112.7 ppts (36.34s) | decode=44.5 tps agg (44.5 tps/slot, 2.88s)

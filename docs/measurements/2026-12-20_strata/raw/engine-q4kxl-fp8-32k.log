@@ -1,0 +1,13 @@
+[strata] 2026-12-20 11:08:11 engine started: C:\Users\fullo\AppData\Local\Strata\components\shapes\inkling2\engine\0.1.83-windows-x86_64-cuda-cuda13\strata-inkling.exe --serve --native F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf --max-context 33792 --kv fp8 --draft off
+[InkCUDA] RTX 50 fast mode is the default on GPU 0 (NVIDIA GeForce RTX 5060 Ti, table row '5060ti-16'): STRATA_INK_SM120=0 turns it off, STRATA_INK_SM120_EXACT=1 gives the bit-identical form
+[Ink5060Ti] COMPACT refused on GPU 0: non-.strata model does not use COMPACT; the old path (every RTX 50 part off) runs
+[kv] cuda: K/V cache fp8 (--kv given)
+[InkTier] adaptive expert tier on: 2 classes, pool 9.36 GiB, slots 1914 x 4.48 MB (of 2560 experts) 174 x 8.46 MB (of 512 experts); a round every 4 tokens, 16 swaps
+[InkHybrid] host expert arena 15.80 GB not pinned (larger than min(16 GiB, 35% of the available RAM); available RAM 32.4 GB): pageable memory with a pinned bounce ring
+[InkHybrid] host expert arena 15.80 GB allocated as pageable RAM + pinned bounce ring (avail=32.4 GB)
+[InkCUDA] Loaded F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf (GGUF-NVFP4, fmt=gguf): trunk=3.29 GB (0.89s), experts=2088 GPU0 + 0 GPU-1 / 984 host (73.42s, ep2=0, p2p=0, hyb=1), sm120_tc=1
+[InkCUDA] prefill chunk 512 (auto: 1816 MiB free after the experts, 412 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Auto Host KV Offload (kv_fmt=1, 1.58 GiB free VRAM): global KV = 12544 VRAM + 21248 mapped host tokens (342.4 MiB host RAM, max_ctx=33792)
+[InkCUDA] memory: 1816 MiB free after load, runner+KV took 1278 MiB (max_batch=512), DSpark took 0 MiB, 538 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [31.1 31.0 30.9], copy lane [71.6 67.7 66.1]; best CPU 30.9 / copy 66.1 = 0.47 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 31.0 ms/token, copy into the card 67.7 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)

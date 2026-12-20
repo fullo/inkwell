@@ -1,0 +1,27 @@
+{
+ "exe": "component:strata-inkling",
+ "args": [
+  "--native",
+  "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-UD-Q4_K_XL.gguf",
+  "--max-context",
+  "33792",
+  "--kv",
+  "k8v4",
+  "--draft",
+  "off"
+ ],
+ "cwd": "F:\\Claude-Data\\F--GitHub-Inference\\strata-bench\\data\\terminal\\0.1.85",
+ "tokenizer": "F:\\Claude-Data\\F--GitHub-Inference\\strata-bench\\models\\packs\\inkling-2-mini-sq-20\\tokenizer",
+ "model_name": "inkling-2-mini-ud-q4_k_xl",
+ "arch": "inkling2_loop",
+ "log": "F:\\Claude-Data\\F--GitHub-Inference\\strata-bench\\raw\\engine-q4kxl-k8v4-32k.log",
+ "lib_dirs": [],
+ "port": 8090,
+ "drafting": "off",
+ "parallel": 1,
+ "gpu": 0,
+ "gpus_asked": true,
+ "host": "127.0.0.1",
+ "open_browser": false,
+ "conversation_cache_gb": 0
+}

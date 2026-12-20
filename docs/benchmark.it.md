@@ -262,6 +262,45 @@ Inkwell mette al primo posto lo stesso token in 124-128 posizioni su 128 (96,9-1
 log-probabilità di quel token è 0,017-0,043. Dove le due risposte greedy si separano, entrambi i motori mettono in
 cima gli stessi due token, a meno di 0,25 di distanza nella log-probabilità, in ordine inverso.
 
+## Inkwell e Strata
+
+[Strata](https://github.com/Niko1221/Strata) è un altro motore che fa girare Inkling-2-Mini, con un modo veloce scritto
+per questa scheda (la RTX 5060 Ti 16 GB). Inkwell 0.8.0 (il binario della release) e Strata (server 0.2.35, motore
+0.1.83) sono stati misurati il 2026-12-20 sullo stesso PC, con i programmi del desktop che usano la GPU chiusi, le stesse
+richieste e lo stesso riferimento di qualità ([dati](measurements/2026-12-20_strata/results.md)). Strata ha usato i suoi
+pacchetti: SQ-20, i pesi NVFP4 ufficiali disposti per i suoi kernel, e SQ-15, una ricompressione più piccola. I drafter
+e la cache su disco di Strata erano spenti. La KV `fp8` e `k8v8` di Strata è confrontata con la `q8` di Inkwell; Strata
+non ha la K a 4 bit, quindi la sua `k8v4` (K a 8 bit, V a 4) è confrontata con la `q4` di Inkwell.
+
+**Pesi ufficiali, contesto da 32K.** Lettura del prompt / generazione in token/s, mediana di 2 giri; "brevi" sono 6
+richieste da 1.946 a 4.752 token, "codice" sono 29.990 token di sorgenti. Qualità contro UD-Q8_K_XL sulle stesse 4.096
+posizioni del corpus di llama.cpp.
+
+| motore, KV | brevi | codice | stesso primo token | ΔNLL |
+|---|---|---|---|---|
+| Inkwell, `q8` | 1.368 / **69,0** | 1.380 / **60,5** | **97,83%** | **+0,0013** |
+| Strata SQ-20, `fp8` | **2.092** / 66,9 | **1.626** / 59,3 | 95,53% | +0,0051 |
+| Inkwell, `q4` | 1.425 / **69,7** | 1.415 / **63,9** | **97,36%** | **+0,0006** |
+| Strata SQ-20, `k8v4` | **2.037** / 64,7 | **1.622** / 57,8 | 94,04% | +0,0135 |
+| Strata SQ-15, `fp8` | 1.441 / 34,8 | 1.236 / 33,0 | 96,07% | +0,0055 |
+
+- Strata legge i prompt 1,2-1,5 volte più in fretta; Inkwell scrive il 2-11% più in fretta e resta più vicino al
+  riferimento, soprattutto a 4 bit.
+- **Lo stesso file UD-Q4_K_XL:** Inkwell 728 / 60,6 sulle richieste brevi e 701 / 53,2 sul codice; Strata 518 / 40,4 e
+  448 / 16,2.
+- **Contesto lungo (131.072), 8 bit:** *I promessi sposi* (99.206 token) Inkwell 819 / 48,2, Strata 381 / 36,6;
+  120.000 token di codice Inkwell 553 / 43,6, Strata 325 / 32,4. A 4 bit Inkwell 1.090 / 58,3 e 1.067 / 53,7, Strata
+  (`k8v4`) 375 / 38,3 e 321 / 34,8.
+- **Un contesto grande con una richiesta breve** (2.115 token): avviato con 262.144 token invece di 32K, Strata
+  (`fp8`) passa da 2.010 / 70,1 a 1.440 / 68,4, perché la sua memoria cresce con la conversazione; il modo preciso di
+  Inkwell (`q8`) sistema gli esperti per tutto il contesto all'avvio e passa da 1.243 / 69,4 a 485 / 57,9.
+- Su questo PC Strata non ottiene mai il suo modo veloce completo (COMPACT chiede 15.534 MiB liberi, Windows ne lascia
+  15.158): gira in COMPACT_HYBRID, con tutti gli esperti ancora sulla scheda e parte della KV nella memoria del PC. Con
+  la KV tenuta sulla scheda parte al massimo con 10.240 token.
+
+Cosa fa di diverso Strata, e cosa Inkwell potrebbe prenderne, è nella
+[storia](storia.md#cosa-abbiamo-imparato-da-strata).
+
 ## Contesto lungo
 
 ### Ripresa dopo un riavvio
@@ -426,6 +465,7 @@ Quale script dà quale numero:
 | limiti di gpu-check / pcheck, guasti | `scripts/check.sh`, `check_limits.sh`, `check_fault.sh` (stessa cartella) |
 | gli stessi token di llama.cpp | `scripts/llamacmp.sh`, `llama_side.py`, `compare.py` (stessa cartella) |
 | la chiave API, pi e Inkpen | `scripts/auth.sh`, `auth_pi.sh` (stessa cartella) |
+| Inkwell e Strata | `scripts/run_d.sh` (richieste e qualità), `run_e.sh` (128K), `run_f.sh` (contesto più grande), `make_ref.py` (il riferimento di qualità per Strata) in [measurements/2026-12-20_strata](measurements/2026-12-20_strata/results.md) |
 | il Mac | `run.sh` in [measurements/2026-12-13_v0.8-mac-m5/readme](measurements/2026-12-13_v0.8-mac-m5/readme/results.md) |
 | i grafici delle versioni | `python -I tools/plot_versions.py docs` |
 

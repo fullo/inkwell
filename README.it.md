@@ -23,7 +23,9 @@ l'output grezzo, i comandi esatti e lo stato della GPU durante la prova:
 [docs/measurements/2026-12-13_v0.8-cuda](docs/measurements/2026-12-13_v0.8-cuda/results.md). Come è cambiata la
 velocità da una versione all'altra: [benchmark.it.md](docs/benchmark.it.md#versione-per-versione). I numeri di llama.cpp vengono dalle due build pubbliche più
 recenti al 12/12/2026, misurate lo stesso giorno sullo stesso PC: la build ufficiale b13171 e la build b13146 di
-Unsloth ([dati](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). Ogni prova usa file
+Unsloth ([dati](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)). Il confronto
+con [Strata](#misurato-contro-strata) è stato misurato il 2026-12-20 con il binario della release 0.8.0
+([dati](docs/measurements/2026-12-20_strata/results.md)). Ogni prova usa file
 e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#riprodurre-le-misure). I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
@@ -185,9 +187,31 @@ prima di ogni casella si è cercato il `-ncmoe` più piccolo che lascia 400 MiB 
 Tutti i numeri di questa tabella sono stati misurati il 12/12/2026, sullo stesso PC con gli stessi file; i numeri
 della 0.8 del 13/12/2026 sono entro l'1% da questi ([dati della 0.8](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only-rawspeed)). Le richieste sono in [K/requests](docs/measurements/2026-12-09_v0.7-release/K/requests/).
 
+### Misurato contro Strata
+
+[Strata](https://github.com/Niko1221/Strata) è un altro motore per Inkling-2-Mini, con un modo veloce per questa
+scheda. Inkwell 0.8.0 (il binario della release) e Strata (server 0.2.35, motore 0.1.83, il suo pacchetto SQ-20 dei
+pesi NVFP4 ufficiali) sono stati misurati il 2026-12-20 sullo stesso PC, con le stesse richieste e lo stesso
+riferimento di qualità; i drafter di Strata erano spenti ([dati](docs/measurements/2026-12-20_strata/results.md),
+[dettagli](docs/benchmark.it.md#inkwell-e-strata)). Lettura del prompt / generazione in token/s; la memoria a 8 bit
+di Inkwell contro la FP8 di Strata, la memoria a 4 bit di Inkwell contro la `k8v4` di Strata (K a 8 bit, V a 4:
+Strata non ha la K a 4 bit).
+
+| una RTX 5060 Ti 16 GB, pesi ufficiali | Inkwell 0.8, 8 bit | Strata, FP8 | Inkwell 0.8, 4 bit | Strata, `k8v4` |
+|---|---|---|---|---|
+| sei richieste da 2-5K token, mediana | 1.368 / **69,0** | **2.092** / 66,9 | 1.425 / **69,7** | **2.037** / 64,7 |
+| 30K token di codice sorgente | 1.380 / **60,5** | **1.626** / 59,3 | 1.415 / **63,9** | **1.622** / 57,8 |
+| *I promessi sposi*, 99K token (contesto 128K) | **819 / 48,2** | 381 / 36,6 | **1.090 / 58,3** | 375 / 38,3 |
+| 120K token di codice sorgente (contesto 128K) | **553 / 43,6** | 325 / 32,4 | **1.067 / 53,7** | 321 / 34,8 |
+| stesso primo token / ΔNLL contro UD-Q8_K_XL | **97,83% / +0,0013** | 95,53% / +0,0051 | **97,36% / +0,0006** | 94,04% / +0,0135 |
+
+Fino a circa 30K token Strata legge i prompt da 1,2 a 1,5 volte più in fretta; Inkwell scrive più in fretta, resta
+più vicino al riferimento e con 100-120K token di testo legge da 1,7 a 3,3 volte più in fretta. Con lo stesso file UD-Q4_K_XL
+Inkwell è più veloce in ogni colonna (richieste brevi 728 / 60,6 contro 518 / 40,4).
+
 <a id="macchina"></a>
 > Inkwell è un progetto indipendente. Non è affiliato né approvato da Thinking Machines (che ha creato Inkling) né da
-> Unsloth (che pubblica le quantizzazioni GGUF che esegue). Tutte le misure sono state fatte su una sola macchina: AMD
+> Unsloth (che pubblica le quantizzazioni GGUF che esegue), e non ha legami con Strata. Tutte le misure sono state fatte su una sola macchina: AMD
 > Ryzen 5 3600, 48 GB di RAM, **NVIDIA RTX 5060 Ti 16 GB** (Blackwell, sm_120, driver 621.47), Windows 11, con
 > 0,4-0,7 GB di VRAM occupati dal desktop e nessun altro motore in esecuzione.
 

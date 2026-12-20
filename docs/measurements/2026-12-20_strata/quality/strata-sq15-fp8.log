@@ -1,0 +1,21 @@
+[kv] cuda: K/V cache fp8 (--kv given)
+[InkCUDA] expert codecs (gate_up/down code: count, mean MB): 3/3: 1022, 3.18; 4/4: 509, 4.17; 5/4: 1, 4.84; 5/5: 2, 5.17; 15/15: 1538, 4.48;
+[InkTier] adaptive expert tier on: 5 classes, pool 9.74 GiB, slots 1020 x 3.18 MB (of 1022 experts) 1405 x 4.48 MB (of 1538 experts) 219 x 4.17 MB (of 509 experts) 1 x 5.17 MB (of 2 experts) 0 x 4.84 MB (of 1 experts); a round every 4 tokens, 16 swaps
+[InkHybrid] host expert arena 12.28 GB not pinned (larger than min(16 GiB, 35% of the available RAM); available RAM 32.6 GB): pageable memory with a pinned bounce ring
+[InkHybrid] host expert arena 12.28 GB allocated as pageable RAM + pinned bounce ring (avail=32.6 GB)
+[InkCUDA] Loaded F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini\Inkling-2-Mini-SQ-15.strata (SQ-15): trunk=2.07 GB (4.18s), experts=2645 VRAM / 427 host (24.53s, hyb=1, promo=0, pf_buf=64MB), sm120_tc=1, screen=1
+[InkCUDA] prefill chunk 512 (auto: 2147 MiB free after the experts, 412 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Elastic expert pool (kv_fmt=1): K/V starts at 8192 tokens on the card and grows to 33792 with no host K/V; at most 0.66 GiB of the coldest experts leave the card for it (8.24 GiB may)
+[InkDFlash2] DFlash 2 drafter on: F:\Claude-Data\F--GitHub-Inference\strata-bench\models\models\inkling-2-mini/dflash2.safetensors, 1 slot(s), weights 331 MiB + scratch 15 MiB (GPU memory taken 430 MiB), codebooks on the host (mapped), mix Q8 + SF4 block weights, loaded in 0.42 s
+[InkCUDA] memory: 2147 MiB free after load, runner+KV took 1213 MiB (max_batch=512), DSpark took 430 MiB, 504 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [19.8 20.1 19.8], copy lane [34.8 33.8 33.9]; best CPU 19.8 / copy 33.8 = 0.59 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 19.8 ms/token, copy into the card 33.9 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)
+[InkElastic] VRAM guard on: driver + dxgi + adapter counters (LUID match) (low 192 MiB, target 352 MiB, high 512 MiB)
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 8192 -> 16384 tokens (max_ctx=33792)
+[InkElastic] 4 chunks (8.0 MiB) of the coldest experts went to the K/V: 2645 of 3072 experts stay on the card, 427 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 16384 -> 24576 tokens (max_ctx=33792)
+[InkElastic] 64 chunks (128.0 MiB) of the coldest experts went to the K/V: 2645 of 3072 experts stay on the card, 427 on the host
+[InkCUDA] Elastic global KV grown (virtual memory, no copy): 24576 -> 32768 tokens (max_ctx=33792)
+[InkElastic] VRAM pressure (headroom 188 MiB): 166 MiB of experts / idle chunks went back to the OS (166 MiB shed in all)
+[InkTier] 0 rounds, 0 swaps
+[kld-eval] n=4096 | Mean KLD=1.301680 | Top-1=96.07% | PPL=2.811 | refPPL=2.795 | dNLL=+0.00549

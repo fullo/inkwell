@@ -1,0 +1,14 @@
+vram_before=1906 env=STRATA_INK_SM120=0  args=--kv fp8 --draft off --vram-experts-gb 10 --ram-experts-gb 10
+[kv] cuda: K/V cache fp8 (--kv given)
+[InkTier] adaptive expert tier on: 2 classes, pool 9.36 GiB, slots 1914 x 4.48 MB (of 2560 experts) 174 x 8.46 MB (of 512 experts); a round every 4 tokens, 16 swaps
+[InkCUDA] Note: GGUF/HF host spill 14.71 GiB exceeds soft RAM cap 10.00 GiB (allocating pageable host arena)
+[InkHybrid] host expert arena 15.80 GB not pinned (larger than min(16 GiB, 35% of the available RAM); available RAM 20.7 GB): pageable memory with a pinned bounce ring
+[InkHybrid] host expert arena 15.80 GB allocated as pageable RAM + pinned bounce ring (avail=20.7 GB)
+[InkCUDA] Loaded F:\GitHub\Inference\models\Inkling-2-Mini-UD-Q4_K_XL.gguf (GGUF-NVFP4, fmt=gguf): trunk=3.29 GB (0.88s), experts=2088 GPU0 + 0 GPU-1 / 984 host (72.82s, ep2=0, p2p=0, hyb=1), sm120_tc=1
+[InkCUDA] prefill chunk 512 (auto: 1302 MiB free after the experts, 1980 MiB of K/V still to grow, 1 slot(s); --chunk N sets it)
+[InkCUDA] Auto Host KV Offload (kv_fmt=1, 1.05 GiB free VRAM): global KV = 0 VRAM + 42304 mapped host tokens (681.7 MiB host RAM, max_ctx=42304)
+[InkCUDA] memory: 1302 MiB free after load, runner+KV took 799 MiB (max_batch=256), DSpark took 0 MiB, 502 MiB free now
+[InkHybrid] cold experts: probe rounds (ms/token) CPU lane [35.8 35.9 33.4], copy lane [78.7 74.2 72.4]; best CPU 33.4 / copy 72.4 = 0.46 (the CPU lane is kept below 0.95)
+[InkHybrid] cold experts: launch probe (18 decode steps each, median of 3): CPU lane 35.8 ms/token, copy into the card 74.2 ms/token -> computed on the CPU where they are (the answer can differ from an all-resident run in rounding) (STRATA_INK_EXACT=1 or 0 forces a lane)
+[InkTier] 31 rounds, 464 swaps
+[bench] backend=cuda format=gguf parallel=1 gpus=1 kv=fp8 prompt=4096 gen=128 | prefill=359.5 ppts (11.39s) | decode=24.4 tps agg (24.4 tps/slot, 5.25s)
