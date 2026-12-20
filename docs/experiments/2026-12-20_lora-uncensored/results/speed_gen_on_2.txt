@@ -1,0 +1,14 @@
+A modern CPU is best understood not as a single “processor” that executes one instruction at a time, but as a tightly coupled system of control logic, arithmetic units, memory hierarchy, speculation mechanisms, and queues that continuously move work through a pipeline while trying to keep execution units busy. The central problem is simple: instructions are data-dependent, memory access is slow, branches are hard to predict, and the hardware must decide what to do next before it knows the full future. Modern CPUs solve this by combining several ideas: pipelining, caching, branch prediction, out-of-order execution, speculative execution, and memory-level parallelism.
+
+## 1. The basic execution model
+
+At the architectural level, a CPU executes a stream of instructions. Each instruction has an opcode, operands, and a destination. Conceptually, the CPU fetches an instruction, decodes it, reads operands, performs the operation, writes the result, and advances to the next instruction. In a simple single-cycle machine, every instruction would take one clock cycle, but that is impractical because different instructions require different amounts of time and different hardware.
+
+A modern CPU instead breaks execution into stages. A simplified pipeline might look like:
+
+1. Fetch: retrieve the next instruction from memory or a cache.
+2. Decode: interpret the instruction and determine what resources it needs.
+3. Rename/dispatch: assign physical registers, check dependencies, and place the instruction into a scheduling structure.
+4. Execute: perform the arithmetic, logic, load, store, or branch operation.
+5. Memory access: for loads and stores, interact with caches and memory.
+6. Writeback/retire: commit the result and make it

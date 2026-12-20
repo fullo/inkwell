@@ -1,0 +1,8 @@
+﻿models\Inkling-2-Mini-UD-IQ3_XXS.gguf
+  sha256 fd9ccedae17c1bb89744612fbb46730b5275f2a342133d0419776bd1ae311657 (22.9 s)
+  OK: the measured Inkling-2-Mini-UD-IQ3_XXS.gguf (unsloth/Inkling-2-Mini-GGUF 8078d14)
+  GGUF header valid (744 tensors)
+models\Inkling-2-Mini-official-NVFP4.gguf
+  sha256 aab292a22e996872266f601cd5ce4026b02618dade24f8a37174353be8b9be6d (30.9 s)
+  OK: the measured Inkling-2-Mini-official-NVFP4.gguf (built with tools/convert_official.py (docs/official-nvfp4.md))
+  GGUF header valid (752 tensors)

@@ -1,0 +1,1 @@
+﻿cmd: F:\claude\b-lora\release\inkwell.exe ppl --model models\Inkling-2-Mini-UD-IQ3_XXS.gguf --corpus F:\Claude-Data\F--GitHub-Inference\bench-corpus\llama.cpp --n 32768 --kv q8 --ref models\lora-uncensored\results\base_precise.bin

@@ -1,0 +1,11 @@
+﻿inkwell.exe : kernels compiled in 59.18s
+At line:2 char:14
++ ... t=Get-Date; & F:\claude\b-lora\release\inkwell.exe gpu-check $F $TOK  ...
++                 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (kernels compiled in 59.18s:String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+uploaded 10.61 GiB of weights in 4.98s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 1.72 GiB free of 15.90 GiB

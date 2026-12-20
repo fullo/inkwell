@@ -1,0 +1,1 @@
+﻿cmd: F:\claude\b-lora\release\inkwell.exe ppl --model models\Inkling-2-Mini-official-NVFP4.gguf --corpus F:\Claude-Data\F--GitHub-Inference\bench-corpus\llama.cpp --n 32768 --kv q8 --lora models\lora-uncensored\adapter_model.safetensors --ref models\lora-uncensored\results\base_precise.bin
