@@ -836,6 +836,7 @@ impl Engine {
         )?;
         }
         self.gemm(&l.wo, p.att, 1, p.ao, t, false)?;
+        self.lora_o(il, p.att, p.ao, t)?;
         if ip % c.block == 0 {
             let slot_p = *pool_next;
             *pool_next += 1;

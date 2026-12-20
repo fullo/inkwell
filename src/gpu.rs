@@ -30,6 +30,7 @@ const KERNELS12: &str = include_str!("kernels12.cu");
 const KERNELS13: &str = include_str!("kernels13.cu");
 const KERNELS14: &str = include_str!("kernels14.cu");
 const KERNELS15: &str = include_str!("kernels15.cu");
+const KERNELS16: &str = include_str!("kernels16.cu");
 
 #[path = "prefill.rs"]
 mod prefill;
@@ -593,6 +594,13 @@ pub struct Engine {
     /// per physical layer: bytes of the weights that are not experts; and of the output head + final norm
     pub layer_dense_bytes: Vec<usize>,
     pub head_bytes: usize,
+    /// LoRA on the attention output (lora.rs): per physical layer the device A and B, the rank, the on/off
+    /// number read by the kernel, and the adapter id (None: no adapter loaded)
+    lora_w: Vec<Option<(u64, u64)>>,
+    lora_rank: usize,
+    lora_on_d: u64,
+    lora_id: Option<String>,
+    lora_on: std::cell::Cell<bool>,
 }
 
 /// Device buffers of the console's telemetry: the experts and weights chosen at every visit of the last decoded
@@ -625,7 +633,7 @@ impl Engine {
 
         let t0 = std::time::Instant::now();
         let src = format!(
-            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
+            "{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}\n{}",
             tables_cuda(),
             KERNELS.trim_start_matches('\u{feff}'),
             KVQ,
@@ -641,7 +649,8 @@ impl Engine {
             KERNELS12,
             KERNELS13,
             KERNELS14,
-            KERNELS15
+            KERNELS15,
+            KERNELS16
         );
         let src = inject_pdl(&src);
         let ptx = cudarc::nvrtc::compile_ptx_with_opts(
@@ -655,6 +664,7 @@ impl Engine {
         let module = ctx.load_module(ptx)?;
         let mut funcs = HashMap::new();
         for name in [
+            "lora_add",
             "gemv_f32",
             "gemv_f16",
             "gemv_bf16",
@@ -1593,7 +1603,31 @@ impl Engine {
         let cold_bytes: usize = cold.iter().enumerate().map(|(il, l)| l.iter().filter(|&&c| c).count() * one_expert[il]).sum();
         let host_weight_bytes: usize =
             host_set.iter().map(|n| g.tensors[n].size).sum::<usize>() + cold_bytes + tok_embd.rows * tok_embd.row_bytes;
+        let mut lora_w = vec![None; cfg.n_phys];
+        let (mut lora_rank, mut lora_id) = (0, None);
+        let lora_on_d = alloc(4)?;
+        if let Some(lo) = crate::lora::get() {
+            lo.check(cfg.n_head * cfg.head_dim, cfg.n_embd, cfg.n_phys)?;
+            for (&il, ll) in &lo.layers {
+                let up = |v: &[f32]| -> Result<u64> {
+                    let ptr = alloc(4 * v.len())?;
+                    unsafe { result::memcpy_htod_async(ptr, v, stream.cu_stream()) }?;
+                    Ok(ptr)
+                };
+                lora_w[il] = Some((up(&ll.a)?, up(&ll.b)?));
+            }
+            lora_rank = lo.rank;
+            lora_id = Some(lo.id.clone());
+            let on = [if crate::lora::default_on() { 1.0f32 } else { 0.0 }];
+            unsafe { result::memcpy_htod_async(lora_on_d, &on, stream.cu_stream()) }?;
+            stream.synchronize()?;
+        }
         Ok(Engine {
+            lora_w,
+            lora_rank,
+            lora_on_d,
+            lora_id,
+            lora_on: std::cell::Cell::new(crate::lora::default_on()),
             vram_used: total - free,
             host_weight_bytes,
             n_vocab_pad: output.rows,
@@ -2091,6 +2125,49 @@ impl Engine {
         self.b.pool + (i * self.cfg.n_embd * 4) as u64
     }
 
+    /// y += B (A x) for `n` tokens when layer `il` has a LoRA (lora.rs); the kernel reads the on/off number.
+    pub(crate) fn lora_o(&self, il: usize, x: u64, y: u64, n: usize) -> Result<()> {
+        let Some((a, bm)) = self.lora_w.get(il).copied().flatten() else { return Ok(()) };
+        let c = &self.cfg;
+        self.launch(
+            "lora_add",
+            (n as u32, 1),
+            256,
+            0,
+            &[
+                A::P(x),
+                A::I((c.n_head * c.head_dim) as i32),
+                A::P(a),
+                A::P(bm),
+                A::I(self.lora_rank as i32),
+                A::I(c.n_embd as i32),
+                A::P(y),
+                A::P(self.lora_on_d),
+            ],
+        )
+    }
+
+    /// The loaded adapter's id, if there is one.
+    pub fn lora_id(&self) -> Option<&str> {
+        self.lora_id.as_deref()
+    }
+
+    pub fn lora_active(&self) -> bool {
+        self.lora_on.get()
+    }
+
+    /// Turn the adapter on or off for the next steps (no new graph: the kernel reads the number).
+    pub fn set_lora(&self, on: bool) -> Result<()> {
+        if on && self.lora_id.is_none() {
+            bail!("no LoRA loaded (serve --lora FILE)");
+        }
+        let v = [if on { 1.0f32 } else { 0.0 }];
+        unsafe { result::memcpy_htod_async(self.lora_on_d, &v, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
+        self.lora_on.set(on);
+        Ok(())
+    }
+
     fn copy(&self, src: u64, dst: u64, n: usize) -> Result<()> {
         self.launch(
             "copy_f32",
@@ -2285,6 +2362,7 @@ impl Engine {
             ],
         )?;
         self.mv(&l.wo, b.att, b.ao)?;
+        self.lora_o(il, b.att, b.ao, 1)?;
         if ip % c.block == 0 {
             let p = *pool_next;
             *pool_next += 1;
@@ -2730,6 +2808,7 @@ impl Engine {
         } else {
             self.mv(&l.wo, b.att, b.ao)?;
         }
+        self.lora_o(il, b.att, b.ao, 1)?;
         // the attention output into ffn_inp: a new block starts (cur joins the blocks) or the residual adds;
         // the convolution runs inside mix2 (INKWELL_CONV_SEP=1: its own kernel)
         let resid = if ip % c.block == 0 {

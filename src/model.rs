@@ -610,7 +610,11 @@ impl Model {
         attn.iter_mut()
             .zip(&gate)
             .for_each(|(a, g)| *a *= sigmoid(*g));
-        let o = l.wo.matvec(&attn);
+        let mut o = l.wo.matvec(&attn);
+        // the CPU reference follows the engines: the LoRA acts when the command turns it on (lora.rs)
+        if let Some(lo) = crate::lora::get().filter(|_| crate::lora::default_on()) {
+            lo.apply(il, &attn, &mut o);
+        }
         let attn_out = self.convolve(&o, &l.attn_post_conv, None, &mut st.slots[slot].hist_attn);
 
         let cur = if ip % c.block == 0 {
