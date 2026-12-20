@@ -1,7 +1,22 @@
 # Changelog
 
-## Unreleased
+## v0.8.1 (2026-12-20)
 
+In Inkwell 0.8.1, with experts in RAM, the VRAM the KV cache has not reached yet holds copies of the most used experts
+(an idea of Strata), and a LoRA on the attention output can be switched on per request, on CUDA and on the Mac.
+
+- **Elastic expert places (CUDA):** with a context reserved larger than the conversation, the large KV streams past
+  the conversation hold extra places of the GPU expert cache, filled at load with the most used experts in RAM. An
+  expert in one keeps its place in RAM: filling a place is a one-way copy, leaving one moves no bytes. Places leave
+  before the KV comes within 4,096 tokens of them and come back when a shorter conversation starts. Precise file,
+  prompt / generation in tokens/s, off → on: 262,144 tokens reserved with 8-bit KV, short request 483 / 57.8 →
+  1,389 / 70.2, *I promessi sposi* (99,206 tokens) 318 / 41.0 → 1,031 / 50.7; 131,072 reserved, 120,014 tokens of code
+  584 / 43.7 → 999 / 45.4; 32K, six short requests 1,348 / 69.0 → 1,429 / 69.7. Quality unchanged within the run-to-run
+  spread (32K, 5 runs each: top-1 97.24-97.43% off, 97.28-97.38% on); gpu-check gives the same digits on and off. The
+  default server (fast file, 204,800 tokens, mixed KV) keeps every fast weight on the card, so its speed is unchanged.
+  Not with an f16 KV. `INKWELL_NO_ELASTIC=1` turns it off, `INKWELL_ELASTIC_LOG=1` logs every change
+  ([docs/measurements/2026-12-20_elastic-experts](docs/measurements/2026-12-20_elastic-experts/results.md)).
+- `gpu-check` and `pcheck` take `INKWELL_CTX` (default 4,096), to check the expert cache with a larger context.
 - LoRA on Metal too (the same switch per request): on the M5 Pro gpu-check and pcheck pass with the adapter, ppl
   +1.15%, prompt reading unchanged, writing −11% with noisy runs (5-16%); partial refusals 6 → 0 of 16
   ([results-mac](docs/experiments/2026-12-20_lora-uncensored/results-mac/results.md)).
