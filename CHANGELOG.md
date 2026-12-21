@@ -11,9 +11,10 @@
 - **Prompt buffers lent to the experts (CUDA, being measured):** with experts in RAM, the chunk buffers and the
   staging buffers of prompt reading are idle while tokens are generated; they now hold extra places of the GPU expert
   cache while tokens are generated. They start empty at each answer and the expert cache fills them on its misses
-  (a one-way copy each, instead of a swap); they are given back (no bytes move) before the next prompt chunk of more
-  than 16 tokens. Chunks of up to 16 tokens (chat turns, verification of drafted tokens)
-  have small buffers of their own. `INKWELL_NO_LOAN=1` turns it off; `INKWELL_LOAN_FILL=1` fills all the places at
+  (a one-way copy each, instead of a swap); the places in the chunk buffers are given back (no bytes move) before a
+  prompt chunk of more than 256 tokens, those in the staging buffers before a chunk of 64 or more. Chunks of up to
+  256 tokens (chat turns, verification of drafted tokens) have small buffers of their own (`INKWELL_LOAN_SMALL`
+  changes the size; their VRAM is set aside before the experts are placed). `INKWELL_NO_LOAN=1` turns it off; `INKWELL_LOAN_FILL=1` fills all the places at
   once when generation starts (the first version, measured 1.3% slower on short turns).
 
 ## v0.8.1 (2026-12-20)

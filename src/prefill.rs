@@ -160,7 +160,7 @@ impl PBufs {
 
 /// Chunks smaller than this read the experts in RAM directly over PCIe (few tokens touch few experts); larger ones
 /// copy the cold experts of each layer to VRAM once (see StageRt).
-const STAGE_MIN_TOKENS: usize = 64;
+pub(crate) const STAGE_MIN_TOKENS: usize = 64;
 
 impl Engine {
     /// physical layer of the v-th layer visit of a token (prelude, then the loop n_passes times, then the rest)
