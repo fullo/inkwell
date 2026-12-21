@@ -1,0 +1,104 @@
+{
+ "config": "c1",
+ "branch": "regress/c1-20261221-c1",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-0.8.2/bin/inkwell-v0.8.2-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "4b08196ee7beb2d866b24d6cd01a1fc7ea6b19e1efd5fe3c3509f4ef1ab141e0"
+ },
+ "start": "2026-12-21T16:10:04Z",
+ "end": "2026-12-21T16:22:14Z",
+ "total_s": 730,
+ "pieces_ok": 5,
+ "pieces_of": 5,
+ "pieces": {
+  "a": true,
+  "b": true,
+  "c": true,
+  "d": true,
+  "e": true
+ },
+ "ci": {
+  "run": 50844376737,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/50844376737",
+  "jobs": [
+   "qmk-baseline:success",
+   "e2e:success",
+   "unit:success",
+   "export:success",
+   "qmk:success"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 6,
+  "read": 11495,
+  "cached": 0,
+  "generated": 18198
+ },
+ "inkwell_stop_reason": {
+  "stop": 6
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 0,
+ "interventions": 1,
+ "intervention_notes": [
+  "src/ui.mjs: fixed double-encoded '·' (mojibake Â·) in td-list text"
+ ],
+ "timed_out": false,
+ "steps": {
+  "a": {
+   "start": "2026-12-21T16:10:11Z",
+   "end": "2026-12-21T16:12:37Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 12,
+   "result": "Step (a) is done and committed locally on `regress/c1-20261221-c1` as `90da850` \"Tap dance: model, keycodes, writeKeymap and writeRules\" (`src/keycodes.mjs`, `src/model.mjs`, `src/keymap-write.mjs`). Nothing was pushed and no pull request was opened.\n\nInkling wrote `src/keymap-write.mjs` in one request, with no corrections needed and no manual edits from me (no interventions logged).\n\n**`node --test test/tap-dance.test.mjs`: 9 pass, 2 fail**\n- The 9 tests required for this step pass, including \"writeKeymap without tap dances is unchanged\" and \"writeKeymap refuses a key that uses an undefined tap dance\".\n- ✖ \"writeKeymap with tap dances: C for QMK, and the round trip\": every assertion before `parseKeymap(...)` holds. It fails at `assert.deepEqual(parsed.tapDances, m.tapDances)` because `parseKeymap` doesn't read tap dances yet (step b).\n- ✖ \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\": `scripts/export.mjs` still rejects `TD(LSFT_PAREN)` (step c).\n- Of the two export tests, only one fails; \"the CI fixture custom.json uses the Shift tap dances\" already passes.\n\n**`npm test`: 32 tests, 29 pass, 3 fail**\n- Two of the failures are the tap-dance tests above.\n- ✖ \"scripts/export.mjs applies custom.json to the default keymap\" (`test/export.test.mjs`) also fails with \"Invalid keycode: TD(LSFT_PAREN)\" because the CI fixture `custom.json` now uses tap dances. This is not a regression: with my change stashed it failed the same way, and the tap-dance test file failed to load at all. Step (c) should fix it."
+  },
+  "b": {
+   "start": "2026-12-21T16:12:37Z",
+   "end": "2026-12-21T16:13:49Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 8,
+   "result": "Step (b) is finished and committed locally on `regress/c1-20261221-c1` as `d9fb949` (\"Tap dance: parseKeymap reads the table back\"). Nothing was pushed and no pull request was opened.\n\n**What changed:** only `src/keymap-parse.mjs`. Inkling-2-Mini wrote it in one request with no corrections, and I made no manual edits, so the interventions log is unchanged.\n- `parseKeymap` now reads the `ap2_td_keys` table, one `{ name, tap, hold, doubleTap }` per row in row order. Items are split at commas outside parentheses, so `S(KC_0)` and `RALT(KC_RBRC)` stay whole.\n- If the table is missing, it returns `{ layers }` with no `tapDances` property, exactly as before.\n- The new C code before `keymaps` doesn't affect how layers and keys are read.\n- `src/model.mjs` needed no change because `fromKeymap` already copied `tapDances`.\n\n**Tests:**\n- `node --test test/tap-dance.test.mjs`: the round-trip test now passes. The only failure left is \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\" (`Invalid keycode: TD(LSFT_PAREN)` in `scripts/export.mjs`), which is step (c).\n- `npm test`: 32 tests, 30 pass, 2 fail. The two failures are the export tests, as expected:\n  - \"scripts/export.mjs applies custom.json to the default keymap\"\n  - \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\"\n\n`package-lock.json` is still untracked and was left out of the commit."
+  },
+  "c": {
+   "start": "2026-12-21T16:13:49Z",
+   "end": "2026-12-21T16:14:35Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 7,
+   "result": "This step is done: `scripts/export.mjs` now handles tap dances and writes `rules.mk`, and `npm test` passes all 32 tests with 0 failures. That includes \"scripts/export.mjs applies custom.json to the default keymap\" and the tap-dance export test.\n\nWhat the script does now:\n- **Reading custom.json:** it reads the optional `tapDances` array and validates each dance with `setTapDance` from `src/model.mjs`.\n- **Key checks:** the dance names go to `isValidKeycode` as its third argument, so `TD(name)` is accepted only when that dance exists.\n- **keymap.c:** `writeKeymap` gets `tapDances` only when the array is non-empty, so output without tap dances is unchanged.\n- **rules.mk:** it is written next to keymap.c with `writeRules`, and is an empty file when there are no tap dances.\n\nInkling wrote the code in one request; I made no edits of my own, so there are no interventions. It is committed locally on regress/c1-20261221-c1 as `2b3d01f` (\"Tap dance: export.mjs writes rules.mk\"), not pushed, and no pull request was opened. There is no CI run id because this isn't the last step."
+  },
+  "d": {
+   "start": "2026-12-21T16:14:35Z",
+   "end": "2026-12-21T16:18:40Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 15,
+   "result": "Step (d) is finished and committed locally as `08e184c` (\"Tap dance: page panel, rules.mk export\"). Nothing was pushed and no pull request was opened.\n\n**Test results**\n- `npm test`: 32 passed, 0 failed.\n- `npm run e2e`: 7 passed. That covers the 3 tests in `tap-dance.spec.mjs` and the 4 existing tests in `ui.spec.mjs`. Nothing was listening on port 4173 before either run. The first e2e run failed all 7 tests because Playwright's browser wasn't installed on this machine. I ran `npx playwright install chromium` and the second run passed.\n\n**What changed**\n- **`index.html`**: a new \"Tap dance\" panel with `#td-name`, `#td-tap`, `#td-hold`, `#td-double`, `#td-save` and `#td-list`. The export block now also has a readonly `textarea#rules-output` and a `#download-rules` link for `rules.mk`.\n- **`src/ui.mjs`**:\n  - **Saving a dance:** `#td-save` calls `setTapDance`. An invalid dance puts the error text in `#error` and leaves the model unchanged; a valid one clears `#error`.\n  - **List and datalist:** a new render step fills `#td-list` with one `[data-td]` item per dance. It also rebuilds the `TD(name)` options in `#keycode-list`, so there are no duplicates.\n  - **Loading JSON:** because that render step runs on every render, the list and datalist also show the dances after Load JSON.\n  - **Export:** it now also fills `rules-output` with `writeRules(model)` and shows the download link.\n- **`src/style.css`**: styles for the new panel and list. The `rules.mk` link uses the same style as the keymap.c link.\n\n**Interventions:** Inkling wrote all three files. I made one edit myself and logged it in the interventions file: Inkling's `ui.mjs` came back with the `·` separator in the dance list text garbled as `Â·`, and I replaced it with the correct character.\n\n`package-lock.json` is still untracked and is not in the commit."
+  },
+  "e": {
+   "start": "2026-12-21T16:18:40Z",
+   "end": "2026-12-21T16:22:13Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 7,
+   "result": "Sub-task (e) is finished. I pushed the branch and the first CI run passed every job, so no fixes were needed and Inkling wrote no code in this step. I made no commits, opened no pull request (as instructed), and left `package-lock.json` untracked.\n\n**CI run 50844376737 on `regress/c1-20261221-c1`: success**\n\n| Job | Result |\n|---|---|\n| unit | success |\n| e2e | success |\n| export | success |\n| qmk-baseline | success |\n| qmk | success (2m32s) |\n\nThe qmk job compiled the exported `keymap.c` and `rules.mk`. It shows as a single job, so the run list doesn't break out the c18 and c15 targets separately, but its Compile step passed.\n\nThe only warnings were GitHub notices that Node.js 20 is deprecated for the checkout, setup-node and artifact actions. They didn't affect any result."
+  }
+ },
+ "claude": {
+  "turns": 49,
+  "input": 96,
+  "cache_read": 1773399,
+  "cache_write": 83908,
+  "output": 12845,
+  "cost_usd": 1.2832278,
+  "models": [
+   "claude-opus-5-5"
+  ]
+ }
+}

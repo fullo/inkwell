@@ -1,0 +1,2 @@
+## Harness note (this run)
+Use the `inkwell` skill: Inkling-2-Mini writes the code through its `ask.py`, you coordinate (read the files, write precise requests, run the tests, send corrections). Python is installed only to run `ask.py`: the line above about Python applies to editing files. There is no `deliver` and no `ask_supervisor` tool here and nobody will answer questions. When the step is done, end with one final message that lists the test results (in the last step: the CI run id and the result of every job). If you are blocked, say so in that final message.
