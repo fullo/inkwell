@@ -1,0 +1,34 @@
+[2026-12-21 11:44:42] === turns
+[2026-12-21 11:44:43] turns_A start vram_before=1403
+[2026-12-21 11:45:54] turns_A end exit=0
+[2026-12-21 11:45:55] turns_B start vram_before=1403
+[2026-12-21 11:47:06] turns_B end exit=0
+[2026-12-21 11:47:06] turns_Bfill start vram_before=1403
+[2026-12-21 11:48:17] turns_Bfill end exit=0
+[2026-12-21 11:48:17] === turns_ns
+[2026-12-21 11:48:18] turns_ns_A start vram_before=1403
+[2026-12-21 11:49:30] turns_ns_A end exit=0
+[2026-12-21 11:49:31] turns_ns_B start vram_before=1403
+[2026-12-21 11:50:43] turns_ns_B end exit=0
+[2026-12-21 11:50:44] turns_ns_Bfill start vram_before=1403
+[2026-12-21 11:51:55] turns_ns_Bfill end exit=0
+[2026-12-21 11:51:56] === speed
+[2026-12-21 11:51:56] sp_A start vram_before=1403
+[2026-12-21 11:53:12] sp_A end exit=0
+[2026-12-21 11:53:12] sp_B start vram_before=1403
+[2026-12-21 11:53:55] sp_B end exit=0
+[2026-12-21 11:53:55] sp_A2 start vram_before=1403
+[2026-12-21 11:54:37] sp_A2 end exit=0
+[2026-12-21 11:54:37] sp_B2 start vram_before=1403
+[2026-12-21 11:55:19] sp_B2 end exit=0
+[2026-12-21 11:55:19] === pt
+[2026-12-21 11:55:20] pt_1024 start vram_before=1403
+[2026-12-21 11:55:59] pt_1024 end exit=0
+[2026-12-21 11:55:59] pt_1024b start vram_before=1403
+[2026-12-21 11:56:38] pt_1024b end exit=0
+[2026-12-21 11:56:39] turns_pt start vram_before=1403
+[2026-12-21 11:57:59] turns_pt end exit=0
+[2026-12-21 11:57:59] === resume
+[2026-12-21 11:57:59] resume_B_precise start vram_before=1403
+[2026-12-21 12:00:44] resume_B_precise end exit=0
+[2026-12-21 12:00:44] all.sh finished: turns turns_ns speed pt resume

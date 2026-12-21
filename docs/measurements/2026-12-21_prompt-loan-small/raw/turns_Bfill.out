@@ -1,0 +1,10 @@
+server up in 43.8 s
+1 2.93 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003571, "inkwell_stop_reason": "length", "prompt_tokens": 96, "prompt_tokens_details": {"cached_tokens": 0}, "total_tokens": 296} {"predicted_per_second": 73.1001071976522, "prompt_per_second": 494.05741564741595}
+    expert places lent by the prompt reading: retired 58 (now 82 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 58 (now 140 in use), 260 MB copied
+    elastic expert places: retired 32 (now 189 in use), 0 MB copied
+2 2.85 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0005352, "inkwell_stop_reason": "length", "prompt_tokens": 140, "prompt_tokens_details": {"cached_tokens": 96}, "total_tokens": 340} {"predicted_per_second": 75.11098963160389, "prompt_per_second": 238.68678868624622}
+3 2.86 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003943, "inkwell_stop_reason": "length", "prompt_tokens": 186, "prompt_tokens_details": {"cached_tokens": 140}, "total_tokens": 386} {"predicted_per_second": 74.87712850405306, "prompt_per_second": 249.75214813994373}
+4 2.83 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0005057, "inkwell_stop_reason": "length", "prompt_tokens": 235, "prompt_tokens_details": {"cached_tokens": 186}, "total_tokens": 435} {"predicted_per_second": 75.09234011198146, "prompt_per_second": 293.0955072645815}
+5 2.84 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0006481, "inkwell_stop_reason": "length", "prompt_tokens": 269, "prompt_tokens_details": {"cached_tokens": 235}, "total_tokens": 469} {"predicted_per_second": 74.68693570519125, "prompt_per_second": 213.57535189680038}
+6 2.86 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0008158, "inkwell_stop_reason": "length", "prompt_tokens": 309, "prompt_tokens_details": {"cached_tokens": 269}, "total_tokens": 509} {"predicted_per_second": 74.43809566062005, "prompt_per_second": 235.821942642208}

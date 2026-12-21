@@ -1,0 +1,193 @@
+warning: unused import: `path::PathBuf`
+ --> vendor\tiny_http\src\connection.rs:7:5
+  |
+7 |     path::PathBuf,
+  |     ^^^^^^^^^^^^^
+  |
+  = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused import: `SequentialWriter`
+ --> vendor\tiny_http\src\util\mod.rs:7:28
+  |
+7 | pub use self::sequential::{SequentialWriter, SequentialWriterBuilder};
+  |                            ^^^^^^^^^^^^^^^^
+
+warning: trait `MustBeShareDummy` is never used
+   --> vendor\tiny_http\src\lib.rs:164:7
+    |
+164 | trait MustBeShareDummy: Sync + Send {}
+    |       ^^^^^^^^^^^^^^^^
+    |
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: `tiny_http` (lib) generated 3 warnings (run `cargo fix --lib -p tiny_http` to apply 2 suggestions)
+   Compiling inkwell v0.8.1 (F:\Claude\wt-loan2)
+warning: unused import: `Map`
+  --> src\server.rs:13:18
+   |
+13 | use serde_json::{Map, Value, json};
+   |                  ^^^
+   |
+   = note: `#[warn(unused_imports)]` (part of `#[warn(unused)]`) on by default
+
+warning: unused variable: `td`
+    --> src\prefill.rs:1031:13
+     |
+1031 |         let td = (t * d * 4) as u64;
+     |             ^^ help: if this is intentional, prefix it with an underscore: `_td`
+     |
+     = note: `#[warn(unused_variables)]` (part of `#[warn(unused)]`) on by default
+
+warning: variable does not need to be mutable
+    --> src\gpu.rs:1540:17
+     |
+1540 |             let mut get = |kind: &str| -> Result<[GT; 4]> {
+     |                 ----^^^
+     |                 |
+     |                 help: remove this `mut`
+     |
+     = note: `#[warn(unused_mut)]` (part of `#[warn(unused)]`) on by default
+
+warning: value assigned to `cur` is never read
+    --> src\server.rs:1393:13
+     |
+1393 |             cur = None;
+     |             ^^^
+     |
+     = help: maybe it is overwritten before being read?
+     = note: `#[warn(unused_assignments)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `raw_type` is never read
+   --> src\gguf.rs:129:9
+    |
+124 | pub struct TensorInfo {
+    |            ---------- field in this struct
+...
+129 |     pub raw_type: u32,
+    |         ^^^^^^^^
+    |
+    = note: `TensorInfo` has derived impls for the traits `Clone` and `Debug`, but these are intentionally ignored during dead code analysis
+    = note: `#[warn(dead_code)]` (part of `#[warn(unused)]`) on by default
+
+warning: field `temp` is never read
+   --> src\gpu.rs:784:9
+    |
+754 | pub struct Engine {
+    |            ------ field in this struct
+...
+784 |     pub temp: f32,
+    |         ^^^^
+
+warning: field `ctlg` is never read
+  --> src\prefill.rs:15:5
+   |
+ 8 | pub struct PBufs {
+   |            ----- field in this struct
+...
+15 |     ctlg: u64,
+   |     ^^^^
+   |
+   = note: `PBufs` has a derived impl for the trait `Clone`, but this is intentionally ignored during dead code analysis
+
+warning: `inkwell` (bin "inkwell" test) generated 7 warnings (run `cargo fix --bin "inkwell" -p inkwell --tests` to apply 3 suggestions)
+    Finished `release` profile [optimized + debuginfo] target(s) in 1m 17s
+     Running unittests src\main.rs (F:\claude\b-loan2\release\deps\inkwell-406543ff5e5b5bfa.exe)
+
+running 94 tests
+test access::tests::a_key_given_with_a_newline_still_matches ... ok
+test access::tests::a_star_origin_needs_the_key ... ok
+test access::tests::bearer_in_other_cases_is_refused ... ok
+test access::tests::from_the_network_only_the_key_counts ... ok
+test access::tests::hostnames ... ok
+test access::tests::forwarding_headers ... ok
+test access::tests::key_from_the_network ... ok
+test access::tests::key_tricks ... ok
+test access::tests::listed_origins ... ok
+test access::tests::local_no_key_is_the_old_exemption ... ok
+test access::tests::local_without_key_and_dns_rebinding ... ok
+test access::tests::listen_addresses_that_need_a_key ... ok
+test access::tests::origin_spellings ... ok
+test access::tests::network_needs_a_key ... ok
+test access::tests::origins ... ok
+test access::tests::public_requests ... ok
+test access::tests::rebinding_host_spellings ... ok
+test access::tests::text_after_the_bracket_is_not_ignored ... ok
+test access::tests::the_key_holds_behind_a_proxy_on_the_same_machine ... ok
+test access::tests::the_own_page_behind_a_tls_proxy_needs_cors_origin ... ok
+test check::tests::confident_steps_must_agree ... ok
+test check::tests::fails_on_agreement ... ok
+test check::tests::fails_on_one_step_over_kl ... ok
+test check::tests::flags_parse ... ok
+test check::tests::mean_kl_limit ... ok
+test check::tests::nan_fails ... ok
+test check::tests::no_limits_always_pass_and_empty_fails ... ok
+test check::tests::passes_under_limits ... ok
+test experts::tests::empty_profile_means_none ... ok
+test experts::tests::layers_without_experts_are_skipped ... ok
+test experts::tests::prompt_reading_favours_layers_visited_once ... ok
+test gguf::tests::alignment_key_is_checked ... ok
+test gguf::tests::bad_version_alignment_offsets ... ok
+test experts::tests::least_used_first_across_layers ... ok
+test gguf::tests::duplicate_keys_and_tensors ... ok
+test gguf::tests::huge_counts_are_refused_before_allocating ... ok
+test gguf::tests::nesting_is_limited ... ok
+test gguf::tests::every_truncation_is_an_error ... ok
+test gguf::tests::sample_parses ... ok
+test gpu::kvdisk::tests::ring_runs_cover_the_window ... ok
+test kvfile::tests::xxh64_speed ... ignored
+test kvfile::tests::xxh64_reference_values ... ok
+test loopguard::tests::a_cycle_triggers_after_the_repeats ... ok
+test loopguard::tests::a_gap_splits_the_runs ... ok
+test loopguard::tests::answer_needs_twice_the_repeats ... ok
+test loopguard::tests::parse ... ok
+test lora::tests::names ... ok
+test modelhash::tests::verdicts ... ok
+test quant::tests::half_floats ... ok
+test quant::tests::q2_0_by_hand ... ok
+test loopguard::tests::varied_text_does_not_trigger ... ok
+test quant::tests::dequant_matches_the_gguf_py_reference ... ok
+test kvfile::tests::stale_tmp_files_are_removed ... ok
+test modelhash::tests::sha256_of_a_known_text ... ok
+test kvfile::tests::version_1_files_still_load ... ok
+test lora::tests::load_and_apply ... ok
+test kvfile::tests::client_checkpoints_are_flagged_and_readable ... ok
+test server::access_flow::content_length_shorter_than_the_body ... ok
+test server::access_flow::a_listed_origin_gets_its_own_name_back_also_on_the_preflight ... ok
+test kvfile::tests::write_read_load ... ok
+test server::access_flow::duplicate_host_headers_the_first_decides ... ok
+test server::access_flow::body_over_the_limit_is_refused ... ok
+test server::access_flow::public_requests_take_no_body ... ok
+test server::access_flow::cross_origin_simple_post_is_refused_and_gets_no_cors_header ... ok
+test gguf::tests::random_damage_never_panics ... ok
+test kvfile::tests::truncated_and_lying_headers ... ok
+test server::tests::anthropic_request_renders_like_openai ... ok
+test server::tests::cache_control_marks ... ok
+test server::tests::models_report_the_context_of_their_mode ... ok
+test server::tests::session_switch ... ok
+test server::access_flow::sessions_routes ... ok
+test server::tests::tool_json_errors_carry_the_raw_text ... ok
+test server::access_flow::the_pages_of_the_server_keep_working_without_key_on_loopback ... ok
+test server::tests::tool_json_known_shapes_are_repaired ... ok
+test server::access_flow::host_header_variants_through_the_socket ... ok
+test server::access_flow::key_headers_through_the_socket ... ok
+test sessions::tests::names ... ok
+test vram::tests::auto_respects_cap_min_and_margin ... ok
+test vram::tests::ladder_lists_every_chunk ... ok
+test vram::tests::mixed_ring_counts_once ... ok
+test vram::tests::largest_ctx_is_the_last_one_that_fits ... ok
+test vram::tests::precise_model_fits_the_m5_pro_24gb ... ok
+test vram::tests::reserve_matches_the_startup_lines_of_v06 ... ok
+test vram::tests::the_engine_picks_the_chunk_the_context_was_sized_for ... ok
+test sessions::tests::eviction_order ... ok
+test server::access_flow::requests_through_a_proxy_on_this_machine ... ok
+test sessions::tests::index_round_trip_and_missing_files ... ok
+test server::access_flow::a_header_of_8_mb_is_accepted ... ok
+test server::access_flow::public_requests_with_a_slow_body_do_not_hold_the_slots ... ok
+test server::access_flow::refused_requests_with_a_body_never_sent_do_not_block_the_server ... ok
+test server::access_flow::a_huge_content_length_does_not_kill_the_server ... ok
+test server::tests::stream_events_arrive_as_they_are_made ... ok
+test kvfile::tests::every_flipped_byte_is_caught ... ok
+test server::access_flow::half_open_requests_are_not_counted_by_the_cap ... ok
+
+test result: ok. 93 passed; 0 failed; 1 ignored; 0 measured; 0 filtered out; finished in 3.23s
+
