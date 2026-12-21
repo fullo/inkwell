@@ -20,10 +20,16 @@
   1,516 tokens/s, generation 61.6 → 62.2; six short turns 17.49 → 17.33 s; with 512-token chunks the quality checks
   give the same digits and resumed answers are identical to cold ones
   ([docs/measurements/2026-12-21_prompt-loan-small](docs/measurements/2026-12-21_prompt-loan-small/results.md)).
-- **Prompt reading gives the same bits at every run (CUDA, being measured):** the small dense matrices of prompt
-  reading (router, loop controller) split their sums over several blocks (split-K); the partial sums were added with
-  atomics, in an order that changed from run to run. Each split now writes its own partial sum and a small kernel
-  adds them in a fixed order. `INKWELL_NO_SPLITK=1` still turns the split off.
+- **Prompt reading gives the same bits at every run (CUDA):** the small dense matrices of prompt reading (router,
+  loop controller) split their sums over several blocks (split-K); the partial sums were added with atomics, in an
+  order that changed from run to run. Each split now writes its own partial sum and a small kernel adds them in a
+  fixed order, so with the default settings two runs of `pcheck`, `gpu-check` and a greedy conversation give the same
+  bytes (before, only with `INKWELL_NO_SPLITK=1`). The digits differ from those with the atomics (another order of the
+  sums) and stay within the checks: precise file, 8-bit KV, 65,536 tokens, pcheck max KL 0.0238, top-1 33/33
+  (0.8.1 code: 0.0139 and 0.0174 in two runs, 32/33). Speed, 32K, 8-bit KV: precise 1,315 / 61.5 → 1,311 / 61.0, fast
+  1,887 / 68.2 → 1,886 / 68.2; resumed answers identical to cold ones
+  ([docs/measurements/2026-12-21_splitk](docs/measurements/2026-12-21_splitk/results.md)). `INKWELL_NO_SPLITK=1` still
+  turns the split off.
 
 ## v0.8.1 (2026-12-20)
 
