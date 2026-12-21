@@ -37,11 +37,12 @@ Per le configurazioni con Claude Code si aggiunge in coda una nota (`footer.md`)
 | 4 | `c4-pi-inkpen/` | Inkling | pi 1.7.0 + Inkpen + supervisore a file, come il 9/12 |
 
 - Una sessione per passo, in tutte le configurazioni (come il 9/12 con pi).
-- **Skill della configurazione 1.** La skill originale è nel repo del Mac (`.claude/skills/inkwell/`) e su questo PC
-  non c'era: quella in `c1-claude-skill/plugin/` è **ricostruita** il 21/12. Claude legge, divide, manda le
-  richieste a Inkling con `ask.py --file ... --write ...`, prova e corregge le richieste. Se modifica lui il codice
-  lo scrive in `interventions.log`: sono gli interventi della configurazione 1 (dichiarati dal modello, non
-  osservati).
+- **Skill della configurazione 1.** È la skill `inkwell` del plugin nella radice del repo (`skills/inkwell/`), la
+  stessa che si installa in Claude Code. Il giro del 21/12 ha usato invece una skill **ricostruita** su quel PC,
+  che stava in `c1-claude-skill/plugin/` (si legge nel commit 1fb90fa). Claude legge, divide, manda le richieste a
+  Inkling con `ask.py --file ... --write ...`, prova e corregge le richieste. Le regole proprie del test sono in
+  `c1-claude-skill/footer.md`: se Claude modifica lui il codice lo scrive in `interventions.log`, e quelli sono gli
+  interventi della configurazione 1 (dichiarati dal modello, non osservati).
 - **Configurazione 4.** pi usa una cartella agente privata del giro (`PI_CODING_AGENT_DIR`), con le impostazioni di
   compattazione del 9/12 (reserveTokens 31.130, keepRecentTokens 8.000) e senza i pacchetti di `~/.pi/agent`:
   la configurazione dell'utente non si tocca. Inkpen è quello del 9/12 (`F:\claude\inkpen-sandbox3`, 7cb45ec),

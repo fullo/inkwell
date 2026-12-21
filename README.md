@@ -243,6 +243,7 @@ column (short requests 728 / 60.6 against 518 / 40.4).
 - [macOS (Apple Silicon)](#macos-apple-silicon)
 - [Troubleshooting](#troubleshooting)
 - [Connecting apps](#connecting-apps): web chat, OpenAI and Ollama clients, Claude Code, pi, Unsloth Studio
+- [Using Inkwell from Claude Code](#using-inkwell-from-claude-code): the `inkwell` skill, Claude hands tasks to Inkwell
 - [Models](#models)
 - [Modes: precise, fast and ultra-fast](#modes-precise-fast-and-ultra-fast)
 - [Long context: KV cache compression and the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)
@@ -548,6 +549,30 @@ load the models.
 Tool calls follow the model's chat template (`<|content_invoke_tool_json|>`) and are returned as OpenAI, Ollama or
 Anthropic tool calls; tool results go back the same way. The full list of endpoints is in
 [Reference](#http-endpoints).
+
+## Using Inkwell from Claude Code
+
+This is different from the section above: here Claude stays the model of Claude Code and sends tasks to Inkwell.
+The `inkwell` skill tells Claude how to hand tasks to a local Inkwell and check what comes back. It covers briefs,
+the prefix cache, sessions, and what to do when an answer is cut or loops. Its two scripts, `ask.py` and
+`status.py`, need only Python 3.9 or later and work on macOS, Linux and Windows.
+
+Install it from the marketplace:
+
+```bash
+claude plugin marketplace add fullo/claude-plugins-marketplace
+claude plugin install inkwell@fullo-plugins
+```
+
+Update it:
+
+```bash
+claude plugin update inkwell@fullo-plugins
+```
+
+Without the marketplace, you can load the plugin straight from a copy of this repo for one session:
+`claude --plugin-dir /path/to/inkwell`. The skill and its instructions are in
+[skills/inkwell/SKILL.md](skills/inkwell/SKILL.md).
 
 ## Models
 

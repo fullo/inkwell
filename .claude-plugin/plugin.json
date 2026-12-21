@@ -1,0 +1,19 @@
+{
+  "name": "inkwell",
+  "version": "0.8.2",
+  "description": "Claude coordinates Inkwell, the local inference engine for Inkling-2-Mini: send tasks with ask.py (prefix cache checkpoint, saved sessions, resume after a loop stop, files written from the answer), check the server with status.py, and the rules for briefs learned on real projects",
+  "author": {
+    "name": "Francesco Fullone — Daruma Consulting"
+  },
+  "repository": "https://github.com/fullo/inkwell",
+  "license": "MIT",
+  "keywords": [
+    "inkwell",
+    "inkling",
+    "local-llm",
+    "inference",
+    "delegation",
+    "coordinator",
+    "prefix-cache"
+  ]
+}

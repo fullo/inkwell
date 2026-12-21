@@ -1,0 +1,130 @@
+---
+name: inkwell
+description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti. Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
+---
+
+# Inkwell: guida per il coordinatore
+
+Inkwell è un server OpenAI-compatibile (`http://127.0.0.1:8085`) con cache di prefisso su disco. Il modello è solo testo.
+Due fatti governano quasi tutto:
+
+1. **La cache vale solo per il prefisso.** Inkwell riusa il KV di ogni prompt che *comincia* come uno precedente. Tutto
+   ciò che cambia l'inizio (system prompt, livello di ragionamento, modalità) fa rileggere tutto: ~930 token/s in lettura,
+   cioè minuti per un contesto grande.
+2. **Ogni token generato legge tutto il contesto.** Più è lungo il contesto, più è lenta la generazione. Il materiale va
+   tenuto *raggiungibile*, non *caricato*.
+
+## Dove sono gli script
+
+Gli script stanno nella cartella `scripts/` accanto a questo file. Quando carica la skill, Claude Code indica la sua
+cartella ("Base directory for this skill"): negli esempi `SKILL_DIR` sta per quella cartella, da scrivere per intero.
+Con il plugin installato la cartella è nella cache dei plugin di Claude Code; nel repo di Inkwell è `skills/inkwell/`.
+Gli script usano solo la libreria standard di Python 3.9+ e funzionano su macOS, Linux e Windows. Su Windows il
+comando di solito è `python` (o `py`) invece di `python3`.
+
+## Avviare e controllare
+
+```bash
+# dalla cartella di Inkwell; fast = pesi IQ3, contesto 200K. La LoRA è opzionale.
+nohup ./target/release/inkwell serve --mode fast [--lora models/lora-uncensored/adapter_model.safetensors] >> serve.log 2>&1 &
+python3 SKILL_DIR/scripts/status.py      # modalità, contesto, sessione in VRAM, attività, sessioni salvate
+```
+
+Gli script cercano il server su `http://127.0.0.1:8085`. Un altro indirizzo va in `INKWELL_URL` (o `--url`); se il
+server è partito con `--api-key`, la chiave va in `INKWELL_API_KEY`.
+
+- **Lavori lunghi vanno staccati dalla sessione di Claude.** I comandi in background di Claude muoiono quando la sessione
+  finisce. Server, coda di richieste e (su macOS) `caffeinate -i -s` vanno lanciati con `nohup … &` dentro uno script di coda. Lo
+  script deve saltare ciò che è già fatto (`[ -f out ] || …`), così si può rilanciare.
+- Inkwell serve **una richiesta alla volta**. Metti le richieste in coda: due richieste in parallelo si aspettano a
+  vicenda e si rubano la VRAM.
+- Il nome del modello sceglie la modalità: `…-fast`, `…-precise`, `…-ultra-fast`, oppure `inkling-2-mini` (automatica).
+  Con una LoRA caricata il server la applica a tutti. Leggi i nomi validi da `status.py` (`models`).
+
+## Mandare un compito: `scripts/ask.py`
+
+```bash
+python3 SKILL_DIR/scripts/ask.py BRIEF.md --context a.js b.js --files-to game --log log/inkwell.jsonl
+
+# un solo file da cambiare, brief da stdin: l'unico blocco di codice della risposta sostituisce src/a.mjs
+python3 SKILL_DIR/scripts/ask.py --file src/a.mjs --file test/a.test.mjs --write src/a.mjs <<'BRIEF'
+Cosa cambiare in src/a.mjs, con precisione: le funzioni, l'output esatto, le prove che devono passare.
+BRIEF
+```
+
+Una richiesta dura da pochi secondi a parecchi minuti. Lanciala con il timeout più lungo dello strumento Bash
+(600000 ms) o, per lavori più lunghi, staccata come sopra. Lo script aspetta la risposta fino a 2 ore (`--timeout`,
+`INKWELL_TIMEOUT`). `python3 SKILL_DIR/scripts/ask.py --help` elenca tutte le opzioni.
+
+Lo script fa le cose che contano:
+- mette `cache_control` sul system prompt (checkpoint stabile);
+- manda `X-Inkwell-Session` (nome della cartella + hash) così Inkwell salva e riprende il progetto da disco;
+- se il loop guard ferma la risposta, riprende una volta con un messaggio breve, **senza cambiare `reasoning_effort`**;
+- scrive i blocchi `FILE: percorso` sotto `--files-to`, oppure l'unico blocco della risposta nel file di `--write`;
+- legge e scrive in UTF-8 con a capo `\n` su ogni sistema, anche stdin, stdout e stderr (su Windows `·` diventava `Â·`);
+- registra tutto (prompt, risposta, ragionamento, usage) nel log di `--log` (o `INKWELL_LOG`);
+- esce con 2 se la risposta è troncata o in loop, così uno script di coda può riprovare.
+
+### Regole per i brief (imparate sul campo)
+
+| Problema visto | Regola |
+|---|---|
+| `finish=tool_calls` con risposta vuota: il modello voleva esplorare i file | Nel system prompt: "non hai strumenti né accesso ai file: tutto quello che ti serve è nel messaggio". |
+| `finish=length` a 24K token, tutto speso in ragionamento, nessun file | **Un file per richiesta** (al massimo 2 piccoli). `reasoning_effort: low` per il codice: con `medium` ha ragionato 67K caratteri senza scrivere niente. |
+| Richiesta grande (6 classi di nemici in un file) troncata dopo 22 min | Dividi per responsabilità: classe base + 4 piccoli in un file, 2 grandi + fabbrica in un altro. Il secondo riceve il primo come contesto. |
+| `inkwell_stop_reason: "loop"` dopo poche centinaia di token, su una correzione | Le correzioni di bug sono il caso peggiore (lo dice la model card). Dai l'osservazione misurata (valori, output della prova), non "controlla X". Se il loop torna, riprova con `--temperature 0.6–0.8`. |
+| f-string con backslash su Python 3.9, reintrodotta a ogni riscrittura | Metti i vincoli fissi dell'ambiente nel system prompt, non nel brief: valgono per tutte le richieste. |
+| API usata male (formato JSON dell'atlante letto sbagliato) | Allega i file da cui dipende con `--context` e mostra un esempio reale dei dati (prime righe del JSON). |
+| Le immagini non servono: il modello è solo testo | Descrivi le immagini in modo neutro e misurabile (colori, dimensioni, righe di fotogrammi). |
+
+Struttura di un brief: compito in parole semplici; decisioni già prese (chi le ha prese); interfacce esatte (nomi,
+firme, formati); criteri di accettazione numerati, ognuno verificabile. Il brief è un tetto: ciò che non chiedi non
+viene costruito (README, messaggi, casi limite compresi).
+
+## Il ciclo di verifica (dal protocollo di Inkpen)
+
+1. **Prima di scrivere il brief** chiediti cosa esiste già e deve restare, e quale documentazione serve al risultato.
+2. **Dopo ogni consegna**: prima le prove eseguibili (avvia, screenshot, console), poi ogni criterio da solo. Ciò che
+   fallisce diventa una correzione breve: numero del criterio, cosa si vede (misurato), cosa fare. Al massimo 2 giri per
+   parte, poi consegna con l'elenco di ciò che non regge.
+3. **Le scelte d'interfaccia** (codici d'uscita, formati, nomi, numerazioni) nessuno le ha decise finché una fonte non
+   lo dice esplicitamente: decidile tu nel brief e scrivile, o chiedi al proprietario se sono difficili da cambiare.
+4. **Se il proprietario ha detto che Inkwell fa il lavoro, non correggere tu il codice**: rimanda l'errore a Inkwell
+   con un brief di correzione e tieni nel log ogni scambio. Il codice infrastrutturale (script di prova, coda, server
+   statico) è tuo, e va detto.
+
+## Contesto e cache
+
+- **Stabile prima, nuovo dopo**: system prompt → contratto e documenti fissi → file allegati → richiesta. Se tieni lo
+  stesso contratto in testa a tutti i brief di un progetto, Inkwell riusa quel prefisso (guarda `cached` nel log).
+- **Non cambiare `reasoning_effort` né modalità a metà lavoro** su una conversazione lunga: rilettura completa (e cambio
+  di pesi per la modalità, 15-30 s).
+- **Cerca, poi leggi**: allega le parti che servono, non interi corpus. Un libro intero nel contesto rallenta ogni token.
+- **Domande laterali**: una richiesta che parte dalla conversazione e poi viene scartata non costa nulla, perché Inkwell
+  tiene lo stato prima dell'ultimo messaggio (`side_branches: true`).
+- **Checkpoint**: al massimo 4 `cache_control` per richiesta; la risposta li elenca in `usage.inkwell_checkpoints`.
+
+## Leggere la risposta
+
+| Campo | Significato |
+|---|---|
+| `finish_reason: stop` | risposta completa |
+| `finish_reason: length` + `usage.inkwell_stop_reason: "length"` | finiti i `max_tokens`: dividi il compito o abbassa il ragionamento |
+| `finish_reason: length` + `inkwell_stop_reason: "loop"` | loop guard (n-gram ripetuti). Riprendi con un messaggio breve, stesso effort; `inkwell_loop_guard: "30:20"` o `"off"` per richiesta |
+| `finish_reason: tool_calls` | il modello vuole strumenti: ridigli che non ne ha |
+| `usage.prompt_tokens_details.cached_tokens` | token riusati dalla cache: se è 0 su un prefisso noto, qualcosa ha cambiato l'inizio |
+| `usage.inkwell_queue_s` | secondi di attesa (un'altra richiesta, o il salvataggio di una sessione) |
+| `message.reasoning_content` | il ragionamento: leggilo quando la risposta è vuota per capire dove si è perso |
+
+## Sessioni (Inkwell 0.8)
+
+- `X-Inkwell-Session: nome` (1-64 caratteri `A-Za-z0-9._-`): una sessione in VRAM, le altre salvate su disco (~3 s/GB,
+  ripresa in ~1-5 s contro minuti di rilettura).
+- `GET /v1/inkwell/sessions` elenca le sessioni; `POST /v1/inkwell/sessions/{nome}/suspend` salva subito (prima di
+  chiudere); `POST …/pin` `{"pinned": true}` le protegge dallo sfratto; `DELETE` le cancella.
+- `--sessions-keep` (default 3) quante sessioni recenti restano su disco.
+
+## Altre fonti
+
+- `README.md` di Inkwell (github.com/fullo/inkwell): sezioni API, sessioni, checkpoint, chiave API (`--api-key`, `INKWELL_API_KEY`).
+- Inkpen (`github.com/fullo/inkpen`): compattazione in posizione, budget di velocità, `delegate`, sandbox per pi.

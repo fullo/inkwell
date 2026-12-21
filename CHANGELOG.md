@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- The `inkwell` skill for Claude Code is now a plugin at the root of the repo (`.claude-plugin/plugin.json`,
+  `skills/inkwell/`), installable from the `fullo-plugins` marketplace. `ask.py` also takes the brief from standard
+  input, writes a single file with `--write`, reads and writes UTF-8 on every system, and has a `--timeout`. The
+  regression test `tests/regress-codegen/c1-claude-skill` uses this skill instead of its own copy. README sections
+  "Using Inkwell from Claude Code" / "Usare Inkwell da Claude Code".
+
 ## v0.8.2 (2026-12-21)
 
 Ideas taken from the basalt engine (see `docs/measurements/2026-12-20_basalt`): smaller checkpoints, an optional
