@@ -5,6 +5,10 @@
 Ideas taken from the basalt engine (see `docs/measurements/2026-12-20_basalt`): smaller checkpoints, an optional
 loan of the prompt buffers to the experts, and prompt reading that gives the same bytes on every run.
 
+- **The version over HTTP:** `/health` and `/v1/inkwell/profile` carry `version`, and the console shows it next to the
+  model name. `docs/inkwell-profile.example.json` has the speeds of 0.8.1 for the rows with experts in RAM (precise,
+  and fast with 8-bit memory at 256K), from [docs/measurements/2026-12-21_v0.8.1-readme](docs/measurements/2026-12-21_v0.8.1-readme/results.md).
+
 - **Smaller checkpoints, independent of the prompt chunk (CUDA):** a checkpoint (in RAM and in the disk cache) keeps
   only the last 1,024 positions (the window) of each sliding-window ring, not the whole ring of window + prompt chunk
   positions. By the sizes in the code, a checkpoint is about a third smaller with 512-token chunks and half with

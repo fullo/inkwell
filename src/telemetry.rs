@@ -426,7 +426,7 @@ pub fn snapshot(since: u64) -> Value {
         "tracing_note": "the routing is recorded from the next request after the console opens",
         "config": {"mode": if c.token_mode { "token" } else { "cumulative" }, "delay_ms": c.delay_ms},
         "model": {
-            "name": st.model, "mode": st.mode, "max_ctx": st.max_ctx, "n_expert": st.n_expert, "k": k,
+            "name": st.model, "version": env!("CARGO_PKG_VERSION"), "mode": st.mode, "max_ctx": st.max_ctx, "n_expert": st.n_expert, "k": k,
             "visits": st.visits.iter().map(|&(slot, layer, pass, swa)| json!({"slot": slot, "layer": layer, "pass": pass, "attn": if swa { "window" } else { "global" }})).collect::<Vec<_>>(),
             "expert_bytes": st.expert_bytes,
             "host_expert_bytes": st.host_expert_bytes,

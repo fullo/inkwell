@@ -2427,9 +2427,10 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 boxed(json_response(200, &crate::telemetry::snapshot(since)))
             }
             (Post, "/v1/inkwell/console") | (Post, "/api/inkwell/console") => boxed(json_response(200, &crate::telemetry::configure(&parse()?))),
-            (Get, "/health") => boxed(json_response(200, &json!({"status": "ok"}))),
+            (Get, "/health") => boxed(json_response(200, &json!({"status": "ok", "version": env!("CARGO_PKG_VERSION")}))),
             (Get, "/v1/inkwell/profile") | (Get, "/api/inkwell/profile") => {
                 let mut v = ctx.status.lock().unwrap().clone();
+                v["version"] = json!(env!("CARGO_PKG_VERSION"));
                 v["measured"] = ctx.profile.clone();
                 v["hints"] = harness_hints();
                 v["side_branches"] = json!(true);
@@ -3235,6 +3236,7 @@ mod access_flow {
         std::thread::sleep(Duration::from_millis(300));
         let r = get(p, "/health", "Host: 127.0.0.1\r\n");
         assert_eq!(status(&r), 200, "answer of the server to an honest client: {r:?}");
+        assert!(r.contains(concat!("\"version\":\"", env!("CARGO_PKG_VERSION"), "\"")), "the version is in /health: {r:?}");
     }
 
     /// The same with the preflight, which needs no key: a body it never sends.

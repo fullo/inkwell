@@ -917,7 +917,7 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 
 ## Per chi scrive harness
 
-`GET /v1/inkwell/profile` restituisce la modalità attuale, i contesti di ogni modalità, il formato della KV, i file
+`GET /v1/inkwell/profile` restituisce la versione di Inkwell (`version`, anche in `/health` e nella console), la modalità attuale, i contesti di ogni modalità, il formato della KV, i file
 della cache su disco, le velocità e i costi misurati di ogni modalità su questa macchina (da `--profile`) e le regole
 qui sotto. `vram` contiene il piano fatto all'avvio: la VRAM libera e, per ogni modalità, il contesto, se con quel
 contesto tutti i pesi restano in VRAM, e il contesto più grande che lo permette per ogni blocco di lettura del prompt
