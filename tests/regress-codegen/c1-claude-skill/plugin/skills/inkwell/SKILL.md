@@ -13,11 +13,12 @@ split the work into small requests, send them with `ask.py`, check the result wi
 ## How to ask
 
 ```bash
-python "${CLAUDE_PLUGIN_ROOT}/skills/inkwell/ask.py" --file src/a.mjs --file test/a.test.mjs --write src/a.mjs <<'EOF'
+python "$RG_ASK" --file src/a.mjs --file test/a.test.mjs --write src/a.mjs <<'EOF'
 What to change in src/a.mjs, precisely: the functions, the exact output, the tests that must pass.
 EOF
 ```
 
+- `$RG_ASK` is the absolute path of this skill's ask.py (set by the run script).
 - `--file` puts a file in the request (send the file to change and the tests or code it must match).
 - `--write PATH` writes Inkling's answer (one code block = the whole file) to PATH. Without it the answer is printed.
 - One request per file. Long files: say exactly which part changes and that the rest must stay identical.
