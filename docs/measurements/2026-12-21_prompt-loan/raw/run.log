@@ -1,0 +1,59 @@
+[2026-12-21 09:58:43] check A precise q8 ctx65536 gpu-check vram_before=1364
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:01:33] check B precise q8 ctx65536 gpu-check vram_before=1370
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:03:41] check A precise q8 ctx65536 pcheck vram_before=1370
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:05:45] check B precise q8 ctx65536 pcheck vram_before=1435
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:07:49] check A precise q8 ctx65536 pcheck-nosplitk vram_before=1435
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:09:52] check B precise q8 ctx65536 pcheck-nosplitk vram_before=1459
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:12:06] === speed
+[2026-12-21 10:12:06] sp_A start vram_before=1448
+[2026-12-21 10:13:23] sp_A end exit=0
+[2026-12-21 10:13:24] sp_B start vram_before=1421
+[2026-12-21 10:14:06] sp_B end exit=0
+[2026-12-21 10:14:07] sp_Bnl start vram_before=1421
+[2026-12-21 10:14:48] sp_Bnl end exit=0
+[2026-12-21 10:14:48] all.sh finished: speed
+[2026-12-21 10:15:07] === speed2
+[2026-12-21 10:15:08] sp_A2 start vram_before=1427
+[2026-12-21 10:15:49] sp_A2 end exit=0
+[2026-12-21 10:15:50] sp_B2 start vram_before=1427
+[2026-12-21 10:16:32] sp_B2 end exit=0
+[2026-12-21 10:16:32] === turns
+[2026-12-21 10:16:32] turns_A start vram_before=1427
+[2026-12-21 10:17:45] turns_A end exit=0
+[2026-12-21 10:17:46] turns_B start vram_before=1427
+[2026-12-21 10:18:59] turns_B end exit=0
+[2026-12-21 10:18:59] === resume
+[2026-12-21 10:19:00] resume_B_precise start vram_before=1425
+[2026-12-21 10:21:45] resume_B_precise end exit=0
+[2026-12-21 10:21:45] all.sh finished: speed2 turns resume
+[2026-12-21 10:22:08] === pt
+[2026-12-21 10:22:09] pt_1024 start vram_before=1425
+[2026-12-21 10:22:47] pt_1024 end exit=0
+[2026-12-21 10:22:47] pt_2048 start vram_before=1425
+[2026-12-21 10:23:25] pt_2048 end exit=0
+[2026-12-21 10:23:25] === fast
+[2026-12-21 10:23:26] fast_A start vram_before=1425
+[2026-12-21 10:24:17] fast_A end exit=0
+[2026-12-21 10:24:18] fast_B start vram_before=1425
+[2026-12-21 10:24:46] fast_B end exit=0
+[2026-12-21 10:24:46] === ctxauto
+[2026-12-21 10:24:47] ctxauto_A_fast start vram_before=1425
+[2026-12-21 10:25:33] ctxauto_A_fast end exit=0
+[2026-12-21 10:25:34] ctxauto_B_fast start vram_before=1425
+[2026-12-21 10:25:48] ctxauto_B_fast end exit=0
+[2026-12-21 10:25:49] ctxauto_A_precise start vram_before=1425
+[2026-12-21 10:26:11] ctxauto_A_precise end exit=0
+[2026-12-21 10:26:12] ctxauto_B_precise start vram_before=1425
+[2026-12-21 10:26:32] ctxauto_B_precise end exit=0
+[2026-12-21 10:26:32] === turns_ns
+[2026-12-21 10:26:33] turns_ns_A start vram_before=1425
+[2026-12-21 10:27:49] turns_ns_A end exit=0
+[2026-12-21 10:27:50] turns_ns_B start vram_before=1443
+[2026-12-21 10:29:07] turns_ns_B end exit=0
+[2026-12-21 10:29:07] all.sh finished: pt fast ctxauto turns_ns

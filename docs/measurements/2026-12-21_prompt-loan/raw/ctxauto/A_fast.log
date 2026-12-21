@@ -1,0 +1,8 @@
+fast context: 262144 tokens, the largest that keeps every weight in VRAM (14.82 GiB free)
+kernels compiled in 33.13s
+uploaded 10.61 GiB of weights in 4.52s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 512 tokens
+VRAM: 0.70 GiB free of 15.90 GiB
+Fast mode ready in 37.8s (context 262144)
+inkwell listening on http://127.0.0.1:8098  (GUI: /  OpenAI: /v1  Ollama: /api)

@@ -1,0 +1,16 @@
+{
+ "server_start_s": {
+  "s1": 45.23597836494446,
+  "s2": 11.07491421699524,
+  "s3": 10.552149772644043,
+  "s4": 10.562452554702759
+ },
+ "cache1_files": [
+  "c09a7f06fb9d8adb-15013.inkv",
+  "sessions.json"
+ ],
+ "cache2_files": [
+  "38c3eebfd5f12454-15141.inkv",
+  "sessions.json"
+ ]
+}
