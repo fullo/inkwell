@@ -1,0 +1,12 @@
+kernels compiled in 742.68ms
+weights in RAM (PCIe): 124 least used experts (0 in the looped layers; profile: built-in, prefill weight 4), 0.39 GiB (free VRAM 14.81 GiB, KV+buffers 4.41 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 93 MB of staging buffers
+uploaded 10.22 GiB of weights in 6.59s
+KV cache of the global-attention layers: Q4
+expert cache on the GPU: 2948 places in VRAM, 124 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 124 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+prefill chunk: 512 tokens
+VRAM: 0.48 GiB free of 15.90 GiB
+Fast mode ready in 7.5s (context 327680)
+inkwell listening on http://127.0.0.1:8095  (GUI: /  OpenAI: /v1  Ollama: /api)
+expert cache: 0 experts brought from RAM in 64 tokens (0.00% of the picks, 0.0 MB/token)

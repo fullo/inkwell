@@ -1,0 +1,76 @@
+[2026-12-20 23:34:32] == stage versions
+inkwell 0.8.1
+[2026-12-20 23:34:33] == stage A
+[2026-12-20 23:34:34] matrix ink_1.json vram_before=759
+{"ctx":32768,"decode_tok_s":59.82694215664815,"expert_cache":[381,49152,1706489856],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_1","prefill_tok_s":1316.7306912633203,"vram_gib":15.424331665039062}
+[2026-12-20 23:35:53] matrix ink_2.json vram_before=759
+{"ctx":32768,"decode_tok_s":59.92231352936762,"expert_cache":[375,49152,1679616000],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_2","prefill_tok_s":1317.0565381246067,"vram_gib":15.424331665039062}
+[2026-12-20 23:36:35] matrix ink_3.json vram_before=759
+{"ctx":32768,"decode_tok_s":60.239206122562315,"expert_cache":[352,49152,1576599552],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"ink_3","prefill_tok_s":1317.3434977190516,"vram_gib":15.424331665039062}
+[2026-12-20 23:37:17] == stage B
+[2026-12-20 23:37:17] B ink round 1
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1434.4, "gen_tok_s": 70.1, "seconds": 10.63}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1481.8, "gen_tok_s": 69.9, "seconds": 10.25}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1465.8, "gen_tok_s": 69.7, "seconds": 8.68}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1421.2, "gen_tok_s": 70.2, "seconds": 8.79}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1223.4, "gen_tok_s": 69.0, "seconds": 10.58}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1392.0, "gen_tok_s": 68.9, "seconds": 10.56}
+[2026-12-20 23:38:39] B ink round 2
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1434.5, "gen_tok_s": 70.1, "seconds": 10.63}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1451.9, "gen_tok_s": 70.1, "seconds": 10.3}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1470.5, "gen_tok_s": 70.2, "seconds": 8.65}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1374.6, "gen_tok_s": 70.5, "seconds": 8.8}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1216.7, "gen_tok_s": 69.3, "seconds": 10.57}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1392.0, "gen_tok_s": 69.1, "seconds": 10.54}
+[2026-12-20 23:39:59] B ink round 3
+{"label": "inkwell", "run": 1, "id": "a-python-review", "prompt_tokens": 4752, "completion_tokens": 512, "prompt_tok_s": 1435.2, "gen_tok_s": 69.7, "seconds": 10.67}
+{"label": "inkwell", "run": 1, "id": "b-c-function", "prompt_tokens": 4323, "completion_tokens": 512, "prompt_tok_s": 1482.4, "gen_tok_s": 70.1, "seconds": 10.22}
+{"label": "inkwell", "run": 1, "id": "d-translation", "prompt_tokens": 1946, "completion_tokens": 512, "prompt_tok_s": 1456.0, "gen_tok_s": 70.1, "seconds": 8.65}
+{"label": "inkwell", "run": 1, "id": "e-table-reasoning", "prompt_tokens": 2115, "completion_tokens": 512, "prompt_tok_s": 1381.3, "gen_tok_s": 70.5, "seconds": 8.8}
+{"label": "inkwell", "run": 1, "id": "f-tools-multiturn", "prompt_tokens": 3854, "completion_tokens": 512, "prompt_tok_s": 1215.0, "gen_tok_s": 69.2, "seconds": 10.58}
+{"label": "inkwell", "run": 1, "id": "public-c", "prompt_tokens": 4348, "completion_tokens": 512, "prompt_tok_s": 1422.5, "gen_tok_s": 69.2, "seconds": 10.47}
+[2026-12-20 23:41:21] == stage C256q8
+[2026-12-20 23:41:22] matrix ink_q8_262144_1.json vram_before=759
+{"ctx":262144,"decode_tok_s":37.81761850756432,"expert_cache":[603,49152,1985969664],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_1","prefill_tok_s":891.6639304332989,"vram_gib":15.428653717041016}
+[2026-12-20 23:47:06] matrix ink_q8_262144_2.json vram_before=759
+{"ctx":262144,"decode_tok_s":37.72849911786053,"expert_cache":[623,49152,2052490752],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_2","prefill_tok_s":891.2599876373579,"vram_gib":15.424331665039062}
+[2026-12-20 23:52:18] matrix ink_q8_262144_3.json vram_before=759
+{"ctx":262144,"decode_tok_s":37.77689690711396,"expert_cache":[609,49152,2006456832],"host_weights_gib":2.172473430633545,"kv":"q8","label":"ink_q8_262144_3","prefill_tok_s":890.8817210825649,"vram_gib":15.424331665039062}
+[2026-12-20 23:57:29] == stage modes
+[2026-12-20 23:57:30] matrix nvfp4_q8_32768_1.json vram_before=759
+{"ctx":32768,"decode_tok_s":59.74614609351691,"expert_cache":[386,49152,1728884736],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_1","prefill_tok_s":1316.1256227447523,"vram_gib":15.424331665039062}
+[2026-12-20 23:58:12] matrix nvfp4_q8_32768_2.json vram_before=759
+{"ctx":32768,"decode_tok_s":60.08194238160501,"expert_cache":[362,49152,1621389312],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_2","prefill_tok_s":1314.80387022759,"vram_gib":15.424331665039062}
+[2026-12-20 23:58:55] matrix nvfp4_q8_32768_3.json vram_before=759
+{"ctx":32768,"decode_tok_s":59.77570753539574,"expert_cache":[385,49152,1724405760],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"nvfp4_q8_32768_3","prefill_tok_s":1315.6087125143108,"vram_gib":15.424331665039062}
+[2026-12-20 23:59:37] matrix nvfp4_mix_32768_1.json vram_before=759
+{"ctx":32768,"decode_tok_s":62.37587566226855,"expert_cache":[329,49152,1473583104],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_1","prefill_tok_s":1326.9958321242875,"vram_gib":15.424331665039062}
+[2026-12-21 00:00:19] matrix nvfp4_mix_32768_2.json vram_before=759
+{"ctx":32768,"decode_tok_s":62.06411475189337,"expert_cache":[350,49152,1567641600],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_2","prefill_tok_s":1328.172166327477,"vram_gib":15.424331665039062}
+[2026-12-21 00:01:02] matrix nvfp4_mix_32768_3.json vram_before=759
+{"ctx":32768,"decode_tok_s":62.29471943237051,"expert_cache":[334,49152,1495977984],"host_weights_gib":1.9683465957641602,"kv":"mix","label":"nvfp4_mix_32768_3","prefill_tok_s":1326.6374632605875,"vram_gib":15.424331665039062}
+[2026-12-21 00:01:43] matrix nvfp4_q8_131072_1.json vram_before=759
+{"ctx":131072,"decode_tok_s":42.4274789257243,"expert_cache":[1049,49152,4698445824],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_1","prefill_tok_s":914.7350951290476,"vram_gib":15.424331665039062}
+[2026-12-21 00:04:27] matrix nvfp4_q8_131072_2.json vram_before=759
+{"ctx":131072,"decode_tok_s":42.304914522259196,"expert_cache":[1037,49152,4644698112],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_2","prefill_tok_s":914.4722389382395,"vram_gib":15.424331665039062}
+[2026-12-21 00:07:11] matrix nvfp4_q8_131072_3.json vram_before=759
+{"ctx":131072,"decode_tok_s":42.60784086131218,"expert_cache":[1023,49152,4581992448],"host_weights_gib":3.6869516372680664,"kv":"q8","label":"nvfp4_q8_131072_3","prefill_tok_s":914.3910376417855,"vram_gib":15.424331665039062}
+[2026-12-21 00:09:56] matrix nvfp4_mix_131072_1.json vram_before=759
+{"ctx":131072,"decode_tok_s":49.2622155766125,"expert_cache":[708,49152,3171115008],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_1","prefill_tok_s":1019.2103824480819,"vram_gib":15.424331665039062}
+[2026-12-21 00:12:24] matrix nvfp4_mix_131072_2.json vram_before=759
+{"ctx":131072,"decode_tok_s":49.32188952467031,"expert_cache":[703,49152,3148720128],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_2","prefill_tok_s":1018.5998507150341,"vram_gib":15.424331665039062}
+[2026-12-21 00:14:54] matrix nvfp4_mix_131072_3.json vram_before=759
+{"ctx":131072,"decode_tok_s":49.410557144563896,"expert_cache":[693,49152,3103930368],"host_weights_gib":2.8109636306762695,"kv":"mix","label":"nvfp4_mix_131072_3","prefill_tok_s":1018.764073980419,"vram_gib":15.424331665039062}
+[2026-12-21 00:17:22] == stage publong
+{"id": "public-long", "label": "copy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1046.6111138619915, "gen_tok_s": 50.68063348376606, "total_s": 105.07, "finish": "length"}
+{"id": "public-long", "label": "copy", "run": 1, "prompt_tokens": 99206, "completion_tokens": 512, "cached": 0, "prompt_tok_s": 1046.1147669158104, "gen_tok_s": 50.68113615743604, "total_s": 105.12, "finish": "length"}
+[2026-12-21 00:21:36] == stage maxctx
+[2026-12-21 00:22:49] == stage s393k
+[2026-12-21 00:22:50] matrix ink_q4_393216_1.json vram_before=759
+{"ctx":393216,"decode_tok_s":41.38587187858782,"expert_cache":[360,49152,1179297792],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_1","prefill_tok_s":774.2662721345346,"vram_gib":15.424331665039062}
+[2026-12-21 00:31:35] matrix ink_q4_393216_2.json vram_before=759
+{"ctx":393216,"decode_tok_s":41.37178362259806,"expert_cache":[363,49152,1189873152],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_2","prefill_tok_s":773.7953592344749,"vram_gib":15.424331665039062}
+[2026-12-21 00:40:21] matrix ink_q4_393216_3.json vram_before=759
+{"ctx":393216,"decode_tok_s":41.396576910587044,"expert_cache":[357,49152,1171044864],"host_weights_gib":1.2855935096740723,"kv":"q4","label":"ink_q4_393216_3","prefill_tok_s":774.0880088185447,"vram_gib":15.424331665039062}
+[2026-12-21 00:49:06] == stage console
+[2026-12-21 00:51:05] == done

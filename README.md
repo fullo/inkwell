@@ -27,10 +27,10 @@ from one version to the next: [benchmark.md](docs/benchmark.md#version-by-versio
 [Strata](#measured-against-strata) was measured on 2026-12-20 with the 0.8.0 release binary
 ([data](docs/measurements/2026-12-20_strata/results.md)). Every test uses public files and texts, so anyone can repeat it:
 [how](docs/benchmark.md#reproducing). **0.8.1** adds the
-[elastic expert places](#which-experts-go-to-system-memory): with experts in RAM and a conversation shorter than the
-reserved context, prompt reading is faster than in the numbers of this README, measured before it (by about 6% with
-32K reserved, 2.9 times for a short request with 262,144 reserved). The fast mode with its default context keeps every
-weight on the card and is unchanged ([data](docs/measurements/2026-12-20_elastic-experts/results.md)). Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
+[elastic expert places](#which-experts-go-to-system-memory), which change only runs with experts in system memory:
+every Inkwell number of this README with experts in RAM was measured again with 0.8.1 on 2026-12-20/21
+([data](docs/measurements/2026-12-21_v0.8.1-readme/results.md); the places themselves: [data](docs/measurements/2026-12-20_elastic-experts/results.md)).
+With every expert on the card 0.8.1 runs the code of 0.8, so those numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with
@@ -78,22 +78,23 @@ Unsloth's build b13146, which reads prompts 1.2-2.1 times as fast as the officia
 ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)).
 
 - **Fast mode (UD-IQ3_XXS): Inkwell is faster than both builds in every test.** Against Unsloth's build, the faster
-  of the two, it reads prompts 1.10-1.39 times as fast and generates 1.09-1.57 times as fast, from 32K to 256K tokens.
-- **Precise mode (official NVFP4): Inkwell generates faster, Unsloth's build reads faster.** Neither engine fits this
+  of the two, it reads prompts 1.19-1.39 times as fast and generates 1.09-1.57 times as fast, from 32K to 256K tokens.
+- **Precise mode (official NVFP4): Inkwell generates faster; in reading Unsloth's build is ahead by up to 6%.** Neither engine fits this
   file on a 16 GB card; both keep some experts in the PC's memory (llama.cpp with `-ncmoe 1`, its fastest setting
   here; Inkwell moves them between RAM and the card as the text needs them). On 32K tokens of source code Inkwell
-  generates 11% faster than Unsloth's build and 17% faster than the official one; it reads 10% slower than Unsloth's
-  build and 11% faster than the official one ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-file-32k-tokens-of-source-code)). On five short
-  public requests (2-5K tokens: code review, a C function, a translation, a table, tools) it generates 13% faster and
-  reads 3% slower than Unsloth's build; on an opening of *I promessi sposi* it generates 11% faster and reads 6%
-  slower ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#public-requests)).
+  generates 12% faster than Unsloth's build and 18% faster than the official one; it reads 6% slower than Unsloth's
+  build and 15% faster than the official one. On five short
+  public requests (2-5K tokens: code review, a C function, a translation, a table, tools) it generates 14% faster and
+  reads 1% faster than Unsloth's build; on an opening of *I promessi sposi* it generates 12% faster and reads 4%
+  slower (Inkwell 0.8.1, [data](docs/measurements/2026-12-21_v0.8.1-readme/results.md#against-llamacpp); llama.cpp measured on 2026-12-12,
+  [data](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-file-32k-tokens-of-source-code)).
 - **Resuming after a restart: Inkwell needs no action from the client.** With 0.7.4 a 128K-token conversation was
   answered 10.1 s after the server started, with 8-bit or 4-bit memory; 0.8 also checks the file while it reads it
   ([the disk cache](#long-context-kv-cache-compression-and-the-disk-cache)). llama.cpp (official build) read it again in 222 s, or
   took 13.4 / 12.9 s when the slot was saved and restored by hand ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#resume-after-a-restart)).
 - **Long context:** both engines start with 393,216 tokens and 4-bit memory; with a short prompt Inkwell generates
-  at 72.3 tokens/s and llama.cpp (official) at 68.8. With 8-bit memory and 327,680 tokens Inkwell generates at 58.9
-  and llama.cpp at 7.6 ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#long-contexts)).
+  at 79.0 tokens/s and llama.cpp (official) at 68.8. With 8-bit memory and 327,680 tokens Inkwell generates at 78.8
+  and llama.cpp at 7.6 ([Inkwell 0.8.1](docs/measurements/2026-12-21_v0.8.1-readme/results.md#large-contexts), [llama.cpp](docs/measurements/2026-12-12_v0.7.4-release/results.md#long-contexts)).
 - **Finding a fact in a long text:** needle in a haystack, 21 tests from 32K to 256K tokens: Inkwell 20 of 21,
   llama.cpp (official) 19 of 21. Every miss stopped at the 600-token answer limit while still reasoning; repeated 5
   times each, the 32K tests found it 28 times of 30 with Inkwell ([details](#validation)).
@@ -138,7 +139,7 @@ answer (6.8 + 13.4 s at 8 bits, 3.9 + 12.9 s at 4 bits). With Unsloth's build th
   memory, no measurable difference; 4-bit memory, +0.0009 nats per token (between +0.0008 and +0.0014 in three
   runs), and about 2.1% of the predicted tokens differ from the 16-bit run (1.5-1.7% for 8-bit and mixed);
 - speed at 262,144 tokens ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#fast-file-at-the-same-bits)), prompt / generation in tokens/s: Inkwell 8-bit
-  788 / 37.8 (1.93 GiB of experts in system memory), mixed 929 / 48.8, 4-bit 931 / 50.5 (all on the card). llama.cpp
+  891 / 37.8 (1.93 GiB of experts in system memory, 0.8.1), mixed 929 / 48.8, 4-bit 931 / 50.5 (all on the card). llama.cpp
   4-bit: Unsloth's build 785 / 32.2, the official one 382 / 31.0. With 8-bit memory llama.cpp does not fit with every
   layer on the GPU: the Windows driver moves the rest to shared system memory without an error, and the official
   build then reads at about 50 tokens/s. With some experts on the CPU it reads 715 / 29.4 (Unsloth's build,
@@ -148,9 +149,10 @@ The **mixed memory** (the latest 8,192 tokens at 8 bits, older ones at 4 bits) e
 
 **3. A project beyond 300K tokens** ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#long-contexts)).
 With every layer on the GPU, Inkwell starts with 327,680 and 393,216 tokens: with 4-bit memory 0.39 and 1.02 GiB of
-experts go to system memory and a short prompt generates at 75.0 and 72.3 tokens/s; with 8-bit memory 2.98 and 4.05
-GiB (58.9 and 51.0 tokens/s). With the 393,216-token context full and 4-bit memory Inkwell reads at 767 tokens/s and
-generates at 41.4 (3 runs). llama.cpp (official) also starts with 327,680 and 393,216 tokens and 4-bit memory (short
+experts go to system memory and a short prompt generates at 74.3 and 79.0 tokens/s; with 8-bit memory 2.98 and 4.05
+GiB (78.8 and 78.7 tokens/s: with a short conversation every expert in RAM has an elastic place in the unused KV).
+With the 393,216-token context full and 4-bit memory Inkwell reads at 774 tokens/s and generates at 41.4 (3 runs;
+Inkwell 0.8.1, [data](docs/measurements/2026-12-21_v0.8.1-readme/results.md#large-contexts)). llama.cpp (official) also starts with 327,680 and 393,216 tokens and 4-bit memory (short
 prompt: 67.9 and 68.8 tokens/s), and with 327,680 and 8-bit memory at 7.6 tokens/s, because part of it is in shared
 system memory; it was not measured with these contexts full.
 
@@ -159,27 +161,27 @@ system memory; it was not measured with these contexts full.
 ![Inkwell and llama.cpp with a long context](docs/longctx.png)
 
 Prompt / generation in tokens/s, 2026-12-12 ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md)). Inkwell 0.8, measured with the code of 0.7.4
-(the same CUDA kernels): `inkwell matrix`; median of 3 runs in
-the precise rows and at 256K with 8-bit memory, where experts are in system memory and the expert cache works; one
-run in the other fast rows, where every expert stays on the card and the code is the one of 0.7.0. The resume row is
+(the same CUDA kernels): `inkwell matrix`; one run in the fast rows where every expert stays on the card and the code
+is the one of 0.7.0. The precise rows, 256K with 8-bit memory and the largest context, where experts are in system
+memory, are of **0.8.1**, measured on 2026-12-20/21 ([data](docs/measurements/2026-12-21_v0.8.1-readme/results.md)), median of 3 runs. The resume row is
 of 0.7.4 (since 0.8 the cache files carry checksums). llama.cpp:
 llama-server's own timings, the same corpus, median of 3 runs alternated with the other build; before every cell
 the smallest `-ncmoe` that leaves 400 MiB of VRAM free was found (0 everywhere except where written).
 
-| one RTX 5060 Ti 16 GB, same file | Inkwell 0.8 | llama.cpp, Unsloth b13146 | llama.cpp, official b13171 |
+| one RTX 5060 Ti 16 GB, same file | Inkwell 0.8 / 0.8.1 | llama.cpp, Unsloth b13146 | llama.cpp, official b13171 |
 |---|---|---|---|
 | **fast file** (UD-IQ3_XXS), **8-bit memory**, 32K tokens | 1,885 / 68.0 | 1,393 / 62.2 | 1,136 / 60.2 |
 | 8-bit memory, 128K tokens | 1,336 / 52.5 | 1,060 / 45.6 | 622 / 43.4 |
-| 8-bit memory, 256K tokens | 788 / 37.8 (1.93 GiB of experts in system memory) | 715 / 29.4 (`-ncmoe 2`) | 291 / 19.6 (`-ncmoe 8`) |
+| 8-bit memory, 256K tokens | 891 / 37.8 (1.93 GiB of experts in system memory, 0.8.1) | 715 / 29.4 (`-ncmoe 2`) | 291 / 19.6 (`-ncmoe 8`) |
 | **4-bit memory**, 32K tokens | 1,896 / 71.1 | 1,401 / 62.6 | 1,135 / 59.6 |
 | 4-bit memory, 128K tokens | 1,476 / 60.0 | 1,065 / 44.9 | 622 / 43.2 |
 | 4-bit memory, 256K tokens | 931 / 50.5 | 785 / 32.2 | 382 / 31.0 |
 | mixed memory (Inkwell only), 32K / 128K / 256K | 1,891 / 70.3, 1,473 / 58.7, 929 / 48.8 | does not have this format | does not have this format |
-| **precise file** (official NVFP4), 8-bit memory, 32K tokens of source code | 1,268 / 59.8 | 1,407 / 53.7 (`-ncmoe 1`) | 1,146 / 50.9 (`-ncmoe 1`) |
-| precise file, five public requests of 2-5K tokens, mean | 1,340 / 68.8 | 1,375 / 61.1 | 1,328 / 56.8 |
+| **precise file** (official NVFP4), 8-bit memory, 32K tokens of source code | 1,317 / 59.9 (0.8.1) | 1,407 / 53.7 (`-ncmoe 1`) | 1,146 / 50.9 (`-ncmoe 1`) |
+| precise file, five public requests of 2-5K tokens, mean | 1,394 / 69.9 (0.8.1) | 1,375 / 61.1 | 1,328 / 56.8 |
 | a 128K-token conversation after a restart, server start included | 10.1 s at 8 and 4 bits, automatic (0.7.4) | not measured | 13.4 s and 12.9 s with the slot saved and restored by hand; 222 s otherwise |
 | needle in a haystack, 32K to 256K, depths 10/50/90% | 20 of 21 (see [Validation](#validation)) | not measured | 19 of 21 |
-| largest context with every layer on the GPU, 4-bit memory, short prompt | 393,216 tokens, 72.3 tokens/s | not measured | 393,216 tokens, 68.8 tokens/s |
+| largest context with every layer on the GPU, 4-bit memory, short prompt | 393,216 tokens, 79.0 tokens/s (0.8.1) | not measured | 393,216 tokens, 68.8 tokens/s |
 
 All the numbers of this table were measured on 2026-12-12, on the same PC with the same files; the 0.8 numbers of
 2026-12-13 are within 1% of them ([0.8 data](docs/measurements/2026-12-13_v0.8-cuda/results.md#4-speed-inkwell-only-rawspeed)). The requests are in [K/requests](docs/measurements/2026-12-09_v0.7-release/K/requests/).
@@ -215,9 +217,9 @@ column (short requests 728 / 60.6 against 518 / 40.4).
 
 - resumes a 128K-token conversation after a restart by itself and with any client: 10.1 s with 0.7.4 (llama.cpp:
   222 s, or 13.4 s with a slot saved and restored by hand);
-- in fast mode reads prompts 1.10-1.39 times as fast and generates 1.09-1.57 times as fast as the faster llama.cpp
+- in fast mode reads prompts 1.19-1.39 times as fast and generates 1.09-1.57 times as fast as the faster llama.cpp
   build measured, from 32K to 256K tokens, with the memory at the same number of bits; in precise mode it generates
-  11-13% faster than that build and reads 3-10% slower, depending on the text;
+  12-14% faster than that build and reads between 6% slower and 1% faster, depending on the text;
 - keeps **262,144 tokens on the card** with 4-bit or mixed memory, and starts with **393,216** (1.02 GiB of experts
   in system memory with 4-bit memory);
 - found the hidden fact in 20 of 21 needle-in-a-haystack tests, from 32K to 256K tokens (llama.cpp: 19 of 21); every
@@ -736,8 +738,8 @@ the map are the experts kept in RAM.
 page. The five alternatives of each token are computed only in token-by-token mode. After 30 s without mouse or
 keyboard input the page goes to standby and stops polling (a Resume button brings it back). With the console closed
 nothing changes, and the token-by-token pause does not apply either. Measured in precise mode with a 929-token
-prompt and 256 generated tokens, median of 3 requests ([console cost](docs/measurements/2026-12-12_v0.7.4-release/results.md#console-cost)): console closed 74.1
-tokens/s, open in cumulative mode 73.1 (−1.3%), open in token-by-token mode with no pause 70.8 (−4.5%).
+prompt and 256 generated tokens, median of 3 requests (0.8.1, [console cost](docs/measurements/2026-12-21_v0.8.1-readme/results.md#console-cost)): console closed 75.0
+tokens/s, open in cumulative mode 73.9 (−1.5%), open in token-by-token mode with no pause 71.5 (−4.7%).
 On the Mac (M5 Pro, fast mode, 1,342-token prompt, 256 tokens, median of 3,
 [measured](docs/measurements/2026-12-13_v0.8-mac-m5/results.md#5-console-on-the-mac-60)): console closed 44.68 tokens/s,
 open in cumulative mode 44.46 (−0.5%), open in token-by-token mode with no pause 43.86 (−1.8%).
@@ -898,7 +900,8 @@ context for prompt chunks of 512 tokens, and smaller chunks read the prompt more
 **What v0.7 and later change for a harness.** An agent loop reads new tokens at every round (tool results, files, the summary
 after a compaction), so prompt reading matters as much as generation. In precise mode v0.7 reads prompts 1.5-1.8
 times as fast as v0.6 with the same weights, and since 0.7.4 (so also in 0.8) Inkwell generates faster whenever experts are in RAM: 59.8 tokens/s at
-32K, 42.6 at 128K and 49.7 on a 99,206-token book, with 8-bit memory ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-mode-at-32k-and-128k)).
+32K, 42.4 at 128K and 50.7 on a 99,206-token book, with 8-bit memory (0.8.1, [data](docs/measurements/2026-12-21_v0.8.1-readme/results.md)).
+Since 0.8.1 the unused part of the KV also holds copies of experts in RAM, so prompt reading is faster too.
 How this was measured, and a real case of Claude handing pieces of a coding task to pi with Inkwell, are in
 [the history, chapter 8](docs/history.md#8-v07-the-experts-that-work-most-stay-on-the-card). The lesson of that case:
 pieces of 1-3 files, each with its tests and the needed lines of documentation, finished with every test green; the
@@ -968,10 +971,10 @@ from three things:
 
 Reading a prompt is different: all its tokens are processed together, so each weight read from memory serves many
 tokens and the limit becomes the arithmetic. Inkwell turns the compressed weights into 8-bit integers inside the
-chip and multiplies them on the card's tensor cores. In fast mode it reads prompts 1.10-1.39 times as fast as the
+chip and multiplies them on the card's tensor cores. In fast mode it reads prompts 1.19-1.39 times as fast as the
 faster llama.cpp build measured, from 32K to 256K tokens (same bits). In precise mode part of the experts is in
 system memory: Inkwell copies them to the card in bulk while a prompt is read, and reads 32K tokens of source code at
-1,268 tokens/s against 1,407 for Unsloth's llama.cpp build and 1,146 for the official one
+1,317 tokens/s against 1,407 for Unsloth's llama.cpp build and 1,146 for the official one
 ([Measured against llama.cpp](#measured-against-llamacpp)). The disk cache avoids reading a text twice: a book or a long system
 prompt is read once and restored from disk afterwards.
 
@@ -1074,16 +1077,17 @@ experts to RAM, so generation can be a few percent slower.
 
 What it gives, precise mode with 8-bit memory, prompt / generation in tokens/s:
 
-| test | experts in RAM | 0.8 (code of 0.7.4) |
-|---|---|---|
-| 32K tokens of source code | 2.09 GiB | 1,268 / 59.8 |
-| 128K tokens of source code | 3.69 GiB | 724 / 42.6 |
-| *I promessi sposi*, 99,206 tokens, one request, 128K context | | 845 / 49.7 with the copy, 414 / 50.2 without |
+| test | experts in RAM | 0.8 (code of 0.7.4) | 0.8.1 |
+|---|---|---|---|
+| 32K tokens of source code | 2.09 GiB | 1,268 / 59.8 | 1,317 / 59.9 |
+| 128K tokens of source code | 3.69 GiB | 724 / 42.6 | 914 / 42.4 |
+| *I promessi sposi*, 99,206 tokens, one request, 128K context | | 845 / 49.7 with the copy, 414 / 50.2 without | 1,046 / 50.7 with the copy |
 
-Sources: [precise file](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-file-32k-tokens-of-source-code), [precise mode](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-mode-at-32k-and-128k)
+Sources: 0.8 [precise file](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-file-32k-tokens-of-source-code), [precise mode](docs/measurements/2026-12-12_v0.7.4-release/results.md#precise-mode-at-32k-and-128k)
 and [public book](docs/measurements/2026-12-12_v0.7.4-release/results.md#public-book) (with and without the copy, `INKWELL_NO_STAGE_EXPERTS=1`, mean of two runs; the
-RAM column counts the token-embedding table too, 0.24 GiB). The copy doubles prompt reading and does not change
-generation. What each step gave, version by version, is in
+RAM column counts the token-embedding table too, 0.24 GiB); 0.8.1 [data](docs/measurements/2026-12-21_v0.8.1-readme/results.md) (the same tests, median of 3, the book mean of 2).
+The copy doubles prompt reading and does not change generation; in 0.8.1 the elastic places add 4% at 32K and 24-26%
+at 128K, where the prompt starts in a KV that is still empty. What each step gave, version by version, is in
 [the history, chapters 8](docs/history.md#8-v07-the-experts-that-work-most-stay-on-the-card) and
 [11](docs/history.md#11-v074-the-experts-move-while-the-model-writes) and in the [changelog](CHANGELOG.md).
 
@@ -1145,11 +1149,11 @@ essentials, on an RTX 5060 Ti 16 GB with mixed memory and 32K tokens of context:
 
 | mode | weights | VRAM | prompt | generation | same top-1 token | ΔNLL |
 |---|---|---|---|---|---|---|
-| precise | official NVFP4 | 15.4 GiB (1.97 GiB in system memory: experts and the token-embedding table) | 1,310 tokens/s | 62.2 tokens/s | 97.20% | +0.0012 |
+| precise | official NVFP4 | 15.4 GiB (1.97 GiB in system memory: experts and the token-embedding table) | 1,327 tokens/s | 62.3 tokens/s | 97.20% | +0.0012 |
 | fast | UD-IQ3_XXS | 14.5 GiB | 1,891 tokens/s | 70.3 tokens/s | 95.92% | +0.0062 |
 | ultra-fast | UD-IQ2_XXS | 11.1 GiB | 1,580 tokens/s | 72.5 tokens/s | 92.26% | +0.0261 |
 
-- Speeds and VRAM ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md)): precise, median of 3 runs; fast, one run (the same code as 0.7.0, which measured
+- Speeds and VRAM ([data](docs/measurements/2026-12-12_v0.7.4-release/results.md)): precise, 0.8.1, median of 3 runs ([data](docs/measurements/2026-12-21_v0.8.1-readme/results.md#matrix)); fast, one run (the same code as 0.7.0, which measured
   1,890 / 70.3 as the median of 3); ultra-fast, measured with v0.7.0
   ([measurement 4](docs/measurements/2026-12-09_v0.7-release/suite/results.md)), where 0.8 runs the same code.
 - Quality: one run per row against UD-Q8_K_XL with 16-bit memory ([quality](docs/measurements/2026-12-12_v0.7.4-release/results.md#quality)). Three runs of the precise

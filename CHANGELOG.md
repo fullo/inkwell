@@ -17,6 +17,12 @@ In Inkwell 0.8.1, with experts in RAM, the VRAM the KV cache has not reached yet
   Not with an f16 KV. `INKWELL_NO_ELASTIC=1` turns it off, `INKWELL_ELASTIC_LOG=1` logs every change
   ([docs/measurements/2026-12-20_elastic-experts](docs/measurements/2026-12-20_elastic-experts/results.md)).
 - `gpu-check` and `pcheck` take `INKWELL_CTX` (default 4,096), to check the expert cache with a larger context.
+- Docs (2026-12-21): every README and benchmark number of Inkwell with experts in system memory measured again with
+  0.8.1 ([docs/measurements/2026-12-21_v0.8.1-readme](docs/measurements/2026-12-21_v0.8.1-readme/results.md)). With the
+  prompt filling the context, generation is unchanged and prompt reading gains 1-4% at 32K and 12-26% at 128K-256K
+  (precise q8 at 128K: 724 / 42.6 → 914 / 42.4); the book at 128K 845 / 49.7 → 1,046 / 50.7; a short request with
+  393,216 tokens reserved and 8-bit memory 51.0 → 78.7 tokens/s. Against Unsloth's llama.cpp build the precise file
+  now reads 6% slower on 32K of code (was 10%) and 1% faster on the five short public requests.
 - LoRA on Metal too (the same switch per request): on the M5 Pro gpu-check and pcheck pass with the adapter, ppl
   +1.15%, prompt reading unchanged, writing −11% with noisy runs (5-16%); partial refusals 6 → 0 of 16
   ([results-mac](docs/experiments/2026-12-20_lora-uncensored/results-mac/results.md)).

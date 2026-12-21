@@ -1,0 +1,12 @@
+{"mode": "closed", "run": 1, "gen_tok_s": 74.99698620509537, "prompt_tok_s": 1558.661805789397, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "closed", "run": 2, "gen_tok_s": 75.01228106339872, "prompt_tok_s": 1561.3686799863124, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "closed", "run": 3, "gen_tok_s": 75.08216511154687, "prompt_tok_s": 1553.146794106067, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "cumulative", "run": 1, "gen_tok_s": 73.86286176752962, "prompt_tok_s": 1553.0333298672883, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "cumulative", "run": 2, "gen_tok_s": 73.90709877683751, "prompt_tok_s": 1552.209459054168, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "cumulative", "run": 3, "gen_tok_s": 73.75531070649089, "prompt_tok_s": 1550.8708164675436, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "token", "run": 1, "gen_tok_s": 71.53502968410326, "prompt_tok_s": 1561.0283967700657, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "token", "run": 2, "gen_tok_s": 71.4515958281311, "prompt_tok_s": 1553.8676920966843, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "token", "run": 3, "gen_tok_s": 71.46272758157009, "prompt_tok_s": 1552.9082008931646, "prompt_tokens": 929, "completion_tokens": 256}
+{"mode": "closed2", "run": 1, "gen_tok_s": 74.995729491224, "prompt_tok_s": 1555.082528062551, "prompt_tokens": 930, "completion_tokens": 256}
+{"mode": "closed2", "run": 2, "gen_tok_s": 74.78106455811329, "prompt_tok_s": 1557.861749317933, "prompt_tokens": 930, "completion_tokens": 256}
+{"mode": "closed2", "run": 3, "gen_tok_s": 74.62137087270217, "prompt_tok_s": 1547.0986742861553, "prompt_tokens": 930, "completion_tokens": 256}
