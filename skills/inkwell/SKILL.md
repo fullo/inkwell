@@ -119,7 +119,7 @@ viene costruito (README, messaggi, casi limite compresi).
 
 ### Dopo un loop: `usage.inkwell_loop`
 
-C'è in ogni risposta delle versioni successive alla 0.8.2 (in Ollama al primo livello; in streaming nell'ultimo chunk
+C'è in ogni risposta dalla 0.9.0 in poi (in Ollama al primo livello; in streaming nell'ultimo chunk
 con l'usage, che su `/v1/chat/completions` va chiesto con `"stream_options": {"include_usage": true}`). `ask.py` lo
 scrive nel log dentro `usage`; se la risposta era in loop e lo script l'ha ripresa, nel log c'è quello della ripresa.
 **C'è stato un loop solo se `fragment` non è `null`**: nelle risposte normali `repeats` è il conteggio più alto visto
