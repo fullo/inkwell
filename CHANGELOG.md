@@ -14,7 +14,10 @@
   (a one-way copy each, instead of a swap); the places in the chunk buffers are given back (no bytes move) before a
   prompt chunk of more than 256 tokens, those in the staging buffers before a chunk of 64 or more. Chunks of up to
   256 tokens (chat turns, verification of drafted tokens) have small buffers of their own (`INKWELL_LOAN_SMALL`
-  changes the size; their VRAM is set aside before the experts are placed). `INKWELL_NO_LOAN=1` turns it off; `INKWELL_LOAN_FILL=1` fills all the places at
+  changes the size; their VRAM is set aside before the experts are placed). With experts in RAM the prompt is now read in
+  chunks of 1,024 tokens instead of 512 (the larger buffers are lent too). Precise file, 8-bit KV, 0.8.1 → this:
+  32K prompt 1,315 → 1,516 tokens/s, generation 61.6 → 62.2; six short turns 17.49 → 17.33 s
+  ([docs/measurements/2026-12-21_prompt-loan-small](docs/measurements/2026-12-21_prompt-loan-small/results.md)). `INKWELL_NO_LOAN=1` turns it off; `INKWELL_LOAN_FILL=1` fills all the places at
   once when generation starts (the first version, measured 1.3% slower on short turns).
 
 ## v0.8.1 (2026-12-20)

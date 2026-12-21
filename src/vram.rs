@@ -62,6 +62,15 @@ impl Plan {
         [PT_MAX, 1024, PT].into_iter().find(|&p| weights + self.reserve(p, max_ctx).1 <= free).unwrap_or(PT)
     }
 
+    /// The prefill chunk the engine uses: as `chunk`, but when some experts must go to RAM and the engine lends the
+    /// chunk buffers to them while tokens are generated (`lend`), 1,024 tokens: the larger buffers cost generation
+    /// nothing then (measured 2026-12-21: precise 32K q8, prompt +15%, generation +1%, short turns not slower;
+    /// docs/measurements/2026-12-21_prompt-loan-small).
+    pub fn engine_chunk(&self, weights: usize, free: usize, max_ctx: usize, lend: bool) -> usize {
+        let p = self.chunk(weights, free, max_ctx);
+        if lend && p == PT && !self.fits(weights, free, PT, max_ctx) { 1024 } else { p }
+    }
+
     /// Whether `weights` bytes of weights and a context of `max_ctx` tokens read in chunks of `pt` fit in `free`.
     pub fn fits(&self, weights: usize, free: usize, pt: usize, max_ctx: usize) -> bool {
         weights + self.reserve(pt, max_ctx).1 <= free
@@ -173,6 +182,20 @@ mod tests {
         let b = auto_ctx(&p, weights, FREE, Some(1024), 32768, 262_144, 0);
         assert!(b.all_in_vram && b.ctx < a.ctx);
         assert_eq!(p.chunk(weights, FREE, b.ctx), 1024);
+    }
+
+    #[test]
+    fn lent_buffers_pick_1024_only_with_experts_in_ram() {
+        let p = plan(KvMode::Q8);
+        let small = (10.85 * GIB as f64) as usize;
+        let big = (15.8 * GIB as f64) as usize;
+        // every weight in VRAM: the chunk of `chunk`, lent or not
+        for ctx in [32768, 131072] {
+            assert_eq!(p.engine_chunk(small, FREE, ctx, true), p.chunk(small, FREE, ctx));
+        }
+        // experts in RAM: 1,024 when lent, the smallest otherwise
+        assert_eq!(p.engine_chunk(big, FREE, 65536, true), 1024);
+        assert_eq!(p.engine_chunk(big, FREE, 65536, false), PT);
     }
 
     #[test]

@@ -1166,7 +1166,7 @@ impl Engine {
             // the largest chunk that keeps every weight in VRAM; INKWELL_PT forces one
             pt = match forced_chunk() {
                 Some(p) => p,
-                None => plan.chunk(total, free, max_ctx),
+                None => plan.engine_chunk(total, free, max_ctx, crate::shared::loan_enabled()),
             };
             let (kv_r, reserve) = plan.reserve(pt, max_ctx);
             kv_reserve = kv_r;
