@@ -1,0 +1,9 @@
+a1 13.73 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0162561, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 0}, "total_token
+a1r 3.89 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 1.7244559000000002, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 14978},
+b 2.54 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0161387, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 14978}, "total_t
+a2 13.74 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0228372, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 0}, "total_token
+sw 5.46 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 1.9464864, "inkwell_stop_reason": "length", "prompt_tokens": 2115, "prompt_tokens_details": {"cached_tokens": 0}, "total_tokens
+c 2.63 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0187566, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 14978}, "total_t
+dref 13.73 {"completion_tokens": 128, "inkwell_checkpoints": [14978], "inkwell_queue_s": 0.0174279, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 0}, "total_
+dsw 4.08 {"completion_tokens": 128, "inkwell_checkpoints": [14978], "inkwell_queue_s": 0.0171914, "inkwell_stop_reason": "length", "prompt_tokens": 17081, "prompt_tokens_details": {"cached_tokens": 14978}, "to
+d 2.39 {"completion_tokens": 128, "inkwell_checkpoints": [14978], "inkwell_queue_s": 0.0164204, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 14978}, "to

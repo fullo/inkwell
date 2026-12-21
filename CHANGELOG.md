@@ -1,5 +1,14 @@
 # Changelog
 
+## Unreleased
+
+- **Smaller checkpoints, independent of the prompt chunk (CUDA):** a checkpoint (in RAM and in the disk cache) keeps
+  only the last 1,024 positions (the window) of each sliding-window ring, not the whole ring of window + prompt chunk
+  positions. By the sizes in the code, a checkpoint is about a third smaller with 512-token chunks and half with
+  1,024; a file saved with one chunk now loads into an engine reading prompts with another. **File format change:**
+  disk-cache files written by 0.8.1 and earlier do not match the new signature and are ignored (the prompt is read
+  again). The Mac backend is unchanged.
+
 ## v0.8.1 (2026-12-20)
 
 In Inkwell 0.8.1, with experts in RAM, the VRAM the KV cache has not reached yet holds copies of the most used experts

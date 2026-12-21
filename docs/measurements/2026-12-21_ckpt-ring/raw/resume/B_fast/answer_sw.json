@@ -1,0 +1,32 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "",
+    "reasoning_content": "We need answer based on CSV. Need compute carefully. We can reason here. Need determine:\n1. Which plant has worst ratio of good units to planned units over whole period?\n2. Does downtime explain it, or is scrap the larger cause? Show figures used.\n3. One line should be stopped for a month of maintenance. Which one, and in which plant, costs the fewest good units?\nNeed reason step by step and say where data is not enough to be sure.\n\nWe need compute totals per plant: planned, made, scrap, good = made - scrap. Ratio good",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1797814541,
+ "id": "chatcmpl-86c46775b5e31e29",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 74.74255278050471,
+  "prompt_per_second": 1647.9266628222838
+ },
+ "usage": {
+  "completion_tokens": 128,
+  "inkwell_checkpoints": [],
+  "inkwell_queue_s": 2.4880798,
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 2115,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "total_tokens": 2243
+ }
+}

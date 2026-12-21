@@ -1,0 +1,47 @@
+[2026-12-21 01:47:31] === resume
+[2026-12-21 01:47:31] resume_A_precise start vram_before=759
+[2026-12-21 01:49:45] resume_A_precise end exit=0
+[2026-12-21 01:49:46] resume_B_precise start vram_before=759
+[2026-12-21 01:51:56] resume_B_precise end exit=0
+[2026-12-21 01:51:56] resume_A_fast start vram_before=759
+[2026-12-21 01:54:11] resume_A_fast end exit=0
+[2026-12-21 01:54:11] resume_B_fast start vram_before=759
+[2026-12-21 01:56:22] resume_B_fast end exit=0
+[2026-12-21 01:56:22] === port
+[2026-12-21 01:56:22] port_A start vram_before=759
+[2026-12-21 01:58:04] port_A end exit=0
+[2026-12-21 01:58:05] port_B start vram_before=759
+[2026-12-21 01:59:47] port_B end exit=0
+[2026-12-21 01:59:47] === bad
+[2026-12-21 01:59:48] bad_A start vram_before=759
+[2026-12-21 02:01:12] bad_A end exit=0
+[2026-12-21 02:01:13] bad_B start vram_before=759
+[2026-12-21 02:02:35] bad_B end exit=0
+[2026-12-21 02:02:35] === speed
+[2026-12-21 02:02:35] speed_fast_A start vram_before=759
+[2026-12-21 02:03:36] speed_fast_A end exit=0
+[2026-12-21 02:03:37] speed_precise_A start vram_before=759
+[2026-12-21 02:04:59] speed_precise_A end exit=0
+[2026-12-21 02:05:00] speed_fast_B start vram_before=759
+[2026-12-21 02:05:28] speed_fast_B end exit=0
+[2026-12-21 02:05:29] speed_precise_B start vram_before=759
+[2026-12-21 02:06:11] speed_precise_B end exit=0
+[2026-12-21 02:06:11] === ctxauto
+[2026-12-21 02:06:11] ctxauto_A_fast start vram_before=759
+[2026-12-21 02:06:57] ctxauto_A_fast end exit=0
+[2026-12-21 02:06:58] ctxauto_B_fast start vram_before=759
+[2026-12-21 02:07:12] ctxauto_B_fast end exit=0
+[2026-12-21 02:07:13] ctxauto_A_precise start vram_before=759
+[2026-12-21 02:07:32] ctxauto_A_precise end exit=0
+[2026-12-21 02:07:33] ctxauto_B_precise start vram_before=759
+[2026-12-21 02:07:53] ctxauto_B_precise end exit=0
+[2026-12-21 02:07:53] === sizes
+[2026-12-21 02:07:53] all.sh finished: resume port bad speed ctxauto sizes
+[2026-12-21 02:07:54] check A fast q8 pcheck-nosplitk vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 02:09:25] check B fast q8 pcheck-nosplitk vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 02:10:57] check A precise q8 pcheck-nosplitk vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 02:12:59] check B precise q8 pcheck-nosplitk vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))

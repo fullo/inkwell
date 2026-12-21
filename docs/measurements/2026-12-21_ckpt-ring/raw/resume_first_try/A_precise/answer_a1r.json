@@ -1,0 +1,32 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "",
+    "reasoning_content": "The user wants a list of main components of this code base, for each one the file it is in and what it does, in at most 10 lines.\n\nLet me look at the files provided:\n\n1. src/llama-adapter.cpp / .h - adapters: control vectors (cvec) and LoRA adapters. Handles loading LoRA from file, applying control vectors.\n2. src/llama-batch.h - batch structures: llama_ubatch, llama_batch_ext, llama_batch_allocr, llama_batch_compat - batching/splitting tokens into",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1797813801,
+ "id": "chatcmpl-86c46799dbd775d1",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 68.91670000781235,
+  "prompt_per_second": 1321.648869089953
+ },
+ "usage": {
+  "completion_tokens": 128,
+  "inkwell_checkpoints": [],
+  "inkwell_queue_s": 1.4730775999999999,
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 15011,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "total_tokens": 15139
+ }
+}

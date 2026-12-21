@@ -1,0 +1,27 @@
+{
+ "server_start_s": {
+  "write": 38.30176615715027,
+  "bad": 6.060765504837036
+ },
+ "own_files": [],
+ "c2_before": [
+  [
+   "old_c09a7f06fb9d8adb-15013.inkv",
+   766846516
+  ]
+ ],
+ "c2_after": [
+  [
+   "c09a7f06fb9d8adb-15013.inkv",
+   1102390831
+  ],
+  [
+   "old_c09a7f06fb9d8adb-15013.inkv",
+   766846516
+  ],
+  [
+   "sessions.json",
+   20
+  ]
+ ]
+}

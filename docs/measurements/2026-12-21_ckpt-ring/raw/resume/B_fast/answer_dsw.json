@@ -1,0 +1,34 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "",
+    "reasoning_content": "We need answer user's question based on CSV. Need reason step by step and say where data is not enough to be sure. Need compute figures. We can compute manually carefully. Need be accurate. Let's parse data.\n\nWe have three plants Arezzo, Brno, Cadiz; months 2026-01..08; lines L1,L2,L3. Columns: units_planned, units_made, scrap, hours_down, energy_kwh, operators. Good units = units_made - scrap. Need:\n1. Which plant has worst ratio of good units to",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1797814571,
+ "id": "chatcmpl-86c4676aac5cd6d9",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 72.66358474668738,
+  "prompt_per_second": 1334.9026320877585
+ },
+ "usage": {
+  "completion_tokens": 128,
+  "inkwell_checkpoints": [
+   14978
+  ],
+  "inkwell_queue_s": 0.0218977,
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 17081,
+  "prompt_tokens_details": {
+   "cached_tokens": 14978
+  },
+  "total_tokens": 17209
+ }
+}

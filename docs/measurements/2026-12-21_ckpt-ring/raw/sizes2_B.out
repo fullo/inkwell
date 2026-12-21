@@ -1,0 +1,53 @@
+{"stage": "sizes", "label": "docs", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-16384-first", "http": 200, "client_s": 9.53, "prompt_tokens": 13080, "cached_tokens": 0, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-32768-first", "http": 200, "client_s": 29.95, "prompt_tokens": 38760, "cached_tokens": 0, "save": {"tokens": 13080, "ckpts": 3, "seconds": 2.1}, "load": null}
+{"stage": "sizes", "label": "q8-65536-first", "http": 200, "client_s": 49.42, "prompt_tokens": 60253, "cached_tokens": 0, "save": {"tokens": 38760, "ckpts": 3, "seconds": 3.6}, "load": null}
+{"stage": "sizes", "label": "q8-98304-first", "http": 200, "client_s": 73.58, "prompt_tokens": 86631, "cached_tokens": 0, "save": {"tokens": 60253, "ckpts": 3, "seconds": 4.5}, "load": null}
+{"stage": "sizes", "label": "q8-131072-first", "http": 200, "client_s": 104.49, "prompt_tokens": 116569, "cached_tokens": 0, "save": {"tokens": 86631, "ckpts": 3, "seconds": 5.6}, "load": null}
+{"stage": "sizes", "label": "q8-saves", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-16384-resume1", "http": 200, "client_s": 0.77, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.19}}
+{"stage": "sizes", "label": "q8-32768-resume1", "http": 200, "client_s": 1.05, "prompt_tokens": 38761, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.38}}
+{"stage": "sizes", "label": "q8-65536-resume1", "http": 200, "client_s": 1.28, "prompt_tokens": 60254, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.53}}
+{"stage": "sizes", "label": "q8-98304-resume1", "http": 200, "client_s": 1.53, "prompt_tokens": 86632, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.67}}
+{"stage": "sizes", "label": "q8-131072-resume1", "http": 200, "client_s": 2.01, "prompt_tokens": 116570, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 1.06}}
+{"stage": "sizes", "label": "q8-32768-resume2", "http": 200, "client_s": 1.07, "prompt_tokens": 38761, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.4}}
+{"stage": "sizes", "label": "q8-65536-resume2", "http": 200, "client_s": 1.29, "prompt_tokens": 60254, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.56}}
+{"stage": "sizes", "label": "q8-98304-resume2", "http": 200, "client_s": 1.53, "prompt_tokens": 86632, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.68}}
+{"stage": "sizes", "label": "q8-131072-resume2", "http": 200, "client_s": 1.77, "prompt_tokens": 116570, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 0.89}}
+{"stage": "sizes", "label": "q8-16384-resume2", "http": 200, "client_s": 0.78, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.19}}
+{"stage": "sizes", "label": "q8-65536-resume3", "http": 200, "client_s": 1.34, "prompt_tokens": 60250, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.54}}
+{"stage": "sizes", "label": "q8-98304-resume3", "http": 200, "client_s": 1.61, "prompt_tokens": 86628, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.69}}
+{"stage": "sizes", "label": "q8-131072-resume3", "http": 200, "client_s": 1.93, "prompt_tokens": 116566, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 0.91}}
+{"stage": "sizes", "label": "q8-16384-resume3", "http": 200, "client_s": 0.92, "prompt_tokens": 13077, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.24}}
+{"stage": "sizes", "label": "q8-32768-resume3", "http": 200, "client_s": 1.26, "prompt_tokens": 38757, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.47}}
+{"stage": "sizes", "label": "q8-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q8-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-16384-first", "http": 200, "client_s": 7.32, "prompt_tokens": 13080, "cached_tokens": 0, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-32768-first", "http": 200, "client_s": 23.37, "prompt_tokens": 38760, "cached_tokens": 0, "save": {"tokens": 13080, "ckpts": 3, "seconds": 1.8}, "load": null}
+{"stage": "sizes", "label": "q4-65536-first", "http": 200, "client_s": 37.91, "prompt_tokens": 60253, "cached_tokens": 0, "save": {"tokens": 38760, "ckpts": 3, "seconds": 2.6}, "load": null}
+{"stage": "sizes", "label": "q4-98304-first", "http": 200, "client_s": 57.52, "prompt_tokens": 86631, "cached_tokens": 0, "save": {"tokens": 60253, "ckpts": 3, "seconds": 3.3}, "load": null}
+{"stage": "sizes", "label": "q4-131072-first", "http": 200, "client_s": 81.43, "prompt_tokens": 116569, "cached_tokens": 0, "save": {"tokens": 86631, "ckpts": 3, "seconds": 3.8}, "load": null}
+{"stage": "sizes", "label": "q4-saves", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-16384-resume1", "http": 200, "client_s": 0.73, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.16}}
+{"stage": "sizes", "label": "q4-32768-resume1", "http": 200, "client_s": 0.87, "prompt_tokens": 38761, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.24}}
+{"stage": "sizes", "label": "q4-65536-resume1", "http": 200, "client_s": 1.04, "prompt_tokens": 60254, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.34}}
+{"stage": "sizes", "label": "q4-98304-resume1", "http": 200, "client_s": 1.2, "prompt_tokens": 86632, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.42}}
+{"stage": "sizes", "label": "q4-131072-resume1", "http": 200, "client_s": 1.49, "prompt_tokens": 116570, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 0.62}}
+{"stage": "sizes", "label": "q4-32768-resume2", "http": 200, "client_s": 0.87, "prompt_tokens": 38761, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.24}}
+{"stage": "sizes", "label": "q4-65536-resume2", "http": 200, "client_s": 1.03, "prompt_tokens": 60254, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.34}}
+{"stage": "sizes", "label": "q4-98304-resume2", "http": 200, "client_s": 1.19, "prompt_tokens": 86632, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.42}}
+{"stage": "sizes", "label": "q4-131072-resume2", "http": 200, "client_s": 1.4, "prompt_tokens": 116570, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 0.56}}
+{"stage": "sizes", "label": "q4-16384-resume2", "http": 200, "client_s": 0.77, "prompt_tokens": 13081, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.16}}
+{"stage": "sizes", "label": "q4-65536-resume3", "http": 200, "client_s": 1.1, "prompt_tokens": 60250, "cached_tokens": 60236, "save": null, "load": {"tokens": 60236, "seconds": 0.34}}
+{"stage": "sizes", "label": "q4-98304-resume3", "http": 200, "client_s": 1.35, "prompt_tokens": 86628, "cached_tokens": 86614, "save": null, "load": {"tokens": 86614, "seconds": 0.47}}
+{"stage": "sizes", "label": "q4-131072-resume3", "http": 200, "client_s": 1.42, "prompt_tokens": 116566, "cached_tokens": 116552, "save": null, "load": {"tokens": 116552, "seconds": 0.51}}
+{"stage": "sizes", "label": "q4-16384-resume3", "http": 200, "client_s": 0.82, "prompt_tokens": 13077, "cached_tokens": 13063, "save": null, "load": {"tokens": 13063, "seconds": 0.16}}
+{"stage": "sizes", "label": "q4-32768-resume3", "http": 200, "client_s": 0.95, "prompt_tokens": 38757, "cached_tokens": 38743, "save": null, "load": {"tokens": 38743, "seconds": 0.24}}
+{"stage": "sizes", "label": "q4-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
+{"stage": "sizes", "label": "q4-cold-read", "http": null, "client_s": null, "prompt_tokens": null, "cached_tokens": null, "save": null, "load": null}
