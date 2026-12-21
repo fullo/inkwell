@@ -1,0 +1,24 @@
+### checks
+
+| file | md5 | summary | verdict |
+|---|---|---|---|
+| R_precise_gpu-check_r1 | 33182aca2738 | 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%) | PASS |
+| R_precise_gpu-check_r2 | 33182aca2738 | 114 steps, max KL 0.04211 at step 70, mean KL 0.00305, argmax agreement 110/114 (96.5%) | PASS |
+| R_precise_pcheck_r1 | 13f0745429a4 | 33 steps, max KL 0.02380 at step 0, mean KL 0.00315, argmax agreement 33/33 (100.0%) | PASS |
+| R_precise_pcheck_r2 | 13f0745429a4 | 33 steps, max KL 0.02380 at step 0, mean KL 0.00315, argmax agreement 33/33 (100.0%) | PASS |
+
+### repeated runs (r1 vs r2)
+
+- R_precise_gpu-check: identical
+- R_precise_pcheck: identical
+
+### speed
+
+| run | prompt tok/s | gen tok/s |
+|---|---|---|
+| R_iq3_q8_32768_r1 | 1886.3 | 68.16 |
+| R_precise_q8_32768_r1 | 1308.9 | 61.02 |
+| R_precise_q8_32768_r2 | 1310.8 | 61.02 |
+
+### turns
+

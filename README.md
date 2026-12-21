@@ -30,7 +30,11 @@ from one version to the next: [benchmark.md](docs/benchmark.md#version-by-versio
 [elastic expert places](#which-experts-go-to-system-memory), which change only runs with experts in system memory:
 every Inkwell number of this README with experts in RAM was measured again with 0.8.1 on 2026-12-20/21
 ([data](docs/measurements/2026-12-21_v0.8.1-readme/results.md); the places themselves: [data](docs/measurements/2026-12-20_elastic-experts/results.md)).
-With every expert on the card 0.8.1 runs the code of 0.8, so those numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
+With every expert on the card 0.8.1 runs the code of 0.8, so those numbers stay. **0.8.2** makes the checkpoints of
+the disk cache smaller ([numbers below](#long-context-kv-cache-compression-and-the-disk-cache)) and makes prompt reading give the same bits at
+every run; the speeds of 0.8.1 were measured again with 0.8.2 code and stay within 0.5% in prompt reading
+(32K tokens, 8-bit memory: precise 1,315 → 1,311 tokens/s, fast 1,887 → 1,886;
+[data](docs/measurements/2026-12-21_splitk/results.md), [control](docs/measurements/2026-12-21_release-0.8.2/results.md)), so the 0.8.1 numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with
@@ -708,6 +712,14 @@ takes about 3 s per GB (8.3 s for 116,569 tokens at 8 bits, a 2.80 GB file), a r
 file cache and at most 5.1 s from the disk, against 110.3 s to read the prompt again. The KV is still found by its
 tokens: a name never makes Inkwell reuse a KV computed on another text.
 
+**Smaller checkpoints (0.8.2).** A checkpoint now keeps only the last 1,024 positions (the window) of each
+sliding-window ring, not the whole ring of window + prompt chunk. Measured with the fast file and three checkpoints
+per file ([data](docs/measurements/2026-12-21_ckpt-ring/results.md#4-size-and-time-on-disk-rawsizes-scriptssessionspy-scriptssizes_tablepy)):
+at 116,569 tokens the file goes from 2.80 to 2.54 GB with 8-bit memory and from 2.60 to 1.59 GB with 4-bit memory;
+with 4-bit memory the save takes 4.5 s instead of 7.3 s and reading the file cold 2.9 s instead of 4.7 s. A file
+written with one prompt chunk now loads into an engine that reads prompts with another. Files of 0.8.1 and earlier do
+not match the new format: they are skipped and the prompt is read again (no error).
+
 ## Teaching console
 
 Open `http://127.0.0.1:8085/console` (or the **Console** link at the top of the chat) to watch how the engine works
@@ -849,7 +861,8 @@ ask for it the first time the API answers 401 and keep it in the browser.
 |---|---|
 | `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_MODEL_ULTRA_FAST`, `INKWELL_CORPUS` | default paths (see [where Inkwell looks for the weights](#where-inkwell-looks-for-the-weights)) |
 | `INKWELL_KV` | KV storage of the development commands (`f16` by default); `serve`, `chat` and `gen` use `--kv` instead |
-| `INKWELL_PT` | force the prompt chunk (512, 1,024 or 2,048 tokens; by default the largest that fits in the free VRAM) |
+| `INKWELL_PT` | force the prompt chunk (512, 1,024 or 2,048 tokens; by default the largest that fits in the free VRAM; with `INKWELL_LOAN=1` and experts in RAM, 1,024) |
+| `INKWELL_LOAN` | `1`: lend the buffers of prompt reading to the experts in RAM while tokens are generated, and read prompts in chunks of 1,024 tokens (CUDA, 0.8.2, off by default). Precise file, 8-bit memory, 32K: prompt 1,315 → 1,516 tokens/s, generation 61.6 → 62.2, short turns not slower, but a few more experts stay in RAM while a prompt is read ([data](docs/measurements/2026-12-21_prompt-loan-small/results.md)). `INKWELL_LOAN_FILL=1` fills the lent places all at once, `INKWELL_LOAN_SMALL` sets the largest chunk that keeps them (256) |
 | `INKWELL_HOST_GB` | force this many GB of expert weights into host memory |
 | `INKWELL_EXPERT_PROFILE` | file of expert use frequencies that decides which experts go to host memory at load; `off` puts whole expert tensors there, as v0.6 did (default: the profile built into the program, `profiles/inkling-2-mini-experts.json`) |
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | weight of prompt reading in that choice (default 4) |
@@ -873,7 +886,7 @@ ask for it the first time the API answers 401 and keep it in the browser.
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disable the decode graph, the small-batch graphs, programmatic dependent launch |
 | `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | small-batch GEMV off, expert-row staging off, rows per CTA |
 | `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | older code paths, kept for comparisons |
-| `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | prompt reading: the float GEMM of v0.3 instead of the int8 tensor cores, no split-K for the small matrices, activation rows per tile (experts, dense) |
+| `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | prompt reading: the float GEMM of v0.3 instead of the int8 tensor cores, no split-K for the small matrices (since 0.8.2 not needed for repeatable results: the split sums are added in a fixed order), activation rows per tile (experts, dense) |
 | `INKWELL_KBENCH`, `INKWELL_PPROF` | kernel micro-benchmarks in `profile` / `vbench` |
 | other `INKWELL_*` variables in `src/` | development and timing switches (ablations, kernel variants); not meant for normal use |
 
@@ -1017,6 +1030,8 @@ Inkwell's choices:
    system memory, but they are the same bytes: with the split-K reduction off (`INKWELL_NO_SPLITK=1`, which makes
    the sums happen in a fixed order) the quality numbers of 0.8 (measured with the code of 0.7.4), with the expert cache moving experts, are identical
    to those of 0.6, digit for digit (97.32% and +0.00125 with 16-bit memory, two runs; [quality](docs/measurements/2026-12-12_v0.7.4-release/results.md#quality)).
+   Since 0.8.2 the split sums are added in a fixed order also with split-K on, so two runs give the same bytes with
+   the default settings ([data](docs/measurements/2026-12-21_splitk/results.md)).
 
 ### Which experts go to system memory
 

@@ -64,6 +64,13 @@ number.
 - **When everything is on the card** (the fast file with 4-bit memory at 32K), every version from 0.6 on reads at
   1,869-1,896 tokens/s and writes at 70.9-71.5 tokens/s: these versions changed what happens when the model does not
   fit, not this case.
+- **0.8.2** (not drawn yet): `matrix` at 32K with 8-bit memory, against 0.8.1 code on the same day, prompt / generation
+  in tokens/s: precise 1,315 / 61.5 → 1,311 / 61.0, fast 1,887 / 68.2 → 1,886 / 68.2
+  ([data](measurements/2026-12-21_splitk/results.md)). With `INKWELL_LOAN=1` the precise file reads at 1,516 and writes
+  at 62.2 ([data](measurements/2026-12-21_prompt-loan-small/results.md)). The precise generation changes with the text
+  that is generated, because each text copies a different number of experts from RAM: at 24K 65.1 → 61.2 (131 → 389
+  experts copied), at 49K 57.2 → 57.2 (400 → 396); one decode step costs the same (15.34 → 15.32 ms) and prompt
+  reading costs 0.3-0.5% ([data](measurements/2026-12-21_release-0.8.2/results.md)).
 - Not measured: 0.8 with the precise file at 128K. Versions 0.7.1-0.7.3 changed only the Mac engine and were not
   measured on CUDA. Versions before 0.6 were measured on an older copy of the text (with absolute file paths in it),
   so they are not comparable and are not drawn; they are in the [history](history.md#timeline).
@@ -200,7 +207,8 @@ Against UD-Q8_K_XL with f16 KV, 32,768 tokens, one run per cell: same top-1 toke
 | UD-IQ2_XXS | ultra-fast | 92.21% +0.0263 | 92.28% +0.0257 | 92.26% +0.0261 | 92.07% +0.0274 |
 
 - **Noise band**: the precise file with 8-bit memory, run three times, gave 97.25-97.32% and +0.0008 to +0.0016. The
-  GPU does not add numbers in a fixed order, so differences below about 0.001 are noise. After 600 generated tokens,
+  GPU did not add numbers in a fixed order (until 0.8.1, when these runs were made), so differences below about 0.001
+  are noise. After 600 generated tokens,
   when the cache has moved experts, the precise file gave 97.27% +0.0014 (8-bit) and 97.32% +0.0016 (mixed).
 - **Moving experts does not change the numbers the model computes.** With `INKWELL_NO_SPLITK=1`, which fixes the
   order of the sums, the precise file with 16-bit memory gave 97.32% and +0.00125 in two runs: the same digits as 0.6
@@ -492,8 +500,11 @@ What makes the numbers comparable between machines and runs:
   the range (min-max). One run can be off by 10% (a background program, the GPU clock): look at the range before
   trusting a difference.
 - **A noise band for quality.** `noise` repeats the same ppl run (default 3 times, q4 KV). The GPU does not add
-  numbers in a fixed order, so ΔNLL moves by about ±0.0005 between identical runs; two builds whose ΔNLL differ by
-  less than the band are equal. `INKWELL_NO_SPLITK=1` fixes the order and makes ppl repeat digit for digit.
+  numbers in a fixed order up to 0.8.1, so ΔNLL moves by about ±0.0005 between identical runs; two builds whose ΔNLL
+  differ by less than the band are equal. `INKWELL_NO_SPLITK=1` fixes the order and makes ppl repeat digit for digit.
+  Since 0.8.2 the split sums are added in a fixed order with the default settings too: two runs of `gpu-check`,
+  `pcheck` and a greedy conversation give the same bytes ([data](measurements/2026-12-21_splitk/results.md); `noise`
+  and ppl were not run again).
 - **The reference is rebuilt, not shipped.** `ref` runs UD-Q8_K_XL with f16 KV over the first 32,768 corpus tokens
   and saves its predictions in `bench/corpus/ref_q8xl_32k.bin` (256 KB). It needs that 23 GB file once.
 - **The environment is recorded.** `env.json` holds the Inkwell commit (and whether the tree had changes), the model,

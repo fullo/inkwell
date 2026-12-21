@@ -1671,6 +1671,50 @@ Cosa potrebbe entrare in Inkwell, da misurare prima di cambiare qualcosa:
 | memoria della conversazione che cresce e prende posto agli esperti freddi | la velocità di una conversazione breve su un server avviato con un contesto grande | il lavoro della memoria virtuale CUDA, e le conversazioni lunghe non devono rallentare |
 | attivazioni a 4 bit | la velocità di Strata | già misurate come peggiori in qualità: non per il default di Inkwell |
 
+## Cosa abbiamo imparato da basalt (la 0.8.2)
+
+[basalt](https://github.com/jesdga95/basalt) è un motore nato per Mistral 5 che esegue anche Inkling-2-Mini sulla
+stessa scheda. Il 2026-12-20, su questo PC, ha letto i prompt da 2,5 a 2,8 volte più in fretta di Inkwell 0.8
+([dati](measurements/2026-12-20_basalt/results.md)); la generazione non è confrontabile, perché basalt usava un
+modello di bozza e richieste diverse. Dal suo codice sono venute quattro idee. La regola per provarle era una sola:
+nessuna voce deve peggiorare rispetto alla 0.8.1, compresa la ripresa del lavoro dopo un riavvio.
+
+**1. Salvare solo quello che serve.** Per riprendere una conversazione Inkwell salva su disco dei "segnalibri"
+(checkpoint). Una parte dei layer guarda solo gli ultimi 1.024 token, e la loro memoria è un anello: una pista
+circolare dove ogni token nuovo prende il posto del più vecchio. Fino alla 0.8.1 il segnalibro conteneva tutto
+l'anello, anche la parte in più che serve solo mentre si legge un blocco di prompt. È come fotocopiare tutto il
+quaderno quando servono solo le ultime pagine. La 0.8.2 salva solo le ultime 1.024 posizioni: a 116.569 token il file
+passa da 2,60 a 1,59 GB con la memoria a 4 bit, e si legge in 2,9 s invece di 4,7
+([dati](measurements/2026-12-21_ckpt-ring/results.md)). Il formato dei file è cambiato: quelli vecchi vengono saltati
+senza errori.
+
+**2. Prestare i tavoli quando non servono.** Per leggere un prompt Inkwell usa dei buffer grandi nella VRAM; mentre
+scrive la risposta quei buffer restano vuoti. Con `INKWELL_LOAN=1` li presta alla cache degli esperti, come una
+biblioteca che durante la pausa pranzo usa i tavoli della sala lettura per appoggiare i libri più richiesti. Le prime
+due versioni hanno peggiorato le conversazioni a turni brevi (+1,4% e +4,3% di tempo), perché a ogni turno i tavoli
+tornavano alla lettura e gli esperti più usati di recente finivano di nuovo nella RAM. La terza tiene i posti agli
+esperti per i turni fino a 256 token. Con il blocco di lettura da 1.024 token nessuna voce misurata peggiora: lettura
++15% a 32K, generazione +1% ([dati](measurements/2026-12-21_prompt-loan-small/results.md)). Con il blocco da 512,
+quello normale, la lettura perdeva invece il 4%. Francesco ha scelto di lasciarlo spento: chi lo accende sa che
+durante la lettura qualche esperto in più resta nella RAM.
+
+**3. Le stesse somme, nello stesso ordine.** Con i numeri decimali del computer (a + b) + c non è sempre uguale a
+a + (b + c). Alcune moltiplicazioni piccole erano divise tra più gruppi di calcolo, e ogni gruppo aggiungeva il suo
+pezzo quando finiva: l'ordine cambiava da una prova all'altra, e con esso le ultime cifre. Due prove uguali potevano
+dare risposte diverse dopo qualche centinaio di token. Dalla 0.8.2 ogni gruppo scrive il suo pezzo da parte, e un
+piccolo kernel li somma sempre nello stesso ordine. Due prove danno gli stessi byte, e i controlli di qualità passano
+come prima ([dati](measurements/2026-12-21_splitk/results.md)). Un numero sembrava peggiore: nel preciso a 32K la generazione
+è passata da 61,5 a 61,0 token/s. Le somme nuove producono un testo un po' diverso, e quel testo ha chiesto di copiare
+dalla RAM 290 esperti invece di 248-266. A 49K, dove le due versioni copiano circa gli stessi esperti, scrivono alla
+stessa velocità, e un passo di generazione costa uguale (15,34 e 15,32 ms). Come due autisti su strade diverse: l'auto
+è la stessa, il traffico no ([dati](measurements/2026-12-21_release-0.8.2/results.md)).
+
+**4. Moltiplicare a 4 bit: non ancora.** basalt legge il prompt con l'istruzione a 4 bit delle schede Blackwell e
+scrive ogni attivazione come somma di due numeri a 4 bit. Le sue stesse misure, sullo stesso modello e su 20 blocchi,
+danno una divergenza dal riferimento (KLD) di 0,00264, contro 0,00252 della strada con le attivazioni a 8 bit, lo
+stesso tipo di arrotondamento che usa Inkwell (Inkwell non è stato misurato con il metodo di basalt). Per
+Inkwell la qualità viene prima della velocità, quindi questa idea è rimasta fuori dalla 0.8.2.
+
 ## Prova tu
 
 1. Compila Inkwell e lancia il benchmark di velocità a due lunghezze di contesto:
