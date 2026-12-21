@@ -1,0 +1,23 @@
+{
+ "server_start_s": {
+  "pt512": 5.666112184524536,
+  "pt1024_resume": 6.0412514209747314,
+  "pt1024_cold": 6.060466289520264
+ },
+ "saved": {
+  "pt512": true,
+  "pt1024_cold": true
+ },
+ "cache1_after_pt512": [
+  "c09a7f06fb9d8adb-15013.inkv",
+  "sessions.json"
+ ],
+ "cache1_files": [
+  "c09a7f06fb9d8adb-15013.inkv",
+  "sessions.json"
+ ],
+ "cache2_files": [
+  "c09a7f06fb9d8adb-15013.inkv",
+  "sessions.json"
+ ]
+}

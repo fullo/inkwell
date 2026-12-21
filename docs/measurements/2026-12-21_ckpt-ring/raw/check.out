@@ -1,0 +1,20 @@
+[2026-12-21 01:27:28] check A fast q8 gpu-check vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:29:02] check B fast q8 gpu-check vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:30:36] check A fast q8 pcheck vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:32:09] check B fast q8 pcheck vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:33:40] check A fast q8 pcheck-nosplitk vram_before=759
+[2026-12-21 01:33:41] check B fast q8 pcheck-nosplitk vram_before=759
+[2026-12-21 01:33:42] check A precise q8 gpu-check vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:35:47] check B precise q8 gpu-check vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:37:53] check A precise q8 pcheck vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:39:55] check B precise q8 pcheck vram_before=759
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 01:41:58] check A precise q8 pcheck-nosplitk vram_before=759
+[2026-12-21 01:41:59] check B precise q8 pcheck-nosplitk vram_before=759

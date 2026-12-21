@@ -1,0 +1,6 @@
+kernels compiled in 879.83ms
+uploaded 10.61 GiB of weights in 4.67s
+KV cache of the global-attention layers: Q8
+prefill chunk: 2048 tokens
+VRAM: 1.72 GiB free of 15.90 GiB
+exit=0 seconds=91

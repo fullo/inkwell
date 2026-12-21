@@ -1,0 +1,8 @@
+# {"args": ["F:\\claude\\b-ckpt\\release\\inkwell.exe", "serve", "--port", "8097", "--mode", "fast", "--model", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-UD-IQ3_XXS.gguf", "--model-precise", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-official-NVFP4.gguf", "--kv-cache-gb", "0"], "env": {"INKWELL_NO_SPLITK": "1"}}
+kernels compiled in 825.59ms
+uploaded 10.61 GiB of weights in 4.21s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 1024 tokens
+VRAM: 0.76 GiB free of 15.90 GiB
+Fast mode ready in 5.2s (context 204800)
+inkwell listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Ollama: /api)

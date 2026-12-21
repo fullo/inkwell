@@ -1,0 +1,11 @@
+# {"args": ["F:\\claude\\b-a081\\release\\inkwell.exe", "serve", "--port", "8097", "--mode", "fast", "--model", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-UD-IQ3_XXS.gguf", "--model-precise", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-official-NVFP4.gguf", "--kv-cache-dir", "F:\\Claude-Data\\F--GitHub-Inference\\ckpt-ring\\run_bad_A_fast\\cache2"], "env": {"INKWELL_NO_SPLITK": "1"}}
+kernels compiled in 939.27ms
+uploaded 10.61 GiB of weights in 4.83s
+KV cache of the global-attention layers: Mix(8192)
+prefill chunk: 1024 tokens
+VRAM: 0.76 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\F--GitHub-Inference\ckpt-ring\run_bad_A_fast\cache2\c09a7f06fb9d8adb-15013.inkv is damaged (kv cache: the checkpoints end at 1102390831, the file has 551195415 bytes), deleted
+disk KV cache: F:\Claude-Data\F--GitHub-Inference\ckpt-ring\run_bad_A_fast\cache2 (0 usable files, 0 named sessions)
+Fast mode ready in 6.0s (context 204800)
+inkwell listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV saved to disk: 15013 tokens, 2 checkpoints, 3.3s

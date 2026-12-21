@@ -1,0 +1,3 @@
+p512 13.76 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0205734, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 0}, "total_token
+p1024r 2.71 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0191096, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 14978}, "total_t
+p1024 11.59 {"completion_tokens": 128, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0160991, "inkwell_stop_reason": "length", "prompt_tokens": 15013, "prompt_tokens_details": {"cached_tokens": 0}, "total_token

@@ -1,0 +1,15 @@
+# {"args": ["F:\\claude\\b-a081\\release\\inkwell.exe", "serve", "--port", "8097", "--mode", "precise", "--kv", "q8", "--model", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-UD-IQ3_XXS.gguf", "--model-precise", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-official-NVFP4.gguf", "--kv-cache-dir", "F:\\Claude-Data\\F--GitHub-Inference\\ckpt-ring\\run_port_A_precise\\cache2"], "env": {"INKWELL_NO_SPLITK": "1", "INKWELL_PT": "1024"}}
+kernels compiled in 715.59ms
+weights in RAM (PCIe): 614 least used experts (129 in the looped layers; profile: built-in, prefill weight 4), 2.56 GiB (free VRAM 14.81 GiB, KV+buffers 3.08 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 11.49 GiB of weights in 9.30s
+KV cache of the global-attention layers: Q8
+expert cache on the GPU: 2458 places in VRAM, 614 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 221 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+prefill chunk: 1024 tokens
+VRAM: 0.45 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\F--GitHub-Inference\ckpt-ring\run_port_A_precise\cache2 (0 usable files, 0 named sessions)
+Precise mode ready in 10.3s (context 65536)
+inkwell listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Ollama: /api)
+expert cache: 351 experts brought from RAM in 128 tokens (0.71% of the picks, 12.3 MB/token)
+KV saved to disk: 15013 tokens, 2 checkpoints, 2.6s

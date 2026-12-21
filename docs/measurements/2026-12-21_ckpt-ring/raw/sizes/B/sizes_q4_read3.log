@@ -1,0 +1,13 @@
+kernels compiled in 783.04ms
+uploaded 10.61 GiB of weights in 4.40s
+KV cache of the global-attention layers: Q4
+prefill chunk: 2048 tokens
+VRAM: 0.60 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4 (5 usable files, 0 named sessions)
+Fast mode ready in 5.3s (context 140000)
+inkwell listening on http://127.0.0.1:8087  (GUI: /  OpenAI: /v1  Ollama: /api)
+KV from disk: 60236 tokens in 0.34s (F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4\62b8ecd14dd5bb9d-60253.inkv)
+KV from disk: 86614 tokens in 0.47s (F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4\873a7ded24b671ce-86631.inkv)
+KV from disk: 116552 tokens in 0.51s (F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4\753995893089c8cb-116569.inkv)
+KV from disk: 13063 tokens in 0.16s (F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4\4d605bb329ee7e41-13080.inkv)
+KV from disk: 38743 tokens in 0.24s (F:\Claude-Data\F--GitHub-Inference\ckpt-ring\sizes_B\cache_sizes_q4\5bd093d2468095f5-38760.inkv)

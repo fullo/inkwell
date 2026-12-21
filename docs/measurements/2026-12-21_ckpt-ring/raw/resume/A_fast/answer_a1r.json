@@ -1,0 +1,32 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "",
+    "reasoning_content": "The user wants a list of main components of this codebase, each with file and what it does, at most 10 lines. Need answer based on provided files. Need be concise. We can list components: llama-adapter.cpp/h (cvec and LoRA adapters), llama-batch.h (batch/ubatch structures and allocr), llama-chat.h (chat templates), llama-cparams.h/cpp (context params), llama-io.h/cpp (I/O abstraction), llama-quant.h (empty placeholder), llama-sampler",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1797814366,
+ "id": "chatcmpl-86c4671d5bd3c5b5",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 72.37726695636799,
+  "prompt_per_second": 63.85029695860968
+ },
+ "usage": {
+  "completion_tokens": 128,
+  "inkwell_checkpoints": [],
+  "inkwell_queue_s": 3.1060414,
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 15013,
+  "prompt_tokens_details": {
+   "cached_tokens": 14978
+  },
+  "total_tokens": 15141
+ }
+}

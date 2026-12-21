@@ -1,0 +1,10 @@
+{
+ "server_start_s": {
+  "pt512": 38.761242389678955,
+  "pt1024_resume": 6.0490007400512695,
+  "pt1024_cold": 6.061561107635498
+ },
+ "cache1_after_pt512": [],
+ "cache1_files": [],
+ "cache2_files": []
+}
