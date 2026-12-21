@@ -1,0 +1,32 @@
+{
+ "choices": [
+  {
+   "finish_reason": "length",
+   "index": 0,
+   "message": {
+    "content": "",
+    "reasoning_content": "We need answer user's multi-part question. Need compute carefully. We can reason here. Need parse CSV. We need compute good units = units_made - scrap. For each plant, total good / total planned over whole period (Jan-Aug 2026). Determine worst ratio. Then determine whether downtime explains it or scrap larger cause. Need show figures. Need interpret \"downtime explain it, or is scrap the larger cause?\" We need compare contributions to shortfall vs planned. For each plant, planned - good = (planned - made) + scrap? Let's define shortfall =",
+    "role": "assistant"
+   }
+  }
+ ],
+ "created": 1797857871,
+ "id": "chatcmpl-86c43f8c31aacf41",
+ "model": "inkling-2-mini",
+ "object": "chat.completion",
+ "timings": {
+  "predicted_per_second": 67.21487044990116,
+  "prompt_per_second": 1402.5799778956048
+ },
+ "usage": {
+  "completion_tokens": 128,
+  "inkwell_checkpoints": [],
+  "inkwell_queue_s": 1.9299096,
+  "inkwell_stop_reason": "length",
+  "prompt_tokens": 2115,
+  "prompt_tokens_details": {
+   "cached_tokens": 0
+  },
+  "total_tokens": 2243
+ }
+}

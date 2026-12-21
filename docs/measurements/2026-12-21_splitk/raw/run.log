@@ -1,0 +1,56 @@
+[2026-12-21 12:26:24Z] === check
+[2026-12-21 12:26:24Z] check B_precise_gpu-check_r1 vram_before=1379
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:29:32Z] check B_precise_pcheck_r1 vram_before=1352
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:31:36Z] check A_precise_gpu-check_r1 vram_before=1353
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:33:43Z] check A_precise_pcheck_r1 vram_before=1346
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:35:48Z] check B_precise_gpu-check_r2 vram_before=1346
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:37:56Z] check B_precise_pcheck_r2 vram_before=1346
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:39:59Z] === iq3
+[2026-12-21 12:40:00Z] check B_iq3_gpu-check_r1 vram_before=1346
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+[2026-12-21 12:41:42Z] check B_iq3_pcheck_r1 vram_before=1346
+summary: 33 steps, max KL 0.01665 at step 25, mean KL 0.00472, argmax agreement 31/33 (93.9%)
+[2026-12-21 12:43:15Z] check B_iq3_gpu-check_r2 vram_before=1346
+summary: 114 steps, max KL 0.10811 at step 51, mean KL 0.00741, argmax agreement 113/114 (99.1%)
+[2026-12-21 12:44:51Z] check B_iq3_pcheck_r2 vram_before=1358
+summary: 33 steps, max KL 0.01665 at step 25, mean KL 0.00472, argmax agreement 31/33 (93.9%)
+[2026-12-21 12:46:24Z] === speed
+[2026-12-21 12:46:24Z] sp_A_precise_r1 start vram_before=1350
+[2026-12-21 12:47:41Z] sp_A_precise_r1 end exit=0
+[2026-12-21 12:47:42Z] sp_A_iq3_r1 start vram_before=1350
+[2026-12-21 12:48:10Z] sp_A_iq3_r1 end exit=0
+[2026-12-21 12:48:11Z] sp_B_precise_r1 start vram_before=1349
+[2026-12-21 12:49:27Z] sp_B_precise_r1 end exit=0
+[2026-12-21 12:49:28Z] sp_B_iq3_r1 start vram_before=1349
+[2026-12-21 12:49:57Z] sp_B_iq3_r1 end exit=0
+[2026-12-21 12:49:57Z] sp_A_precise_r2 start vram_before=1349
+[2026-12-21 12:50:39Z] sp_A_precise_r2 end exit=0
+[2026-12-21 12:50:40Z] sp_A_iq3_r2 start vram_before=1352
+[2026-12-21 12:51:09Z] sp_A_iq3_r2 end exit=0
+[2026-12-21 12:51:09Z] sp_B_precise_r2 start vram_before=1352
+[2026-12-21 12:51:51Z] sp_B_precise_r2 end exit=0
+[2026-12-21 12:51:52Z] sp_B_iq3_r2 start vram_before=1351
+[2026-12-21 12:52:20Z] sp_B_iq3_r2 end exit=0
+[2026-12-21 12:52:20Z] === turns
+[2026-12-21 12:52:21Z] turns_B1 start vram_before=1347
+[2026-12-21 12:53:34Z] turns_B1 end exit=0
+[2026-12-21 12:53:35Z] turns_A1 start vram_before=1357
+[2026-12-21 12:54:47Z] turns_A1 end exit=0
+[2026-12-21 12:54:47Z] turns_B2 start vram_before=1349
+[2026-12-21 12:55:59Z] turns_B2 end exit=0
+[2026-12-21 12:55:59Z] === resume
+[2026-12-21 12:56:00Z] resume_B start vram_before=1358
+[2026-12-21 12:58:41Z] resume_B end exit=0
+[2026-12-21 12:58:41Z] all.sh finished: check iq3 speed turns resume
+[2026-12-21 13:00:27Z] === check
+[2026-12-21 13:00:28Z] check A_precise_gpu-check_r2 vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:02:34Z] check A_precise_pcheck_r2 vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:04:37Z] all.sh finished: check
