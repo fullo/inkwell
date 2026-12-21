@@ -1,0 +1,5 @@
+{
+  "name": "inkwell-regress",
+  "version": "0.1.0",
+  "description": "The inkwell skill (Inkling writes the code through ask.py, Claude coordinates), for tests/regress-codegen"
+}
