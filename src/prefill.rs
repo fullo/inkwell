@@ -4,6 +4,7 @@
 
 use super::*;
 
+#[derive(Clone, Default)]
 pub struct PBufs {
     tok: u64,
     cur: u64,
@@ -61,69 +62,105 @@ pub const ATTN_SPLITS: usize = 9;
 
 impl PBufs {
     pub fn new(stream: &Arc<CudaStream>, c: &Config, pt: usize) -> Result<Self> {
-        let alloc = |n: usize| -> Result<u64> { Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()) };
-        let f = |n: usize| alloc(4 * n * pt);
+        Self::layout(c, pt, None, &mut |n| Ok(stream.alloc_zeros::<u8>(n.max(4))?.leak().tracked()))
+    }
+
+    /// Bytes of the buffers that grow with the chunk (all but the fixed ones), laid out in one block by `in_block`.
+    pub fn block_bytes(c: &Config, pt: usize) -> usize {
+        let mut top = 0u64;
+        let fixed = PBufs::default();
+        let _ = Self::layout(c, pt, Some(&fixed), &mut |n| {
+            let a = top;
+            top += n.max(4).next_multiple_of(256) as u64;
+            Ok(a)
+        });
+        top as usize
+    }
+
+    /// The buffers of a chunk of `pt` tokens inside the block at `base` (`block_bytes` long); the fixed ones (the
+    /// verification of drafted tokens, the activations of small GEMMs) are those of `fixed`.
+    pub fn in_block(c: &Config, pt: usize, base: u64, fixed: &PBufs) -> Result<Self> {
+        let mut top = base;
+        Self::layout(c, pt, Some(fixed), &mut |n| {
+            let a = top;
+            top += n.max(4).next_multiple_of(256) as u64;
+            Ok(a)
+        })
+    }
+
+    fn layout(c: &Config, pt: usize, fixed: Option<&PBufs>, alloc: &mut dyn FnMut(usize) -> Result<u64>) -> Result<Self> {
         let d = c.n_embd;
         let kvd = c.n_head_kv * c.head_dim;
         let nh = c.n_head * c.head_dim;
         let k = c.n_expert_used;
-        Ok(PBufs {
-            tok: alloc(4 * pt)?,
-            cur: f(d)?,
-            pool: f(POOL * d)?,
-            inbuf: f(3 * d)?,
-            ctlout: f(3 * d)?,
-            msg: f(4 * d)?,
-            ctlg: f(4 * 64)?,
-            normed: f(3 * d)?,
-            q: f(nh)?,
-            kr: f(kvd)?,
-            vr: f(kvd)?,
-            kd: f(64)?,
-            vd: f(64)?,
-            kbuf: f(kvd)?,
-            vbuf: f(kvd)?,
-            r: f(c.n_head * c.n_rel)?,
-            sinks: f(c.n_head)?,
-            gate: f(nh)?,
-            att: f(nh)?,
-            ao: f(d)?,
-            ffn_inp: f(d)?,
-            x: f(d)?,
-            xn: f(d)?,
-            rlog: f(c.n_expert)?,
-            ids: f(k)?,
-            w: f(k)?,
-            off: alloc(4 * (2 * c.n_expert + 3))?,
-            alist: f(k)?,
-            gu: f(k * 2 * c.n_ff_exp)?,
-            h: f(k * c.n_ff_exp)?,
-            dy: f(k * d)?,
-            moe: f(d)?,
-            vlogits: alloc(4 * 16 * 201024)?,
-            vdrafts: alloc(4 * 16)?,
-            vout: alloc(4 * 4 * 16)?,
-            sxq: alloc(16 * 8 * 4608)?,
-            // the largest GEMM input of a chunk: the expert down projections (k rows per token of n_ff_exp)
-            // or the attention output (n_head * head_dim) or the controller input (2 * n_embd)
-            qx: alloc(pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d))?,
-            qxd: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
-            qxs: alloc(4 * pt * (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d) / 32)?,
-            sxd: alloc(4 * 16 * 8 * 144)?,
-            sxs: alloc(4 * 16 * 8 * 144)?,
-            cat: f(2 * d)?,
-            cg: f(64)?,
-            ga: f(d)?,
-            fo: f(d)?,
-            pml: f(ATTN_SPLITS * c.n_head * 2)?,
-            pacc: f(ATTN_SPLITS * nh)?,
-        })
+        let fp = 4 * pt;
+        // the largest GEMM input of a chunk: the expert down projections (k rows per token of n_ff_exp)
+        // or the attention output (n_head * head_dim) or the controller input (2 * n_embd)
+        let qw = (k * c.n_ff_exp).max(c.n_head * c.head_dim).max(2 * d);
+        let mut b = PBufs {
+            tok: alloc(fp)?,
+            cur: alloc(fp * d)?,
+            pool: alloc(fp * POOL * d)?,
+            inbuf: alloc(fp * 3 * d)?,
+            ctlout: alloc(fp * 3 * d)?,
+            msg: alloc(fp * 4 * d)?,
+            ctlg: alloc(fp * 4 * 64)?,
+            normed: alloc(fp * 3 * d)?,
+            q: alloc(fp * nh)?,
+            kr: alloc(fp * kvd)?,
+            vr: alloc(fp * kvd)?,
+            kd: alloc(fp * 64)?,
+            vd: alloc(fp * 64)?,
+            kbuf: alloc(fp * kvd)?,
+            vbuf: alloc(fp * kvd)?,
+            r: alloc(fp * c.n_head * c.n_rel)?,
+            sinks: alloc(fp * c.n_head)?,
+            gate: alloc(fp * nh)?,
+            att: alloc(fp * nh)?,
+            ao: alloc(fp * d)?,
+            ffn_inp: alloc(fp * d)?,
+            x: alloc(fp * d)?,
+            xn: alloc(fp * d)?,
+            rlog: alloc(fp * c.n_expert)?,
+            ids: alloc(fp * k)?,
+            w: alloc(fp * k)?,
+            alist: alloc(fp * k)?,
+            gu: alloc(fp * k * 2 * c.n_ff_exp)?,
+            h: alloc(fp * k * c.n_ff_exp)?,
+            dy: alloc(fp * k * d)?,
+            moe: alloc(fp * d)?,
+            qx: alloc(pt * qw)?,
+            qxd: alloc(4 * pt * qw / 32)?,
+            qxs: alloc(4 * pt * qw / 32)?,
+            cat: alloc(fp * 2 * d)?,
+            cg: alloc(fp * 64)?,
+            ga: alloc(fp * d)?,
+            fo: alloc(fp * d)?,
+            pml: alloc(fp * ATTN_SPLITS * c.n_head * 2)?,
+            pacc: alloc(fp * ATTN_SPLITS * nh)?,
+            ..PBufs::default()
+        };
+        match fixed {
+            Some(f) => {
+                (b.off, b.vlogits, b.vdrafts, b.vout, b.sxq, b.sxd, b.sxs) = (f.off, f.vlogits, f.vdrafts, f.vout, f.sxq, f.sxd, f.sxs);
+            }
+            None => {
+                b.off = alloc(4 * (2 * c.n_expert + 3))?;
+                b.vlogits = alloc(4 * 16 * 201024)?;
+                b.vdrafts = alloc(4 * 16)?;
+                b.vout = alloc(4 * 4 * 16)?;
+                b.sxq = alloc(16 * 8 * 4608)?;
+                b.sxd = alloc(4 * 16 * 8 * 144)?;
+                b.sxs = alloc(4 * 16 * 8 * 144)?;
+            }
+        }
+        Ok(b)
     }
 }
 
 /// Chunks smaller than this read the experts in RAM directly over PCIe (few tokens touch few experts); larger ones
 /// copy the cold experts of each layer to VRAM once (see StageRt).
-const STAGE_MIN_TOKENS: usize = 64;
+pub(crate) const STAGE_MIN_TOKENS: usize = 64;
 
 impl Engine {
     /// physical layer of the v-th layer visit of a token (prelude, then the loop n_passes times, then the rest)
@@ -197,7 +234,7 @@ impl Engine {
         Ok((l.gate_up.stage_tab[0] != 0 || l.down.stage_tab[0] != 0).then_some(v % 2))
     }
     fn pool_b(&self, i: usize, t: usize) -> u64 {
-        self.pb.pool
+        self.pbuf().pool
             + (i * t * self.cfg.n_embd * 4) as u64
     }
 
@@ -226,7 +263,7 @@ impl Engine {
                 _ => bail!("no gemvt for {:?}", w.ty),
             };
             let nx = n.div_ceil(x_div);
-            let p = &self.pb;
+            let p = self.pbuf();
             let key = (x, nx, w.cols);
             if !matches!(w.ty, GgmlType::F32 | GgmlType::BF16) && self.qcache.get() != key {
                 self.qcache.set(key);
@@ -282,7 +319,7 @@ impl Engine {
             _ => "",
         };
         if !tc.is_empty() && w.cols % 64 == 0 && !env_flag("INKWELL_GEMM_F32") {
-            let p = &self.pb;
+            let p = self.pbuf();
             let nx = n.div_ceil(x_div);
             self.launch("quant_q8s", (1, nx as u32), 256, 0, &[A::P(x), A::P(p.qx), A::P(p.qxd), A::P(p.qxs), A::I(w.cols as i32)])?;
             let (gz, alist, off) = if grouped { (self.cfg.n_expert as u32, p.alist, p.off) } else { (1, 0, 0) };
@@ -441,7 +478,7 @@ impl Engine {
             GgmlType::F16 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
         };
         let (mut gz, alist, off) = if grouped {
-            (self.cfg.n_expert as u32, self.pb.alist, self.pb.off)
+            (self.cfg.n_expert as u32, self.pbuf().alist, self.pbuf().off)
         } else {
             (1, 0, 0)
         };
@@ -498,7 +535,7 @@ impl Engine {
         for (i, &b) in blocks.iter().enumerate() {
             idx[i] = b as i32;
         }
-        let mut args = vec![A::P(self.pb.pool)];
+        let mut args = vec![A::P(self.pbuf().pool)];
         args.extend(idx.iter().map(|&v| A::I(v)));
         args.extend([
             A::I(blocks.len() as i32),
@@ -520,7 +557,7 @@ impl Engine {
     fn control_b(&self, t: usize, lp: &GLoop, j0: usize, inp: &[u64], outs: &[u64]) -> Result<()> {
         let d = self.cfg.n_embd;
         let td = (t * d * 4) as u64;
-        let p = &self.pb;
+        let p = self.pbuf();
         for (i, (&x, &o)) in inp.iter().zip(outs).enumerate() {
             let j = j0 + i;
             let msg = p.msg + j as u64 * td;
@@ -623,7 +660,7 @@ impl Engine {
         msgs: Option<&GLoop>,
     ) -> Result<()> {
         let c = &self.cfg;
-        let p = &self.pb;
+        let p = self.pbuf();
         let l = &self.layers[il];
         let stage_k = self.stage_enter(il)?;
         let s = &self.slots[slot];
@@ -986,9 +1023,10 @@ impl Engine {
         if t == 0 || t > self.pt {
             bail!("bad chunk size {t}");
         }
+        self.chunk_bufs(t)?;
         self.kv_write(t)?;
         let c = &self.cfg;
-        let p = &self.pb;
+        let p = self.pbuf();
         let d = c.n_embd;
         let td = (t * d * 4) as u64;
         let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
@@ -1015,7 +1053,7 @@ impl Engine {
     }
 
     pub fn pb_tok(&self) -> u64 {
-        self.pb.tok
+        self.pbuf().tok
     }
 
     pub fn chunk_body_pub(&self, t: usize) -> Result<()> {
@@ -1031,7 +1069,7 @@ impl Engine {
             }
         }
         let c = &self.cfg;
-        let p = &self.pb;
+        let p = self.pbuf();
         let d = c.n_embd;
         let td = (t * d * 4) as u64;
         self.launch(
@@ -1185,7 +1223,8 @@ impl Engine {
         if t > 16 {
             bail!("at most 15 drafted tokens");
         }
-        let p = &self.pb;
+        self.chunk_bufs(t)?;
+        let p = self.pbuf();
         let p0 = self.pos()?;
         let mut toks = vec![cur as i32];
         toks.extend(drafts.iter().map(|&x| x as i32));

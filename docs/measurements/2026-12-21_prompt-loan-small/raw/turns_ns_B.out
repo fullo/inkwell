@@ -1,0 +1,10 @@
+server up in 45.3 s
+1 2.94 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003818, "inkwell_stop_reason": "length", "prompt_tokens": 96, "prompt_tokens_details": {"cached_tokens": 0}, "total_tokens": 296} {"predicted_per_second": 73.51308483288693, "prompt_per_second": 447.53054046305425}
+    expert places lent by the prompt reading: retired 58 (now 82 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 58 (now 140 in use), 0 MB copied
+    elastic expert places: retired 32 (now 189 in use), 0 MB copied
+2 2.88 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003463, "inkwell_stop_reason": "length", "prompt_tokens": 140, "prompt_tokens_details": {"cached_tokens": 96}, "total_tokens": 340} {"predicted_per_second": 75.18902144045023, "prompt_per_second": 204.06667785941477}
+3 2.9 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003965, "inkwell_stop_reason": "length", "prompt_tokens": 186, "prompt_tokens_details": {"cached_tokens": 140}, "total_tokens": 386} {"predicted_per_second": 74.737452002207, "prompt_per_second": 210.6954507187921}
+4 2.88 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0005046, "inkwell_stop_reason": "length", "prompt_tokens": 235, "prompt_tokens_details": {"cached_tokens": 186}, "total_tokens": 435} {"predicted_per_second": 75.06536786065016, "prompt_per_second": 233.9664912236304}
+5 2.89 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0008514, "inkwell_stop_reason": "length", "prompt_tokens": 269, "prompt_tokens_details": {"cached_tokens": 235}, "total_tokens": 469} {"predicted_per_second": 74.55123511267749, "prompt_per_second": 170.18269111891615}
+6 2.89 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0009012, "inkwell_stop_reason": "length", "prompt_tokens": 309, "prompt_tokens_details": {"cached_tokens": 269}, "total_tokens": 509} {"predicted_per_second": 74.57313962015724, "prompt_per_second": 198.7274487817262}

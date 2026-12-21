@@ -1,0 +1,46 @@
+[2026-12-21 10:50:58] check A precise q8 ctx65536 gpu-check vram_before=1411
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:53:04] check B precise q8 ctx65536 gpu-check vram_before=1411
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:55:11] check A precise q8 ctx65536 pcheck vram_before=1430
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:57:14] check B precise q8 ctx65536 pcheck vram_before=1436
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 10:59:17] check A precise q8 ctx65536 pcheck-nosplitk vram_before=1436
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 11:01:19] check B precise q8 ctx65536 pcheck-nosplitk vram_before=1436
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 11:03:22] === turns
+[2026-12-21 11:03:22] turns_A start vram_before=1436
+[2026-12-21 11:04:34] turns_A end exit=0
+[2026-12-21 11:04:35] turns_B start vram_before=1482
+[2026-12-21 11:05:46] turns_B end exit=0
+[2026-12-21 11:05:47] turns_Bfill start vram_before=1450
+[2026-12-21 11:06:58] turns_Bfill end exit=0
+[2026-12-21 11:06:58] === turns_ns
+[2026-12-21 11:06:59] turns_ns_A start vram_before=1418
+[2026-12-21 11:08:11] turns_ns_A end exit=0
+[2026-12-21 11:08:11] turns_ns_B start vram_before=1418
+[2026-12-21 11:09:24] turns_ns_B end exit=0
+[2026-12-21 11:09:24] turns_ns_Bfill start vram_before=1418
+[2026-12-21 11:10:36] turns_ns_Bfill end exit=0
+[2026-12-21 11:10:36] === speed
+[2026-12-21 11:10:37] sp_A start vram_before=1418
+[2026-12-21 11:11:52] sp_A end exit=0
+[2026-12-21 11:11:53] sp_B start vram_before=1418
+[2026-12-21 11:12:35] sp_B end exit=0
+[2026-12-21 11:12:35] sp_A2 start vram_before=1418
+[2026-12-21 11:13:17] sp_A2 end exit=0
+[2026-12-21 11:13:18] sp_B2 start vram_before=1418
+[2026-12-21 11:14:00] sp_B2 end exit=0
+[2026-12-21 11:14:00] === pt
+[2026-12-21 11:14:00] pt_1024 start vram_before=1418
+[2026-12-21 11:14:38] pt_1024 end exit=0
+[2026-12-21 11:14:38] pt_1024b start vram_before=1418
+[2026-12-21 11:15:16] pt_1024b end exit=0
+[2026-12-21 11:15:17] turns_pt start vram_before=1418
+[2026-12-21 11:16:29] turns_pt end exit=0
+[2026-12-21 11:16:29] === resume
+[2026-12-21 11:16:30] resume_B_precise start vram_before=1418
+[2026-12-21 11:19:23] resume_B_precise end exit=0
+[2026-12-21 11:19:23] all.sh finished: turns turns_ns speed pt resume

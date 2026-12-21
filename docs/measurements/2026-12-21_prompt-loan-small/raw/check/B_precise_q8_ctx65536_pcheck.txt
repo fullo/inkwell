@@ -1,0 +1,35 @@
+step 0: KL 0.05114 p_top cpu 0.1205 argmax gpu 149917 cpu 149917
+step 1: KL 0.00357 p_top cpu 0.0508 argmax gpu 179358 cpu 179358
+step 2: KL 0.01249 p_top cpu 0.1809 argmax gpu 164881 cpu 164881
+step 3: KL 0.00347 p_top cpu 0.1826 argmax gpu 149884 cpu 149884
+step 4: KL 0.00425 p_top cpu 0.1318 argmax gpu 149878 cpu 149878
+step 5: KL 0.00189 p_top cpu 0.0781 argmax gpu 150399 cpu 150399
+step 6: KL 0.00160 p_top cpu 0.1402 argmax gpu 150857 cpu 150857
+step 7: KL 0.00048 p_top cpu 0.4194 argmax gpu 156563 cpu 156563
+step 8: KL 0.00047 p_top cpu 0.9974 argmax gpu 149879 cpu 149879
+step 9: KL 0.00294 p_top cpu 0.8877 argmax gpu 151137 cpu 151137
+step 10: KL 0.00180 p_top cpu 0.3138 argmax gpu 11 cpu 13
+step 11: KL 0.00378 p_top cpu 0.1162 argmax gpu 149917 cpu 149917
+step 12: KL 0.00168 p_top cpu 0.0805 argmax gpu 179358 cpu 179358
+step 13: KL 0.00159 p_top cpu 0.3978 argmax gpu 164881 cpu 164881
+step 14: KL 0.00093 p_top cpu 0.4859 argmax gpu 149884 cpu 149884
+step 15: KL 0.00090 p_top cpu 0.3859 argmax gpu 149878 cpu 149878
+step 16: KL 0.00372 p_top cpu 0.6916 argmax gpu 150399 cpu 150399
+step 17: KL 0.00023 p_top cpu 0.9773 argmax gpu 150857 cpu 150857
+step 18: KL 0.00021 p_top cpu 0.9946 argmax gpu 156563 cpu 156563
+step 19: KL 0.00001 p_top cpu 0.9984 argmax gpu 149879 cpu 149879
+step 20: KL 0.00002 p_top cpu 0.9970 argmax gpu 151137 cpu 151137
+step 21: KL 0.00008 p_top cpu 0.9515 argmax gpu 13 cpu 13
+step 22: KL 0.00549 p_top cpu 0.1241 argmax gpu 149917 cpu 149917
+step 23: KL 0.00180 p_top cpu 0.1807 argmax gpu 179358 cpu 179358
+step 24: KL 0.00054 p_top cpu 0.7437 argmax gpu 164881 cpu 164881
+step 25: KL 0.00152 p_top cpu 0.7638 argmax gpu 149884 cpu 149884
+step 26: KL 0.00304 p_top cpu 0.8606 argmax gpu 149878 cpu 149878
+step 27: KL 0.00153 p_top cpu 0.9711 argmax gpu 150399 cpu 150399
+step 28: KL 0.00165 p_top cpu 0.9890 argmax gpu 150857 cpu 150857
+step 29: KL 0.00031 p_top cpu 0.9966 argmax gpu 156563 cpu 156563
+step 30: KL 0.00287 p_top cpu 0.9894 argmax gpu 149879 cpu 149879
+step 31: KL 0.00475 p_top cpu 0.9951 argmax gpu 151137 cpu 151137
+step 32: KL 0.00052 p_top cpu 0.9788 argmax gpu 13 cpu 13
+summary: 33 steps, max KL 0.05114 at step 0, mean KL 0.00367, argmax agreement 32/33 (97.0%)
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))

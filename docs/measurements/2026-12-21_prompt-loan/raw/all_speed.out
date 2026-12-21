@@ -1,0 +1,8 @@
+[2026-12-21 10:12:06] === speed
+[2026-12-21 10:12:06] sp_A start vram_before=1448
+[2026-12-21 10:13:23] sp_A end exit=0
+[2026-12-21 10:13:24] sp_B start vram_before=1421
+[2026-12-21 10:14:06] sp_B end exit=0
+[2026-12-21 10:14:07] sp_Bnl start vram_before=1421
+[2026-12-21 10:14:48] sp_Bnl end exit=0
+[2026-12-21 10:14:48] all.sh finished: speed

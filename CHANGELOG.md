@@ -8,6 +8,18 @@
   1,024; a file saved with one chunk now loads into an engine reading prompts with another. **File format change:**
   disk-cache files written by 0.8.1 and earlier do not match the new signature and are ignored (the prompt is read
   again). The Mac backend is unchanged.
+- **Prompt buffers lent to the experts (CUDA, off by default, `INKWELL_LOAN=1`):** with experts in RAM, the
+  chunk buffers and the staging buffers of prompt reading are idle while tokens are generated; with `INKWELL_LOAN=1`
+  they hold extra places of the GPU expert cache, and the prompt is read in chunks of 1,024 tokens instead of 512
+  (unless `INKWELL_PT` forces a size). The places start empty at each answer and the expert cache fills them on its
+  misses (a one-way copy each; `INKWELL_LOAN_FILL=1` copies the most used experts into all of them at once). Those
+  in the chunk buffers go back (no bytes move) before a prompt chunk of more than 256 tokens, those in the staging
+  buffers before a chunk of 64 or more; chunks of up to 256 tokens have small buffers of their own
+  (`INKWELL_LOAN_SMALL` changes the size; their VRAM is set aside before the experts are placed, so a few more
+  experts are in RAM while a prompt is read). Precise file, 8-bit KV, 0.8.1 → `INKWELL_LOAN=1`: 32K prompt 1,315 →
+  1,516 tokens/s, generation 61.6 → 62.2; six short turns 17.49 → 17.33 s; with 512-token chunks the quality checks
+  give the same digits and resumed answers are identical to cold ones
+  ([docs/measurements/2026-12-21_prompt-loan-small](docs/measurements/2026-12-21_prompt-loan-small/results.md)).
 
 ## v0.8.1 (2026-12-20)
 

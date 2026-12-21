@@ -1,0 +1,33 @@
+[2026-12-21 12:38:45] === check
+[2026-12-21 12:38:46] check A_default_gpu-check vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:40:53] check B_default_gpu-check vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:43:03] check A_default_pcheck vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:45:07] check B_default_pcheck vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:47:12] check A_default_pcheck-nosplitk vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:49:17] check B_default_pcheck-nosplitk vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:51:21] === speed
+[2026-12-21 12:51:21] matrix A_default_precise_q8_32768_r1 vram_before=1349
+[2026-12-21 12:52:37] matrix A_default_precise_q8_32768_r1 end
+[2026-12-21 12:52:38] matrix B_default_precise_q8_32768_r1 vram_before=1349
+[2026-12-21 12:53:19] matrix B_default_precise_q8_32768_r1 end
+[2026-12-21 12:53:20] matrix A_default_precise_q8_32768_r2 vram_before=1349
+[2026-12-21 12:54:02] matrix A_default_precise_q8_32768_r2 end
+[2026-12-21 12:54:03] matrix B_default_precise_q8_32768_r2 vram_before=1349
+[2026-12-21 12:54:45] matrix B_default_precise_q8_32768_r2 end
+[2026-12-21 12:54:45] === loan
+[2026-12-21 12:54:46] check B_loan_gpu-check vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:56:55] check B_loan_pcheck vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 12:58:59] check B_loan_pcheck-nosplitk vram_before=1349
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:01:04] matrix B_loan_precise_q8_32768 vram_before=1349
+[2026-12-21 13:01:43] matrix B_loan_precise_q8_32768 end
+[2026-12-21 13:01:43] === iq3
+[2026-12-21 13:01:43] run.sh finished: check speed loan iq3

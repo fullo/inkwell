@@ -371,7 +371,7 @@ fn main() -> Result<()> {
                     eprintln!("{name} context: {ctx} tokens; no context keeps every weight in VRAM ({:.2} GiB free), the least used experts go to RAM", vram::gib(free));
                 }
             }
-            let pt = gpu::forced_chunk().unwrap_or_else(|| plan.chunk(bytes, free, ctx));
+            let pt = gpu::forced_chunk().unwrap_or_else(|| plan.engine_chunk(bytes, free, ctx, shared::loan_enabled()));
             if cfg!(target_os = "macos") && cap.is_none() && !plan.fits(bytes, free, pt, ctx) {
                 // the Metal engine keeps every weight in the memory the GPU may use: there is no RAM to move experts to
                 eprintln!(

@@ -1,0 +1,17 @@
+# {"args": ["F:\\claude\\b-loan2\\release\\inkwell.exe", "serve", "--port", "8097", "--mode", "precise", "--kv", "q8", "--model", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-UD-IQ3_XXS.gguf", "--model-precise", "F:\\GitHub\\Inference\\models\\Inkling-2-Mini-official-NVFP4.gguf", "--kv-cache-dir", "F:\\Claude-Data\\F--GitHub-Inference\\prompt-loan-small\\run_resume_B_precise\\cache1"], "env": {"INKWELL_NO_SPLITK": "1", "INKWELL_ELASTIC_LOG": "1"}}
+kernels compiled in 797.39ms
+weights in RAM (PCIe): 557 least used experts (81 in the looped layers; profile: built-in, prefill weight 4), 2.32 GiB (free VRAM 14.81 GiB, KV+buffers 2.66 GiB)
+prompt reading: experts in RAM copied to VRAM once per layer, 2 x 130 MB of staging buffers
+uploaded 11.73 GiB of weights in 8.56s
+KV cache of the global-attention layers: Q8
+expert cache on the GPU: 2515 places in VRAM, 557 in RAM, least recently used out (INKWELL_NO_EXPERT_LRU=1: fixed placement)
+elastic expert places: 221 in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)
+expert places lent by the prompt reading: 140 in its buffers, used while tokens are generated, given back before each prompt chunk (INKWELL_NO_LOAN=1: off)
+prefill chunk: 512 tokens
+VRAM: 0.50 GiB free of 15.90 GiB
+disk KV cache: F:\Claude-Data\F--GitHub-Inference\prompt-loan-small\run_resume_B_precise\cache1 (1 usable files, 0 named sessions)
+Precise mode ready in 9.6s (context 65536)
+inkwell listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Ollama: /api)
+elastic expert places: retired 86 (now 135 in use), 0 MB copied
+KV from disk: 14978 tokens in 0.27s (F:\Claude-Data\F--GitHub-Inference\prompt-loan-small\run_resume_B_precise\cache1\c09a7f06fb9d8adb-15013.inkv)
+expert cache: 152 experts brought from RAM in 128 tokens (0.31% of the picks, 5.3 MB/token)
