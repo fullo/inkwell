@@ -476,7 +476,7 @@ fn build_lru(
     }
     if n_loan > 0 {
         eprintln!(
-            "expert places lent by the prompt reading: {n_loan} in its buffers, used while tokens are generated, given back before each prompt chunk (INKWELL_NO_LOAN=1: off)"
+            "expert places lent by the prompt reading: {n_loan} in its buffers, used while tokens are generated, given back before each prompt chunk of more than {} tokens (INKWELL_LOAN=1)", small_pt()
         );
     }
     Ok(Some(lr))
@@ -1187,7 +1187,7 @@ impl Engine {
                 // the two staging buffers take VRAM too: choose, size the buffers, choose again with that much more to
                 // free, until the buffers needed fit in what was set aside
                 // the small chunk buffers kept apart from the lent block (Engine::chunk_bufs) take VRAM too
-                let mut extra = if !env_flag("INKWELL_NO_LOAN") && std::env::var_os("INKWELL_NO_EXPERT_LRU").is_none() && pt > small_pt() {
+                let mut extra = if crate::shared::loan_enabled() && pt > small_pt() {
                     prefill::PBufs::block_bytes(&cfg, small_pt())
                 } else {
                     0
@@ -1658,7 +1658,7 @@ impl Engine {
         // with experts in RAM the chunk buffers of prompt reading live in one block that lends its VRAM to the
         // expert cache while tokens are generated; chunks of at most small_pt() tokens (chat turns, verification of
         // drafted tokens) have buffers of their own
-        let loan_on = lru_want && pt > small_pt() && !env_flag("INKWELL_NO_LOAN");
+        let loan_on = lru_want && pt > small_pt() && crate::shared::loan_enabled();
         let pblock = if loan_on {
             let n = prefill::PBufs::block_bytes(&cfg, pt);
             let a = stream.alloc_zeros::<u8>(n)?.leak().tracked();

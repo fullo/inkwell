@@ -32,9 +32,12 @@ impl KvMode {
 }
 
 /// Whether the CUDA engine lends the buffers of prompt reading to the experts in RAM while tokens are generated
-/// (INKWELL_NO_LOAN=1 or INKWELL_NO_EXPERT_LRU=1: no). The Metal engine has no experts in RAM.
+/// (off by default: INKWELL_LOAN=1 turns it on, not with INKWELL_NO_EXPERT_LRU=1). The Metal engine has no experts in
+/// RAM.
 pub fn loan_enabled() -> bool {
-    !cfg!(target_os = "macos") && std::env::var_os("INKWELL_NO_LOAN").is_none() && std::env::var_os("INKWELL_NO_EXPERT_LRU").is_none()
+    !cfg!(target_os = "macos")
+        && std::env::var("INKWELL_LOAN").is_ok_and(|v| v == "1")
+        && std::env::var_os("INKWELL_NO_EXPERT_LRU").is_none()
 }
 
 /// The prefill chunk forced with INKWELL_PT (a multiple of 256 between PT and PT_MAX), if any.
