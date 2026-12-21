@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## v0.9.0 (2026-12-22)
+
+For the programs that drive Inkwell: the context of a loop stop in every response, the Claude Code skill as a plugin,
+and a fixed code-generation test. The engine does not change (same kernels, weights, defaults and generated text), so
+this release has **no speed measurements**: the benchmark numbers in the README and in the docs stay those of 0.8.x.
 
 - The `inkwell` skill for Claude Code is now a plugin at the root of the repo (`.claude-plugin/plugin.json`,
   `skills/inkwell/`), installable from the `fullo-plugins` marketplace. `ask.py` also takes the brief from standard
@@ -13,6 +17,12 @@
   stopped, and the last 200 characters before the loop, so that a client can write a precise resume message. In every
   response it has the token counts and the settings used (mode, effort, temperature, `top_p`, guard thresholds). The
   thresholds and the generated text do not change.
+- **A fixed code-generation test:** `tests/regress-codegen` gives the same five-step task (a real C and web project, up
+  to a green CI) to Claude Code with the skill, to Claude Code with Inkling as its model, and to pi with Inkpen, and
+  records tokens, stops and steps done. With the code of this release and Inkpen 12d12ea, pi did 5 steps of 5
+  ([results](tests/regress-codegen/results/2026-12-21.md)); one run, not a success rate.
+- [Inkpen](https://github.com/fullo/inkpen) 0.7.0, the pi extension, comes out with this release: it stops
+  a session that keeps reading lines it has already seen.
 
 ## v0.8.2 (2026-12-21)
 
