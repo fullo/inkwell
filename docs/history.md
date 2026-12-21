@@ -1611,6 +1611,45 @@ What could come into Inkwell, to be measured before it changes anything:
 | conversation memory that grows and takes room from cold experts | the speed of a short conversation on a server started with a large context | the work of CUDA virtual memory, and long conversations must not get slower |
 | 4-bit activations | the speed Strata has | already measured as worse in quality: not for Inkwell's default |
 
+## What we learned from basalt (0.8.2)
+
+[basalt](https://github.com/jesdga95/basalt) is an engine written for Mistral 5 that also runs Inkling-2-Mini on the
+same card. On 2026-12-20, on this PC, it read prompts 2.5 to 2.8 times as fast as Inkwell 0.8
+([data](measurements/2026-12-20_basalt/results.md)); generation cannot be compared, because basalt used a draft model
+and different requests. Its code gave four ideas. There was one rule for trying them: nothing may get worse than in
+0.8.1, resuming work after a restart included.
+
+**1. Save only what is needed.** To resume a conversation Inkwell saves "bookmarks" (checkpoints) to disk. Some
+layers look only at the last 1,024 tokens, and their memory is a ring: a circular track where each new token takes
+the place of the oldest. Up to 0.8.1 a bookmark held the whole ring, including the extra part that is only needed
+while a block of the prompt is read. It is like photocopying the whole notebook when only the last pages are needed.
+0.8.2 saves only the last 1,024 positions: at 116,569 tokens the file goes from 2.60 to 1.59 GB with 4-bit memory, and
+it is read in 2.9 s instead of 4.7 ([data](measurements/2026-12-21_ckpt-ring/results.md)). The file format changed:
+old files are skipped without errors.
+
+**2. Lend the tables when they are not needed.** To read a prompt Inkwell uses large buffers in VRAM; while it writes
+the answer those buffers stay empty. With `INKWELL_LOAN=1` it lends them to the expert cache, like a library that,
+during the lunch break, uses the tables of the reading room to hold the most requested books. The first two versions
+made conversations with short turns slower (+1.4% and +4.3% of time), because at every turn the tables went back to
+reading and the most recently used experts ended up in RAM again. The third keeps the places for the experts on turns
+of up to 256 tokens. With 1,024-token reading blocks nothing measured gets worse: reading +15% at 32K, generation +1%
+([data](measurements/2026-12-21_prompt-loan-small/results.md)). With the normal 512-token block, reading lost 4%
+instead. Francesco chose to leave it off: whoever turns it on knows that a few more experts stay in RAM while a prompt
+is read.
+
+**3. The same sums, in the same order.** With a computer's decimal numbers, (a + b) + c is not always equal to
+a + (b + c). Some small multiplications were split among several groups of the GPU, and each group added its piece
+when it finished: the order changed from one run to the next, and so did the last digits. Two identical runs could
+give different answers after a few hundred tokens. Since 0.8.2 each group writes its piece aside, and a small kernel
+adds them always in the same order. Two runs give the same bytes, and the quality checks pass as before
+([data](measurements/2026-12-21_splitk/results.md)).
+
+**4. Multiplying at 4 bits: not yet.** basalt reads the prompt with the 4-bit instruction of Blackwell cards and writes
+each activation as the sum of two 4-bit numbers. Its own measurements, on the same model and over 20 blocks, give a
+divergence from the reference (KLD) of 0.00264, against 0.00252 for the path with 8-bit activations, the same kind of
+rounding Inkwell uses (Inkwell was not measured with basalt's method). For Inkwell quality comes
+before speed, so this idea stayed out of 0.8.2.
+
 ## Try it yourself
 
 1. Build Inkwell and run the speed benchmark at two context lengths:

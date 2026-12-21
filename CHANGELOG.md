@@ -1,6 +1,9 @@
 # Changelog
 
-## Unreleased
+## v0.8.2 (2026-12-21)
+
+Ideas taken from the basalt engine (see `docs/measurements/2026-12-20_basalt`): smaller checkpoints, an optional
+loan of the prompt buffers to the experts, and prompt reading that gives the same bytes on every run.
 
 - **Smaller checkpoints, independent of the prompt chunk (CUDA):** a checkpoint (in RAM and in the disk cache) keeps
   only the last 1,024 positions (the window) of each sliding-window ring, not the whole ring of window + prompt chunk

@@ -42,8 +42,10 @@ Source of the values: 31 runs without a fault on 2026-12-13 (`docs/measurements/
 of `scripts/check_prompt.txt`, 32 steps. The KL limits are at least twice the worst run; the agreement limit allows
 15% of different steps against 9.1% at worst. The same values hold for every file and KV type: the precise file is
 closer to the CPU than the fast one in `gpu-check` (largest KL 0.042 against 0.118), but its `pcheck` step 0 went from
-0.013 to 0.099 between two runs of the same command (the prompt path is not bit-for-bit repeatable; `gpu-check` gave
-the same digits every time), so a tighter limit for it would fail on noise. With a kernel left out on purpose
+0.013 to 0.099 between two runs of the same command (up to 0.8.1 the prompt path was not bit-for-bit repeatable;
+`gpu-check` gave the same digits every time), so a tighter limit for it would fail on noise. Since 0.8.2 the split-K
+sums of prompt reading are added in a fixed order, and two runs of `pcheck` and of `gpu-check` give the same bytes
+([data](measurements/2026-12-21_splitk/results.md)); the limits were not changed. With a kernel left out on purpose
 (`INKWELL_SKIP=pos_add` in `pcheck`, `INKWELL_SKIP=rmsnorm` in `gpu-check`) every limit failed. The values come from
 one prompt and should be revised if a different prompt or a longer run gives larger values without a fault. The CPU
 reference keeps the KV cache in f32, so the KV type of the GPU is part of what is measured.

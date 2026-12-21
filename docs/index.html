@@ -3193,6 +3193,37 @@ svg text.t-bold{font-weight:700}
   <p class="fonte">Further reading: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#13-v08-checking-what-comes-from-outside">history: v0.8: checking what comes from outside</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-cuda/results.md">0.8 measurements (CUDA)</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_sessions/results.md">sessions</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md">0.8 on the Mac</a></p>
 </section>
 
+<section class="chapter" id="v082" data-title="16. v0.8.2: ideas from basalt">
+  <h2><span class="num">16</span> v0.8.2: ideas from basalt</h2>
+  <p class="lead">basalt, an engine written for Mistral 5, also runs Inkling-2-Mini and read prompts 2.5-2.8 times as fast as Inkwell 0.8 on the same PC. Three of its ideas entered 0.8.2, under one rule: nothing may get worse than in 0.8.1.</p>
+
+  <div class="idea">
+    <h4>The idea</h4>
+    <p>To resume a book you need a bookmark, not a photocopy of the whole notebook. And the tables of a reading room can hold the most requested books during the lunch break, as long as they are free again when the readers come back.</p>
+  </div>
+
+  <h3>Smaller bookmarks on disk</h3>
+  <p>A checkpoint keeps only the last 1,024 positions of each sliding-window ring, the only part the model looks at. Old files are skipped without errors and the prompt is read again.</p>
+  <div class="misure">
+    <div class="bars" data-unit="GB, file of 116,569 tokens, 4-bit memory, fast file" data-max="2.60">
+      <div class="bar alt" data-value="2.60" style="--v:1"><span class="label">0.8.1</span><span class="val">2.60 GB</span></div>
+      <div class="bar hi" data-value="1.59" style="--v:0.612"><span class="label">0.8.2</span><span class="val">1.59 GB</span></div>
+    </div>
+    <p>Reading the file cold: 4.7 s → 2.9 s.</p>
+  </div>
+
+  <h3>Buffers lent to the experts (on request)</h3>
+  <p>With <code>INKWELL_LOAN=1</code> the buffers of prompt reading hold experts while the model writes, and prompts are read in blocks of 1,024 tokens. Precise file, 8-bit memory, 32K tokens: reading 1,315 → 1,516 tokens/s, writing 61.6 → 62.2. It stays off by default because a few more experts stay in system memory while a prompt is read.</p>
+
+  <h3>The same answer at every run</h3>
+  <p>In decimal arithmetic (a + b) + c is not always a + (b + c). Some sums were added in whatever order the GPU finished them, so two identical runs could differ after a few hundred tokens. Now each piece is written aside and added always in the same order: two runs give the same bytes, and speed stays within 0.3% in prompt reading.</p>
+
+  <details class="domanda"><summary><b>Question 16.1</b> Why does lending the buffers help writing and not reading?</summary><p>While a prompt is read the buffers are in use, so the experts give them back; only while the model writes are they free, and more experts on the card means fewer copies from system memory for each new token.</p></details>
+  <details class="domanda"><summary><b>Question 16.2</b> basalt's 4-bit prompt reading is faster. Why did it stay out?</summary><p>By basalt's own measurement it moves the model slightly further from the reference (KLD 0.00264 against 0.00252 with 8-bit activations), and for Inkwell quality comes before speed.</p></details>
+  <p class="fonte">Further reading: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#what-we-learned-from-basalt-082">history: what we learned from basalt</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_ckpt-ring/results.md">checkpoints</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_prompt-loan-small/results.md">lent buffers</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_splitk/results.md">repeatable reading</a></p>
+</section>
+
+
 <!-- 18-glossario.html -->
 <section class="chapter" id="glossario" data-title="Glossary">
   <h2>Glossary</h2>

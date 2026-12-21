@@ -1,7 +1,9 @@
 // Inkwell configuration helper: questions -> start command, variables and the reason for each choice.
 // Every number below comes from a measurement or a document in the repository; the link is next to it.
-// Data as of Inkwell 0.8.1. The precise-mode numbers (experts in RAM) were measured with 0.8.1
+// Data as of Inkwell 0.8.2. The precise-mode numbers (experts in RAM) were measured with 0.8.1
 // (docs/measurements/2026-12-21_v0.8.1-readme); the others with 0.8 or earlier, where 0.8.1 runs the same code.
+// 0.8.2 keeps the defaults of `serve` and measures the same speed within 0.3% in prompt reading at 32K
+// (docs/measurements/2026-12-21_splitk); INKWELL_LOAN=1 is an option this page does not suggest.
 // When a measurement changes, change it here and in the linked file together.
 (function () {
   "use strict";

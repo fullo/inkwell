@@ -30,7 +30,11 @@ e testi pubblici, quindi chiunque può ripeterla: [come](docs/benchmark.it.md#ri
 [posti elastici per gli esperti](#quali-esperti-vanno-nella-ram), che cambiano solo le prove con esperti nella RAM:
 ogni numero di Inkwell di questo README con esperti in RAM è stato rimisurato con la 0.8.1 il 20-21/12/2026
 ([dati](docs/measurements/2026-12-21_v0.8.1-readme/results.md); i posti stessi: [dati](docs/measurements/2026-12-20_elastic-experts/results.md)).
-Con tutti gli esperti nella scheda la 0.8.1 esegue il codice della 0.8, quindi quei numeri restano. I numeri delle
+Con tutti gli esperti nella scheda la 0.8.1 esegue il codice della 0.8, quindi quei numeri restano. La **0.8.2** rende
+più piccoli i checkpoint della cache su disco ([numeri più sotto](#contesto-lungo-compressione-della-kv-e-cache-su-disco)) e fa sì che la
+lettura del prompt dia gli stessi bit a ogni prova; le velocità della 0.8.1 sono state rimisurate con il codice della
+0.8.2 e restano entro lo 0,3% nella lettura del prompt (32K token, memoria a 8 bit: precisa 1.315 → 1.311 token/s,
+veloce 1.887 → 1.886; [dati](docs/measurements/2026-12-21_splitk/results.md)), quindi i numeri della 0.8.1 restano. I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati
@@ -729,6 +733,14 @@ aspetta riporta i secondi in `usage.inkwell_queue_s`, e `/v1/inkwell/profile` di
 dal disco, contro 110,3 s per rileggere il prompt. La KV si ritrova sempre dai suoi token: un nome non fa mai
 riusare a Inkwell una KV calcolata su un altro testo.
 
+**Checkpoint più piccoli (0.8.2).** Un checkpoint ora tiene solo le ultime 1.024 posizioni (la finestra) di ogni
+anello della finestra scorrevole, non tutto l'anello di finestra + blocco del prompt. Misurato con il file veloce e
+tre checkpoint per file ([dati](docs/measurements/2026-12-21_ckpt-ring/results.md#4-size-and-time-on-disk-rawsizes-scriptssessionspy-scriptssizes_tablepy)):
+a 116.569 token il file passa da 2,80 a 2,54 GB con la memoria a 8 bit e da 2,60 a 1,59 GB con quella a 4 bit; con
+la memoria a 4 bit il salvataggio richiede 4,5 s invece di 7,3 s e la lettura del file a freddo 2,9 s invece di 4,7 s.
+Un file scritto con un blocco del prompt ora si carica anche in un motore che legge i prompt con un altro. I file della
+0.8.1 e precedenti non corrispondono al nuovo formato: vengono saltati e il prompt viene riletto (nessun errore).
+
 ## Console didattica
 
 Aprite `http://127.0.0.1:8085/console` (o il link **Console** in alto nella chat) per vedere come lavora il motore
@@ -874,7 +886,8 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 |---|---|
 | `INKWELL_MODEL`, `INKWELL_MODEL_PRECISE`, `INKWELL_MODEL_ULTRA_FAST`, `INKWELL_CORPUS` | percorsi predefiniti (vedi [dove Inkwell cerca i pesi](#dove-inkwell-cerca-i-pesi)) |
 | `INKWELL_KV` | formato della KV dei comandi di sviluppo (`f16` se non indicato); `serve`, `chat` e `gen` usano invece `--kv` |
-| `INKWELL_PT` | impone il blocco del prompt (512, 1.024 o 2.048 token; se non indicato, il più grande che sta nella VRAM libera) |
+| `INKWELL_PT` | impone il blocco del prompt (512, 1.024 o 2.048 token; se non indicato, il più grande che sta nella VRAM libera; con `INKWELL_LOAN=1` ed esperti in RAM, 1.024) |
+| `INKWELL_LOAN` | `1`: presta agli esperti in RAM i buffer della lettura del prompt mentre si generano i token, e legge i prompt a blocchi di 1.024 token (CUDA, 0.8.2, spento se non indicato). File preciso, memoria a 8 bit, 32K: prompt 1.315 → 1.516 token/s, generazione 61,6 → 62,2, turni corti non più lenti, ma durante la lettura di un prompt qualche esperto in più resta in RAM ([dati](docs/measurements/2026-12-21_prompt-loan-small/results.md)). `INKWELL_LOAN_FILL=1` riempie i posti prestati tutti insieme, `INKWELL_LOAN_SMALL` fissa il blocco più grande che li lascia agli esperti (256) |
 | `INKWELL_HOST_GB` | forza questi GB di esperti nella RAM della CPU |
 | `INKWELL_EXPERT_PROFILE` | file con la frequenza d'uso degli esperti, che decide quali vanno nella RAM della CPU al caricamento; `off` ci mette tensori di esperti interi, come faceva la v0.6 (se non indicato: il profilo incluso nel programma, `profiles/inkling-2-mini-experts.json`) |
 | `INKWELL_EXPERT_PREFILL_WEIGHT` | peso della lettura del prompt in quella scelta (4 se non indicato) |
@@ -898,7 +911,7 @@ console la chiedono la prima volta che l'API risponde 401 e la tengono nel brows
 | `INKWELL_NO_GRAPH`, `INKWELL_NO_PGRAPH`, `INKWELL_NO_PDL` | disattivano il graph della generazione, i graph dei blocchi piccoli, il programmatic dependent launch |
 | `INKWELL_NO_GEMVT`, `INKWELL_NO_STAGE`, `INKWELL_RPC` | GEMV per blocchi piccoli disattivata, staging delle righe degli esperti disattivato, righe per CTA |
 | `INKWELL_Q8_DENSE`, `INKWELL_ATTN_V1`, `INKWELL_ATTN_NO_TC`, `INKWELL_ATTN_B_OLD`, `INKWELL_SAMPLE_V1`, `INKWELL_V1`, `INKWELL_SEQ_PREFILL` | percorsi di codice precedenti, tenuti per i confronti |
-| `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | lettura del prompt: la GEMM in float della 0.3 invece dei tensor core int8, niente split-K per le matrici piccole, righe di attivazioni per tile (esperti, dense) |
+| `INKWELL_GEMM_F32`, `INKWELL_NO_SPLITK`, `INKWELL_QBN_E`, `INKWELL_QBN_D` | lettura del prompt: la GEMM in float della 0.3 invece dei tensor core int8, niente split-K per le matrici piccole (dalla 0.8.2 non serve per avere risultati ripetibili: le somme divise vengono sommate in un ordine fisso), righe di attivazioni per tile (esperti, dense) |
 | `INKWELL_KBENCH`, `INKWELL_PPROF` | micro-benchmark dei kernel in `profile` / `vbench` |
 | altre variabili `INKWELL_*` in `src/` | interruttori di sviluppo e di misura (ablazioni, varianti dei kernel); non servono nell'uso normale |
 
@@ -1045,6 +1058,8 @@ Le scelte di Inkwell:
    del PC, ma sono gli stessi byte: con la riduzione split-K spenta (`INKWELL_NO_SPLITK=1`, che fa le somme in un
    ordine fisso) i numeri di qualità della 0.8 (misurati con il codice della 0.7.4), con la cache che sposta gli esperti, sono identici a quelli della
    0.6, cifra per cifra (97,32% e +0,00125 con la memoria a 16 bit, due prove; [qualità](docs/measurements/2026-12-12_v0.7.4-release/results.md#quality)).
+   Dalla 0.8.2 le somme divise vengono sommate in un ordine fisso anche con lo split-K acceso, quindi due prove danno
+   gli stessi byte con le impostazioni normali ([dati](docs/measurements/2026-12-21_splitk/results.md)).
 
 ### Quali esperti vanno nella RAM
 

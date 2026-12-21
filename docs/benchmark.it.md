@@ -67,6 +67,10 @@ Le etichette dei grafici sono in inglese.
 - **Quando tutto sta nella scheda** (il file veloce con la memoria a 4 bit a 32K), ogni versione dalla 0.6 in poi
   legge a 1.869-1.896 token/s e scrive a 70,9-71,5 token/s: queste versioni hanno cambiato quello che succede quando
   il modello non ci sta, non questo caso.
+- **0.8.2** (non ancora nel grafico): `matrix` a 32K con la memoria a 8 bit, contro il codice della 0.8.1 nello stesso
+  giorno, prompt / generazione in token/s: precisa 1.315 / 61,5 → 1.311 / 61,0, veloce 1.887 / 68,2 → 1.886 / 68,2
+  ([dati](measurements/2026-12-21_splitk/results.md)). Con `INKWELL_LOAN=1` il file preciso legge a 1.516 e scrive a
+  62,2 ([dati](measurements/2026-12-21_prompt-loan-small/results.md)).
 - Non misurati: la 0.8 con il file preciso a 128K. Le versioni 0.7.1-0.7.3 hanno cambiato solo il motore per Mac e
   non sono state misurate su CUDA. Le versioni prima della 0.6 sono state misurate su una copia più vecchia del testo
   (con dentro i percorsi assoluti dei file), quindi non sono confrontabili e non sono disegnate; stanno nella
@@ -211,7 +215,8 @@ nat per token ([dati](measurements/2026-12-12_v0.7.4-release/results.md#quality)
 | UD-IQ2_XXS | ultra-veloce | 92,21% +0,0263 | 92,28% +0,0257 | 92,26% +0,0261 | 92,07% +0,0274 |
 
 - **Banda di rumore**: il file preciso con la memoria a 8 bit, eseguito tre volte, ha dato 97,25-97,32% e da +0,0008
-  a +0,0016. La GPU non somma i numeri in un ordine fisso, quindi le differenze sotto circa 0,001 sono rumore. Dopo 600
+  a +0,0016. Fino alla 0.8.1, con cui sono state fatte queste prove, la GPU non sommava i numeri in un ordine fisso, quindi le
+  differenze sotto circa 0,001 sono rumore. Dopo 600
   token generati, quando la cache ha spostato degli esperti, il file preciso ha dato 97,27% +0,0014 (8 bit) e 97,32%
   +0,0016 (mista).
 - **Spostare gli esperti non cambia i numeri che il modello calcola.** Con `INKWELL_NO_SPLITK=1`, che fissa l'ordine
@@ -506,9 +511,11 @@ Che cosa rende i numeri confrontabili tra macchine ed esecuzioni:
   la mediana e l'intervallo (min-max). Una singola esecuzione può sbagliare del 10% (un programma in sottofondo, la
   frequenza della GPU): guardate l'intervallo prima di fidarvi di una differenza.
 - **Una banda di rumore per la qualità.** `noise` ripete la stessa esecuzione di ppl (3 volte se non indicato altro,
-  KV q4). La GPU non somma i numeri in un ordine fisso, quindi il ΔNLL si sposta di circa ±0,0005 tra esecuzioni
-  identiche; due build il cui ΔNLL differisce meno della banda sono uguali. `INKWELL_NO_SPLITK=1` fissa l'ordine e
-  rende la ppl ripetibile cifra per cifra.
+  KV q4). Fino alla 0.8.1 la GPU non sommava i numeri in un ordine fisso, quindi il ΔNLL si sposta di circa ±0,0005
+  tra esecuzioni identiche; due build il cui ΔNLL differisce meno della banda sono uguali. `INKWELL_NO_SPLITK=1` fissa
+  l'ordine e rende la ppl ripetibile cifra per cifra. Dalla 0.8.2 le somme divise vengono sommate in un ordine fisso
+  anche con le impostazioni normali: due prove di `gpu-check`, `pcheck` e di una conversazione greedy danno gli stessi
+  byte ([dati](measurements/2026-12-21_splitk/results.md); `noise` e la ppl non sono state rifatte).
 - **Il riferimento si ricostruisce, non si distribuisce.** `ref` esegue UD-Q8_K_XL con la KV f16 sui primi 32.768
   token del corpus e salva le sue previsioni in `bench/corpus/ref_q8xl_32k.bin` (256 KB). Serve quel file da 23 GB una
   volta.

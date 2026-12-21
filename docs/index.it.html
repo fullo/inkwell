@@ -3199,6 +3199,37 @@ svg text.t-bold{font-weight:700}
   <p class="fonte">Approfondisci: <a href="https://github.com/fullo/inkwell/blob/main/docs/storia.md#13-la-08-controllare-quello-che-arriva-da-fuori">storia: La 0.8: controllare quello che arriva da fuori</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-cuda/results.md">misure della 0.8 (CUDA)</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_sessions/results.md">sessioni</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-13_v0.8-mac-m5/readme/results.md">la 0.8 sul Mac</a></p>
 </section>
 
+<section class="chapter" id="v082" data-title="16. La 0.8.2: idee da basalt">
+  <h2><span class="num">16</span> La 0.8.2: idee da basalt</h2>
+  <p class="lead">basalt, un motore scritto per Mistral 5, esegue anche Inkling-2-Mini e sullo stesso PC ha letto i prompt da 2,5 a 2,8 volte più in fretta di Inkwell 0.8. Tre sue idee sono entrate nella 0.8.2, con una sola regola: niente deve peggiorare rispetto alla 0.8.1.</p>
+
+  <div class="idea">
+    <h4>L'idea</h4>
+    <p>Per riprendere un libro serve un segnalibro, non la fotocopia di tutto il quaderno. E i tavoli di una sala lettura possono tenere i libri più richiesti durante la pausa pranzo, purché tornino liberi quando arrivano i lettori.</p>
+  </div>
+
+  <h3>Segnalibri più piccoli su disco</h3>
+  <p>Un checkpoint tiene solo le ultime 1.024 posizioni di ogni anello della finestra scorrevole, l'unica parte che il modello guarda. I file vecchi vengono saltati senza errori e il prompt viene riletto.</p>
+  <div class="misure">
+    <div class="bars" data-unit="GB, file di 116.569 token, memoria a 4 bit, file veloce" data-max="2.60">
+      <div class="bar alt" data-value="2.60" style="--v:1"><span class="label">0.8.1</span><span class="val">2,60 GB</span></div>
+      <div class="bar hi" data-value="1.59" style="--v:0.612"><span class="label">0.8.2</span><span class="val">1,59 GB</span></div>
+    </div>
+    <p>Lettura del file a freddo: 4,7 s → 2,9 s.</p>
+  </div>
+
+  <h3>Buffer prestati agli esperti (su richiesta)</h3>
+  <p>Con <code>INKWELL_LOAN=1</code> i buffer della lettura del prompt tengono degli esperti mentre il modello scrive, e i prompt si leggono a blocchi di 1.024 token. File preciso, memoria a 8 bit, 32K token: lettura 1.315 → 1.516 token/s, scrittura 61,6 → 62,2. Resta spento se non indicato, perché durante la lettura di un prompt qualche esperto in più resta nella memoria del PC.</p>
+
+  <h3>La stessa risposta a ogni prova</h3>
+  <p>Con i numeri decimali (a + b) + c non è sempre a + (b + c). Alcune somme venivano fatte nell'ordine in cui la GPU finiva i pezzi, quindi due prove identiche potevano differire dopo qualche centinaio di token. Ora ogni pezzo viene scritto da parte e sommato sempre nello stesso ordine: due prove danno gli stessi byte, e la velocità di lettura resta entro lo 0,3%.</p>
+
+  <details class="domanda"><summary><b>Domanda 16.1</b> Perché prestare i buffer aiuta la scrittura e non la lettura?</summary><p>Mentre si legge un prompt i buffer sono in uso, quindi gli esperti li restituiscono; sono liberi solo mentre il modello scrive, e più esperti sulla scheda vogliono dire meno copie dalla memoria del PC per ogni token nuovo.</p></details>
+  <details class="domanda"><summary><b>Domanda 16.2</b> La lettura a 4 bit di basalt è più veloce. Perché è rimasta fuori?</summary><p>Secondo la misura di basalt stesso allontana un po' il modello dal riferimento (KLD 0,00264 contro 0,00252 con le attivazioni a 8 bit), e per Inkwell la qualità viene prima della velocità.</p></details>
+  <p class="fonte">Approfondimenti: <a href="https://github.com/fullo/inkwell/blob/main/docs/storia.md#cosa-abbiamo-imparato-da-basalt-la-082">storia: cosa abbiamo imparato da basalt</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_ckpt-ring/results.md">checkpoint</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_prompt-loan-small/results.md">buffer prestati</a> · <a href="https://github.com/fullo/inkwell/blob/main/docs/measurements/2026-12-21_splitk/results.md">lettura ripetibile</a></p>
+</section>
+
+
 <!-- 18-glossario.html -->
 <section class="chapter" id="glossario" data-title="Glossario">
   <h2>Glossario</h2>
