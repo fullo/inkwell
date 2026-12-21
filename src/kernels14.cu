@@ -257,7 +257,8 @@ extern "C" __global__ void conv_b_hist(const float* x, float* hist, int C, int T
 // Y[t][r] = W[r] . X[t / x_div]. 64 rows x 64 tokens per CTA (gemm_f32 uses 128 rows, half of them empty for the
 // 64-row matrices), 4x4 outputs per thread, float4 loads with the next K step fetched into registers while the current
 // one multiplies. Each (split of the) sum runs over k in ascending order as in gemm_impl: without split-K the result is
-// the same as gemm_f32's. gridDim.z > 1: split-K, partial sums added into Y (zeroed by the caller). cols % 32 == 0.
+// the same as gemm_f32's. gridDim.z > 1: split-K, the partial sum of split z goes to Y + z * N * rows (no split may be
+// empty), splitk_sum adds them in order: the same bits at every run. cols % 32 == 0.
 extern "C" __global__ void __launch_bounds__(256) gemm_f32b(const float* __restrict__ W, int rows, int cols,
                                                             const float* __restrict__ X, int x_div, float* __restrict__ Y, int N) {
     __shared__ __align__(16) float Ws[32][64 + 4];
@@ -317,7 +318,7 @@ extern "C" __global__ void __launch_bounds__(256) gemm_f32b(const float* __restr
         for (int i = 0; i < 4; ++i) {
             const int r = r0 + tr * 4 + i;
             if (r < rows) {
-                if (splitk) atomicAdd(&Y[(long long)t * rows + r], acc[i][j]);
+                if (splitk) Y[((long long)blockIdx.z * N + t) * rows + r] = acc[i][j];
                 else Y[(long long)t * rows + r] = acc[i][j];
             }
         }
@@ -500,4 +501,14 @@ extern "C" __global__ void __launch_bounds__(256) mix3(const float* pool, int i0
     const float* ws[3] = {w0, w1, w2};
     for (int i = lo + threadIdx.x; i < hi; i += blockDim.x)
         for (int q = 0; q < nq; ++q) outn[q * n + i] = out[q * n + i] * qn[q] * ws[q][i];
+}
+
+// Split-K partials of gemm_f32b / gemm_impl added in the order of the splits: Y[i] = P[0][i] + P[1][i] + ... (no
+// atomics, so the prompt reading gives the same bits at every run).
+extern "C" __global__ void splitk_sum(const float* __restrict__ P, float* __restrict__ Y, int s, long long n) {
+    for (long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x; i < n; i += (long long)gridDim.x * blockDim.x) {
+        float v = P[i];
+        for (int z = 1; z < s; ++z) v += P[(long long)z * n + i];
+        Y[i] = v;
+    }
 }
