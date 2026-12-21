@@ -8,6 +8,11 @@
   1,024; a file saved with one chunk now loads into an engine reading prompts with another. **File format change:**
   disk-cache files written by 0.8.1 and earlier do not match the new signature and are ignored (the prompt is read
   again). The Mac backend is unchanged.
+- **Prompt buffers lent to the experts (CUDA, being measured):** with experts in RAM, the chunk buffers and the
+  staging buffers of prompt reading are idle while tokens are generated; they now hold extra places of the GPU expert
+  cache, filled with the most used experts in RAM when generation starts, and given back (no bytes move) before the
+  next prompt chunk of more than 16 tokens. Chunks of up to 16 tokens (chat turns, verification of drafted tokens)
+  have small buffers of their own. `INKWELL_NO_LOAN=1` turns it off.
 
 ## v0.8.1 (2026-12-20)
 

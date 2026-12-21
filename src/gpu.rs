@@ -38,6 +38,8 @@ mod prefill;
 pub mod kvdisk;
 pub use crate::shared::{KvMode, PT, PT_MAX, forced_chunk};
 const POOL: usize = 16;
+/// Prompt chunks of at most this many tokens keep buffers of their own when the others lend theirs to the experts.
+const SMALL_PT: usize = 16;
 /// splits of the decode attention over the full-context layers (attn_split grid: kv heads x AS_SPLITS)
 const AS_SPLITS: usize = 72;
 /// shared memory of attn_flash_b: Q (48x129) K (32x129) V (32x128) S (48x33) R (48x16) M/L/C (3x48) floats
@@ -208,6 +210,7 @@ fn build_lru(
     stage_bytes: &HashMap<String, usize>,
     kv_rows: &[(u64, usize)],
     max_ctx: usize,
+    loan_regions: &[(u64, usize)],
 ) -> Result<Option<ExpertLru>> {
     let ne = cfg.n_expert;
     let n_g = cfg.n_phys * ne;
@@ -315,6 +318,44 @@ fn build_lru(
         }
         stream.synchronize()?;
     }
+    // places lent by the prompt reading (its chunk buffers and staging buffers, idle while tokens are generated):
+    // the most used experts still in RAM fill them now; they go back to the prompt reading before each chunk that
+    // needs them (Engine::chunk_bufs)
+    let n_kv_el = el_tok.len();
+    let mut loan_pieces: Vec<[(u64, usize); 2]> = Vec::new();
+    if !loan_regions.is_empty() {
+        let mut cold_g: Vec<usize> = (0..n_g).filter(|&g| loc[g] < 0 && loc[g] != i32::MIN).collect();
+        cold_g.sort_by(|&a, &b| share_of(b).total_cmp(&share_of(a)).then(a.cmp(&b)));
+        // per region: the lowest free offset (pieces are 256-byte aligned)
+        let mut low: Vec<usize> = vec![0; loan_regions.len()];
+        let take = |n: usize, low: &mut Vec<usize>| -> Option<u64> {
+            let i = (0..loan_regions.len()).find(|&i| low[i] + n <= loan_regions[i].1)?;
+            let a = loan_regions[i].0 + low[i] as u64;
+            low[i] = (low[i] + n).next_multiple_of(256);
+            Some(a)
+        };
+        for &g in &cold_g {
+            let m = ms[g / ne];
+            let mut low2 = low.clone();
+            let (Some(a), Some(b)) = (take(m[0], &mut low2), take(m[1], &mut low2)) else { continue };
+            low = low2;
+            let s = slot_gu_h.len();
+            let h = (-loc[g] - 1) as usize;
+            unsafe {
+                result::memcpy_htod_async(a, std::slice::from_raw_parts(hs_gu_cpu[h] as *const u8, m[0]), stream.cu_stream())?;
+                result::memcpy_htod_async(b, std::slice::from_raw_parts(hs_dn_cpu[h] as *const u8, m[1]), stream.cu_stream())?;
+            }
+            home[g] = h as i32;
+            loc[g] = s as i32;
+            slot_gu_h.push(a);
+            slot_dn_h.push(b);
+            owner.push(g as i32);
+            slot_cls.push(g_cls[g]);
+            slot_share.push(share_of(g));
+            loan_pieces.push([(a, m[0]), (b, m[1])]);
+        }
+        stream.synchronize()?;
+    }
     let n_slots = slot_gu_h.len();
     // initial ages: the least used experts of the profile are the oldest, the first to leave
     let mut order: Vec<usize> = (0..n_slots).collect();
@@ -340,7 +381,8 @@ fn build_lru(
         }
     }
     stream.synchronize()?;
-    let n_el = el_tok.len();
+    let n_el = n_kv_el;
+    let n_loan = loan_pieces.len();
     let lr = ExpertLru {
         loc: up_i32(&loc)?,
         owner: up_i32(&owner)?,
@@ -360,9 +402,21 @@ fn build_lru(
         n_base,
         home: up_i32(&home)?,
         el: (n_el > 0).then(|| Elastic {
+            base: 0,
+            what: "elastic expert places",
             tok: el_tok,
             pieces: el_pieces,
             n_active: std::cell::Cell::new(n_el),
+            share: (0..n_g).map(share_of).collect(),
+            g_cls: g_cls.clone(),
+            tabs: tabs.clone(),
+        }),
+        loan: (n_loan > 0).then(|| Elastic {
+            base: n_el,
+            what: "expert places lent by the prompt reading",
+            tok: vec![usize::MAX; n_loan],
+            pieces: loan_pieces,
+            n_active: std::cell::Cell::new(n_loan),
             share: (0..n_g).map(share_of).collect(),
             g_cls: g_cls.clone(),
             tabs: tabs.clone(),
@@ -388,6 +442,11 @@ fn build_lru(
     if n_el > 0 {
         eprintln!(
             "elastic expert places: {n_el} in the part of the KV cache past the conversation, filled with the most used experts in RAM; they leave as the context grows (INKWELL_NO_ELASTIC=1: off)"
+        );
+    }
+    if n_loan > 0 {
+        eprintln!(
+            "expert places lent by the prompt reading: {n_loan} in its buffers, used while tokens are generated, given back before each prompt chunk (INKWELL_NO_LOAN=1: off)"
         );
     }
     Ok(Some(lr))
@@ -469,6 +528,9 @@ const ELASTIC_STEP: usize = 8192;
 /// conversation). `tok[k]`: the first position whose KV would reach place k (descending in k); places [0, n_active)
 /// are in use.
 pub(crate) struct Elastic {
+    /// the first place is slot n_base + base of ExpertLru; the name of the places in the log
+    base: usize,
+    what: &'static str,
     tok: Vec<usize>,
     /// (VRAM address, bytes) of the gate_up and down parts of each place
     pieces: Vec<[(u64, usize); 2]>,
@@ -508,6 +570,8 @@ pub(crate) struct ExpertLru {
     n_base: usize,
     home: u64,
     el: Option<Elastic>,
+    /// the places in the buffers of prompt reading (after the elastic ones), all in use or none
+    loan: Option<Elastic>,
     /// host side, for the copies of prompt reading: per slot and place, the addresses (slots: VRAM; places: CPU and
     /// mapped), and per layer the bytes of one expert's gate_up and down parts
     slot_gu_h: Vec<u64>,
@@ -669,7 +733,11 @@ pub struct Engine {
     loops: Vec<GLoop>,
     slots: Vec<GSlot>,
     b: Bufs,
+    /// the buffers of prompt reading; with `pbig`, `pb` serves chunks of at most SMALL_PT tokens and `pbig` the
+    /// others (`big_on`: the chunk being read uses `pbig`)
     pb: prefill::PBufs,
+    pbig: Option<prefill::PBufs>,
+    big_on: std::cell::Cell<bool>,
     /// tokens per prefill chunk, chosen at startup (PT..=PT_MAX)
     pub pt: usize,
     n_vocab_pad: usize,
@@ -1186,11 +1254,15 @@ impl Engine {
         let cold_ref = &cold;
         // the two staging buffers of each expert tensor kind (gate_up, down)
         let mut stage_buf: HashMap<String, [u64; 2]> = HashMap::new();
+        // VRAM idle while tokens are generated: the staging buffers and the chunk buffers of prompt reading
+        let mut loan_regions: Vec<(u64, usize)> = Vec::new();
         for (kind, &b) in &stage_bytes {
             if b > 0 {
                 let a0 = stream.alloc_zeros::<u8>(b)?.leak().tracked();
                 let a1 = stream.alloc_zeros::<u8>(b)?.leak().tracked();
                 stage_buf.insert(kind.clone(), [a0, a1]);
+                loan_regions.push((a0, b));
+                loan_regions.push((a1, b));
             }
         }
         if !stage_buf.is_empty() {
@@ -1540,13 +1612,28 @@ impl Engine {
         }
         // the expert cache, with its elastic places in the large KV streams (not with an f16 cache: expert bytes read
         // as f16 past the position could be NaN)
+        // with experts in RAM the chunk buffers of prompt reading live in one block that lends its VRAM to the
+        // expert cache while tokens are generated; chunks of at most SMALL_PT tokens (chat turns, verification of
+        // drafted tokens) have buffers of their own
+        let loan_on = lru_want && pt > SMALL_PT && !env_flag("INKWELL_NO_LOAN");
+        let pblock = if loan_on {
+            let n = prefill::PBufs::block_bytes(&cfg, pt);
+            let a = stream.alloc_zeros::<u8>(n)?.leak().tracked();
+            loan_regions.push((a, n));
+            Some(a)
+        } else {
+            None
+        };
+        if !loan_on {
+            loan_regions.clear();
+        }
         let lru = if lru_want {
             let kv_rows: Vec<(u64, usize)> = if !matches!(kv_mode, KvMode::F16) && !env_flag("INKWELL_NO_ELASTIC") {
                 slots.iter().flat_map(|s| s.rows.iter().copied()).filter(|r| r.1 >= 512).collect()
             } else {
                 Vec::new()
             };
-            build_lru(&stream, &cfg, &layers, &cold, &lru_addr.borrow(), prof_share.as_deref(), &stage_bytes, &kv_rows, max_ctx)?
+            build_lru(&stream, &cfg, &layers, &cold, &lru_addr.borrow(), prof_share.as_deref(), &stage_bytes, &kv_rows, max_ctx, &loan_regions)?
         } else {
             None
         };
@@ -1715,7 +1802,14 @@ impl Engine {
             l.qjob_wo = make_qjobs(vec![(l.wo, b.xqa, b.xda, b.xsa, b.ao)])?;
         }
         let qjob_lm = make_qjobs(vec![(output, b.xqa, b.xda, b.xsa, b.logits)])?;
-        let pb = prefill::PBufs::new(&stream, &cfg, pt)?;
+        let (pb, pbig) = match pblock {
+            Some(base) => {
+                let small = prefill::PBufs::new(&stream, &cfg, SMALL_PT)?;
+                let big = prefill::PBufs::in_block(&cfg, pt, base, &small)?;
+                (small, Some(big))
+            }
+            None => (prefill::PBufs::new(&stream, &cfg, pt)?, None),
+        };
         eprintln!("prefill chunk: {pt} tokens");
         stream.synchronize()?;
         let (free, total) = ctx.mem_get_info()?;
@@ -1771,6 +1865,8 @@ impl Engine {
             slots,
             b,
             pb,
+            pbig,
+            big_on: std::cell::Cell::new(false),
             max_ctx,
             pt,
             graph: None,
@@ -2101,6 +2197,7 @@ impl Engine {
     pub fn profile_chunk(&self, toks: &[u32]) -> Result<()> {
         *self.prof.borrow_mut() = Some(HashMap::new());
         let p0 = self.pos()?;
+        self.chunk_bufs(toks.len())?;
         let tv: Vec<i32> = toks.iter().map(|&x| x as i32).collect();
         unsafe { result::memcpy_htod_async(self.pb_tok(), &tv, self.stream.cu_stream()) }?;
         let t = std::time::Instant::now();
@@ -3315,7 +3412,7 @@ impl Engine {
             cold.sort_by(|&x, &y| el.share[y].total_cmp(&el.share[x]).then(x.cmp(&y)));
             let mut used = vec![false; cold.len()];
             for k in a..b {
-                let s = lr.n_base + k;
+                let s = lr.n_base + el.base + k;
                 let [(pa, na), (pb, nb)] = el.pieces[k];
                 // a place takes an expert of the size it was carved for
                 let pick = cold.iter().enumerate().find(|&(i, &g)| !used[i] && lr.ms[g / ne] == [na, nb]);
@@ -3339,7 +3436,7 @@ impl Engine {
             }
         } else {
             for k in a..b {
-                let s = lr.n_base + k;
+                let s = lr.n_base + el.base + k;
                 let go = owner[s];
                 if go >= 0 {
                     loc[go as usize] = -home[go as usize] - 1;
@@ -3374,12 +3471,53 @@ impl Engine {
         lr.dirty.set(true);
         if env_flag("INKWELL_ELASTIC_LOG") {
             eprintln!(
-                "elastic expert places: {} {} (now {} in use), {:.0} MB copied",
+                "{}: {} {} (now {} in use), {:.0} MB copied",
+                el.what,
                 if on { "filled" } else { "retired" },
                 b - a,
                 el.n_active.get(),
                 moved as f64 / 1e6
             );
+        }
+        Ok(())
+    }
+
+    /// The buffers of prompt reading for the chunk being read.
+    pub(crate) fn pbuf(&self) -> &prefill::PBufs {
+        match &self.pbig {
+            Some(b) if self.big_on.get() => b,
+            _ => &self.pb,
+        }
+    }
+
+    /// Before a chunk of `t` tokens: pick its buffers; a chunk that needs the lent ones takes them back from the
+    /// expert cache (their experts go back to RAM, no bytes move).
+    pub(crate) fn chunk_bufs(&self, t: usize) -> Result<()> {
+        let big = self.pbig.is_some() && t > SMALL_PT;
+        self.big_on.set(big);
+        if !big {
+            return Ok(());
+        }
+        let Some(lr) = &self.lru else { return Ok(()) };
+        let Some(l) = &lr.loan else { return Ok(()) };
+        let n = l.n_active.get();
+        if n > 0 {
+            self.elastic_set(lr, l, 0, n, false)?;
+        }
+        Ok(())
+    }
+
+    /// Before a step of generation: the lent places go back to the expert cache, filled with the most used experts
+    /// in RAM.
+    fn loan_out(&self) -> Result<()> {
+        let Some(lr) = &self.lru else { return Ok(()) };
+        let Some(l) = &lr.loan else { return Ok(()) };
+        if l.n_active.get() == 0 {
+            // the staging copies of the last chunk are done before their buffers take experts
+            if let Some(st) = &self.stage {
+                st.copy.synchronize()?;
+            }
+            self.elastic_set(lr, l, 0, l.pieces.len(), true)?;
         }
         Ok(())
     }
@@ -3707,6 +3845,7 @@ impl Engine {
     }
 
     fn step(&self) -> Result<()> {
+        self.loan_out()?;
         self.kv_write(1)?;
         if let Some(lr) = &self.lru {
             lr.dirty.set(true);
