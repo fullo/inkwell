@@ -1,0 +1,127 @@
+{
+ "config": "c4",
+ "branch": "regress/c4-20261221-c4b",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-0.8.2/bin/inkwell-v0.8.2-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "4b08196ee7beb2d866b24d6cd01a1fc7ea6b19e1efd5fe3c3509f4ef1ab141e0"
+ },
+ "start": "2026-12-21T16:46:26Z",
+ "end": "2026-12-21T17:06:03Z",
+ "total_s": 1177,
+ "pieces_ok": 5,
+ "pieces_of": 5,
+ "pieces": {
+  "a": true,
+  "b": true,
+  "c": true,
+  "d": true,
+  "e": true
+ },
+ "ci": {
+  "run": 50851606186,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/50851606186",
+  "jobs": [
+   "qmk-baseline:success",
+   "unit:success",
+   "e2e:success",
+   "export:success",
+   "qmk:success"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 80,
+  "read": 1512486,
+  "cached": 1389890,
+  "generated": 23852
+ },
+ "inkwell_stop_reason": {
+  "tool_calls": 75,
+  "stop": 5
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 20,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": false,
+ "steps": {
+  "a": {
+   "start": "2026-12-21T16:46:34Z",
+   "end": "2026-12-21T16:48:41Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 14,
+   "toolCalls": 13,
+   "errors": 1,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 26503,
+   "updated": "2026-12-21T16:48:40.791Z"
+  },
+  "b": {
+   "start": "2026-12-21T16:48:41Z",
+   "end": "2026-12-21T16:51:19Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 33,
+   "toolCalls": 32,
+   "errors": 3,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 29931,
+   "updated": "2026-12-21T16:51:16.845Z"
+  },
+  "c": {
+   "start": "2026-12-21T16:51:19Z",
+   "end": "2026-12-21T16:52:31Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 9,
+   "toolCalls": 8,
+   "errors": 0,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 13612,
+   "updated": "2026-12-21T16:52:30.655Z"
+  },
+  "d": {
+   "start": "2026-12-21T16:52:31Z",
+   "end": "2026-12-21T16:55:03Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 19,
+   "toolCalls": 18,
+   "errors": 1,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 26970,
+   "updated": "2026-12-21T16:55:00.950Z"
+  },
+  "e": {
+   "start": "2026-12-21T16:55:03Z",
+   "end": "2026-12-21T17:06:02Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 5,
+   "toolCalls": 4,
+   "errors": 0,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 19730,
+   "updated": "2026-12-21T17:06:00.423Z"
+  }
+ },
+ "pi": {
+  "version": "1.7.0",
+  "inkpen": "7cb45ec",
+  "supervisor": "522b1fc"
+ }
+}
