@@ -45,8 +45,10 @@ Per le configurazioni con Claude Code si aggiunge in coda una nota (`footer.md`)
   interventi della configurazione 1 (dichiarati dal modello, non osservati).
 - **Configurazione 4.** pi usa una cartella agente privata del giro (`PI_CODING_AGENT_DIR`), con le impostazioni di
   compattazione del 9/12 (reserveTokens 31.130, keepRecentTokens 8.000) e senza i pacchetti di `~/.pi/agent`:
-  la configurazione dell'utente non si tocca. Inkpen è quello del 9/12 (`F:\claude\inkpen-sandbox3`, 7cb45ec),
-  modalità issue spenta (niente commenti sull'issue #17).
+  la configurazione dell'utente non si tocca. Inkpen è l'ultimo `main` di fullo/inkpen
+  (`c4-pi-inkpen/inkpen.sh`; un'altra versione con `RG_INKPEN_REF` o `RG_INKPEN`), e la versione usata finisce in
+  `metrics.json` (`pi.inkpen`): va scritta anche nella tabella dei risultati. Fino al 21/12 era fisso su 7cb45ec, del 9/12.
+  Modalità issue spenta (niente commenti sull'issue #17).
 
 ## Server
 
