@@ -44,8 +44,9 @@ pub struct PBufs {
     sxq: u64,
     sxd: u64,
     sxs: u64,
-    /// split-K partials of the small dense GEMMs (SPLITK_BYTES), added in order by splitk_sum
-    skp: u64,
+    /// bytes of `pacc`, which also holds the split-K partials of the small dense GEMMs (it is only live between
+    /// attn_tc_b and attn_tc_merge, and no GEMM runs there)
+    pacc_bytes: usize,
     /// int8 activations of a whole chunk for the tensor-core GEMM (quant_q8s): values, scales, sums
     qx: u64,
     qxd: u64,
@@ -59,15 +60,11 @@ pub struct PBufs {
     pacc: u64,
 }
 
-/// Bytes for the split-K partials: a split GEMM has at most 288 tiles of 64 x 64 (gemm_f32b) or 144 of 128 x 64
-/// (gemm_impl) over all its splits, i.e. 4.7 MB of f32; a larger need (INKWELL_SPLITK) gets fewer splits.
-const SPLITK_BYTES: usize = 6 << 20;
-
 /// The splits of a split-K GEMM over `cols` (multiple of 32) when `want` are asked: none empty (the kernels give each
-/// split ceil(blocks / splits) blocks of 32 columns), and the partials of `rows` x `n` outputs fit in SPLITK_BYTES.
-fn splitk_splits(want: usize, cols: usize, rows: usize, n: usize) -> usize {
+/// split ceil(blocks / splits) blocks of 32 columns), and the partials of `rows` x `n` outputs fit in `bytes`.
+fn splitk_splits(want: usize, cols: usize, rows: usize, n: usize, bytes: usize) -> usize {
     let kb = (cols / 32).max(1);
-    let cap = (SPLITK_BYTES / (4 * rows * n).max(1)).max(1);
+    let cap = (bytes / (4 * rows * n).max(1)).max(1);
     let s = want.clamp(1, kb).min(cap);
     kb.div_ceil(kb.div_ceil(s))
 }
@@ -153,11 +150,12 @@ impl PBufs {
             fo: alloc(fp * d)?,
             pml: alloc(fp * ATTN_SPLITS * c.n_head * 2)?,
             pacc: alloc(fp * ATTN_SPLITS * nh)?,
+            pacc_bytes: fp * ATTN_SPLITS * nh,
             ..PBufs::default()
         };
         match fixed {
             Some(f) => {
-                (b.off, b.vlogits, b.vdrafts, b.vout, b.sxq, b.sxd, b.sxs, b.skp) = (f.off, f.vlogits, f.vdrafts, f.vout, f.sxq, f.sxd, f.sxs, f.skp);
+                (b.off, b.vlogits, b.vdrafts, b.vout, b.sxq, b.sxd, b.sxs) = (f.off, f.vlogits, f.vdrafts, f.vout, f.sxq, f.sxd, f.sxs);
             }
             None => {
                 b.off = alloc(4 * (2 * c.n_expert + 3))?;
@@ -167,7 +165,6 @@ impl PBufs {
                 b.sxq = alloc(16 * 8 * 4608)?;
                 b.sxd = alloc(4 * 16 * 8 * 144)?;
                 b.sxs = alloc(4 * 16 * 8 * 144)?;
-                b.skp = alloc(SPLITK_BYTES)?;
             }
         }
         Ok(b)
@@ -464,8 +461,8 @@ impl Engine {
         // small f32 matrices on 64x64 tiles (kernels14.cu), same sums as gemm_f32
         if !grouped && w.ty == GgmlType::F32 && w.cols % 32 == 0 && w.row_bytes == 4 * w.cols && !env_flag("INKWELL_GEMM_F32A") {
             let ctas = w.rows.div_ceil(64) * n.div_ceil(64);
-            let s = if env_flag("INKWELL_NO_SPLITK") { 1 } else { splitk_splits(288 / ctas.max(1), w.cols, w.rows, n) };
-            let yk = if s > 1 { self.pbuf().skp } else { y };
+            let s = if env_flag("INKWELL_NO_SPLITK") { 1 } else { splitk_splits(288 / ctas.max(1), w.cols, w.rows, n, self.pbuf().pacc_bytes) };
+            let yk = if s > 1 { self.pbuf().pacc } else { y };
             self.launch3(
                 "gemm_f32b",
                 (w.rows.div_ceil(64) as u32, n.div_ceil(64) as u32, s as u32),
@@ -502,10 +499,10 @@ impl Engine {
         if !grouped && !env_flag("INKWELL_NO_SPLITK") {
             let ctas = w.rows.div_ceil(128) * n.div_ceil(bn);
             let want = std::env::var("INKWELL_SPLITK").ok().and_then(|v| v.parse::<usize>().ok()).unwrap_or(144) / ctas.max(1);
-            let s = splitk_splits(want, w.cols, w.rows, n);
+            let s = splitk_splits(want, w.cols, w.rows, n, self.pbuf().pacc_bytes);
             if s > 1 {
                 gz = s as u32;
-                yk = self.pbuf().skp;
+                yk = self.pbuf().pacc;
             }
         }
         let ny = if grouped {
@@ -540,7 +537,7 @@ impl Engine {
             return Ok(());
         }
         let blocks = n.div_ceil(256).min(1024) as u32;
-        self.launch("splitk_sum", (blocks, 1), 256, 0, &[A::P(self.pbuf().skp), A::P(y), A::I(s as i32), A::L(n as i64)])
+        self.launch("splitk_sum", (blocks, 1), 256, 0, &[A::P(self.pbuf().pacc), A::P(y), A::I(s as i32), A::L(n as i64)])
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1372,13 +1369,13 @@ mod tests {
         for cols in (32..=9216).step_by(32) {
             for want in 1..=300 {
                 for (rows, n) in [(128, 512), (64, 1024), (2304, 64), (4608, 512)] {
-                    let s = splitk_splits(want, cols, rows, n);
+                    let s = splitk_splits(want, cols, rows, n, 6 << 20);
                     let kb = cols / 32;
                     assert!(s >= 1 && s <= kb.max(1));
                     // the kernels' split: ceil(kb / s) blocks each, the last one not empty
                     let per = kb.div_ceil(s);
                     assert!((s - 1) * per < kb, "cols {cols} want {want}: split {s} empty");
-                    assert!(s == 1 || 4 * rows * n * s <= SPLITK_BYTES);
+                    assert!(s == 1 || 4 * rows * n * s <= 6 << 20);
                 }
             }
         }
