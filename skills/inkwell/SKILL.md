@@ -111,10 +111,32 @@ viene costruito (README, messaggi, casi limite compresi).
 | `finish_reason: stop` | risposta completa |
 | `finish_reason: length` + `usage.inkwell_stop_reason: "length"` | finiti i `max_tokens`: dividi il compito o abbassa il ragionamento |
 | `finish_reason: length` + `inkwell_stop_reason: "loop"` | loop guard (n-gram ripetuti). Riprendi con un messaggio breve, stesso effort; `inkwell_loop_guard: "30:20"` o `"off"` per richiesta |
+| `usage.inkwell_loop` | cosa ha visto il loop guard, più token e impostazioni usati davvero (vedi sotto) |
 | `finish_reason: tool_calls` | il modello vuole strumenti: ridigli che non ne ha |
 | `usage.prompt_tokens_details.cached_tokens` | token riusati dalla cache: se è 0 su un prefisso noto, qualcosa ha cambiato l'inizio |
 | `usage.inkwell_queue_s` | secondi di attesa (un'altra richiesta, o il salvataggio di una sessione) |
 | `message.reasoning_content` | il ragionamento: leggilo quando la risposta è vuota per capire dove si è perso |
+
+### Dopo un loop: `usage.inkwell_loop`
+
+C'è in ogni risposta delle versioni successive alla 0.8.2 (in Ollama al primo livello; in streaming nell'ultimo chunk
+con l'usage, che su `/v1/chat/completions` va chiesto con `"stream_options": {"include_usage": true}`). `ask.py` lo
+scrive nel log dentro `usage`; se la risposta era in loop e lo script l'ha ripresa, nel log c'è quello della ripresa.
+**C'è stato un loop solo se `fragment` non è `null`**: nelle risposte normali `repeats` è il conteggio più alto visto
+e `part` dice dove.
+
+| Campo | Come usarlo |
+|---|---|
+| `part` | `thinking`: non ha ancora scritto la risposta, nella ripresa dagli la decisione o il dato su cui gira. `answer`: una parte della risposta c'è già, chiedi solo quella che manca |
+| `fragment` | il testo ripetuto (n-gram): dice su che cosa si è bloccato. Citalo nella ripresa ("hai già stabilito che…") |
+| `repeats` | quante volte è stato visto |
+| `started_at_token`, `stopped_at_token` | posizioni tra i token generati (da 1, ragionamento compreso). Quello che sta prima di `started_at_token` non è ripetizione: guardalo prima di buttare la risposta |
+| `last_coherent` | ultimi 200 caratteri prima del loop, nella stessa parte: il punto da cui far ripartire il modello. Vuoto se la parte comincia con il loop |
+| `tokens` | `prompt`, `cached`, `generated`, `max_context`: se `prompt + generated` è vicino a `max_context`, accorcia il contesto |
+| `settings` | modalità, `reasoning_effort`, `temperature`, `top_p` e soglie usate davvero. Con `temperature` bassa riprova a 0.6–0.8; tieni lo stesso effort |
+
+Esempio di ripresa: "Ti sei fermato ripetendo «{fragment}». L'ultima cosa utile era «{last_coherent}». Riparti da lì
+e scrivi solo il risultato."
 
 ## Sessioni (Inkwell 0.8)
 

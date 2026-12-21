@@ -1003,6 +1003,39 @@ segni per richiesta; un segno dentro una parte già in cache ma senza stato salv
 vuol dire rileggere al massimo 8.192 token).
 Segnate la fine di ciò che terrete quando compattate: il prompt successivo che inizia allo stesso modo riparte da lì.
 
+**Che cosa è successo in un loop.** Quando la guardia dei loop ferma una generazione, il client vede un normale stop
+per lunghezza e `usage.inkwell_stop_reason: "loop"`. `usage.inkwell_loop` (`inkwell_loop` nelle risposte Ollama) dice
+il resto:
+
+```json
+"inkwell_loop": {
+  "part": "answer",
+  "fragment": "The quick brown fox jumps over the lazy dog.\nThe quick brown fox jumps over the lazy dog.\nThe quick brown ",
+  "repeats": 40,
+  "started_at_token": 299,
+  "stopped_at_token": 835,
+  "last_coherent": "",
+  "tokens": {"prompt": 44, "cached": 0, "generated": 835, "max_context": 32768},
+  "settings": {"mode": "fast", "reasoning_effort": "none", "temperature": 0.0, "top_p": 1.0,
+               "loop_guard": {"ngram": 30, "thinking": 20, "answer": 40}}
+}
+```
+
+- `part` è `thinking` (ragionamento) o `answer` (risposta); `fragment` è la sequenza ripetuta e `repeats` quante volte
+  è stata vista.
+- `started_at_token` e `stopped_at_token` contano i token generati a partire da 1, ragionamento compreso: la
+  differenza è quanto è costato il loop.
+- `last_coherent` contiene fino a 200 caratteri scritti in quella parte subito prima del loop: è vuoto quando la parte
+  comincia con il loop, come qui.
+- `tokens` e `settings` sono quelli usati davvero dalla richiesta, valori predefiniti compresi. `reasoning_effort` è
+  un nome, o un numero quando non corrisponde a nessun nome; `loop_guard` è `null` quando la guardia è spenta.
+
+Ogni altra risposta ha lo stesso oggetto con `fragment`, `last_coherent` e le due posizioni a `null`; `repeats` è
+allora il conteggio più alto visto (1: niente è tornato; 0: meno token di una sequenza) e `part` dove è stato visto.
+Per sapere se c'è stato un loop guardate `fragment`, non `part`. In streaming l'oggetto è nell'ultimo chunk o evento
+con l'usage; su `/v1/chat/completions` va chiesto con `"stream_options": {"include_usage": true}`. Il testo di un loop
+nel ragionamento c'è anche quando il client non ha chiesto di vedere il ragionamento.
+
 **Le richieste a margine non costano.** Una richiesta che si stacca dalla conversazione e poi viene scartata (una
 domanda "a proposito", un riassunto) prima non lasciava niente da cui ripartire, e il turno dopo rileggeva tutto.
 Ora Inkwell tiene lo stato subito prima dell'ultimo messaggio di ogni prompt, che è proprio dove una richiesta così

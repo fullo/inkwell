@@ -251,6 +251,8 @@ pub enum Ev {
         checkpoints: Vec<usize>,
         /// seconds the request waited before its prefill started (queue, saving another session, weights switch)
         queue_s: f64,
+        /// `inkwell_loop` of the response (see loop_info)
+        loop_info: Value,
     },
     Error(String),
 }
@@ -261,6 +263,8 @@ pub struct Job {
     max_tokens: usize,
     temp: f32,
     top_p: f32,
+    /// reasoning effort written in the prompt (None: a raw prompt)
+    effort: Option<f32>,
     seed: u64,
     stop: Vec<String>,
     marks: Vec<Mark>,
@@ -709,7 +713,75 @@ fn switches_session(active: &Option<String>, job: &Option<String>, cached: &[u32
     }
 }
 
-fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: Vec<u32>) -> Result<Option<PendingSave>> {
+/// Where and how the loop guard stopped a generation. Positions count the generated tokens from 1.
+struct LoopStop {
+    part: &'static str,
+    fragment: String,
+    started_at: usize,
+    last_coherent: String,
+    repeats: u32,
+}
+
+/// Characters of text before the loop that go into `last_coherent`.
+const LAST_COHERENT: usize = 200;
+
+/// The text of the repeated run whose first token is the `first`-th generated one (from 1), and the end of the text
+/// before it in the same part: it stops at a special token, so a loop in the answer does not show the thinking.
+fn loop_texts(out: &[u32], first: usize, ngram: usize, special: impl Fn(u32) -> bool, bytes: impl Fn(u32) -> Vec<u8>) -> (String, String) {
+    let text = |ids: &[u32]| {
+        let b: Vec<u8> = ids.iter().filter(|&&t| !special(t)).flat_map(|&t| bytes(t)).collect();
+        // a character may be split between two tokens: no half characters at the ends
+        String::from_utf8_lossy(&b).trim_matches('\u{fffd}').to_string()
+    };
+    let i = first - 1;
+    let from = out[..i].iter().rposition(|&t| special(t)).map_or(0, |p| p + 1);
+    let before = text(&out[from..i]);
+    let skip = before.chars().count().saturating_sub(LAST_COHERENT);
+    (text(&out[i..(i + ngram).min(out.len())]), before.chars().skip(skip).collect())
+}
+
+/// The reasoning effort with the name the APIs use, or the number when it has none.
+fn effort_label(e: f32) -> Value {
+    match ["none", "minimal", "low", "medium", "high", "max"].iter().find(|n| effort_value(Some(&json!(n)), -1.0) == e) {
+        Some(n) => json!(n),
+        None => short_num(e),
+    }
+}
+
+/// An f32 as the client wrote it (0.3, not 0.30000001192092896).
+fn short_num(x: f32) -> Value {
+    json!(x.to_string().parse::<f64>().unwrap_or(x as f64))
+}
+
+/// `inkwell_loop` of a response: what the loop guard saw, with the numbers and settings a client needs to decide how
+/// to go on. The fields are always the same; without a loop stop `fragment`, the positions and `last_coherent` are
+/// null, and `repeats` is the highest count seen (`seen`: thinking, answer; None with the guard off).
+/// `tokens`: prompt, cached, generated, context.
+fn loop_info(job: &Job, mode: &str, stop: Option<&LoopStop>, seen: (Option<u32>, Option<u32>), tokens: [usize; 4]) -> Value {
+    let (part, repeats) = match (stop, seen) {
+        (Some(s), _) => (Some(s.part), Some(s.repeats)),
+        (None, (t, a)) => (if t.max(a) <= Some(0) { None } else if a > t { Some("answer") } else { Some("thinking") }, t.max(a)),
+    };
+    let [prompt, cached, generated, max_context] = tokens;
+    json!({
+        "part": part,
+        "fragment": stop.map(|s| &s.fragment),
+        "repeats": repeats,
+        "started_at_token": stop.map(|s| s.started_at),
+        "stopped_at_token": stop.map(|_| generated),
+        "last_coherent": stop.map(|s| &s.last_coherent),
+        "tokens": {"prompt": prompt, "cached": cached, "generated": generated, "max_context": max_context},
+        "settings": {
+            "mode": mode,
+            "reasoning_effort": job.effort.map(effort_label),
+            "temperature": short_num(job.temp),
+            "top_p": short_num(job.top_p),
+            "loop_guard": job.loop_guard.map(|c| json!({"ngram": c.ngram, "thinking": c.repeats, "answer": c.for_answer().repeats})),
+        },
+    })
+}
+
+fn run_job(eng: &Engine, mode: Mode, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: Vec<u32>) -> Result<Option<PendingSave>> {
     let queue_s = job.queued.elapsed().as_secs_f64();
     if toks.len() + 1 >= eng.max_ctx {
         return Err(anyhow!(
@@ -970,6 +1042,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     // the thinking and the answer have a guard each; the answer needs twice the repeats, because a table or a list
     // may repeat on purpose. Tool calls are not watched.
     let mut guard = job.loop_guard.map(|c| (LoopGuard::new(c), LoopGuard::new(c.for_answer())));
+    let mut loop_stop: Option<LoopStop> = None;
     let lru0 = eng.lru_stats()?;
     while n < job.max_tokens.min(room) {
         if job.cancel.load(Ordering::Relaxed) {
@@ -1003,20 +1076,29 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
             let (fired, part) = match parser.mode {
                 1 => {
                     answer.gap();
-                    (think.push(next), "thinking")
+                    (think.push(next, n), "thinking")
                 }
                 2 => {
                     think.gap();
-                    (answer.push(next), "answer")
+                    (answer.push(next, n), "answer")
                 }
                 _ => {
                     think.gap();
                     answer.gap();
-                    (false, "")
+                    (None, "")
                 }
             };
-            if fired {
+            if let Some(first) = fired {
                 reason = "loop";
+                let (fragment, last_coherent) = loop_texts(
+                    &sess.cached[toks.len()..],
+                    first,
+                    job.loop_guard.unwrap_or_default().ngram,
+                    |t| tok.is_special(t),
+                    |t| tok.token_bytes(t),
+                );
+                let repeats = if part == "thinking" { think.max_repeats() } else { answer.max_repeats() };
+                loop_stop = Some(LoopStop { part, fragment, started_at: first, last_coherent, repeats });
                 eprintln!("loop guard: the {part} repeats itself, generation stopped after {n} tokens");
             }
         }
@@ -1093,6 +1175,8 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let _ = job.tx.send(Ev::Error(msg));
         return Ok(pending);
     }
+    let seen = guard.as_ref().map_or((None, None), |(t, a)| (Some(t.max_repeats()), Some(a.max_repeats())));
+    let loop_info = loop_info(job, mode.name(), loop_stop.as_ref(), seen, [toks.len(), start, n, eng.max_ctx]);
     let _ = job.tx.send(Ev::Done {
         reason,
         prompt_tokens: toks.len(),
@@ -1102,6 +1186,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         cached: start,
         checkpoints,
         queue_s,
+        loop_info,
     });
     Ok(pending)
 }
@@ -1411,7 +1496,7 @@ fn worker(models: Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, 
         if let Err(e) = l.eng.set_trace(open, alts) {
             eprintln!("console telemetry: {e:#}");
         }
-        let pending = match run_job(&l.eng, &tok, &mut l.sess, &job, toks) {
+        let pending = match run_job(&l.eng, l.mode, &tok, &mut l.sess, &job, toks) {
             Ok(p) => p,
             Err(e) => {
                 crate::telemetry::failed(&format!("{e:#}"));
@@ -1550,7 +1635,7 @@ fn harness_hints() -> Value {
         "A reserved context costs no speed while every weight is in VRAM: what slows generation is the number of tokens in the context. Take contexts.* as given and choose when to compact; engine.* says what the loaded engine really got (context, prefill_chunk, experts_in_ram_gib) and vram.modes.* the largest context that keeps every weight in VRAM for each prompt chunk.",
         "Sampling defaults of the model: temperature 1.0, top_p 1.0; reasoning_effort none|minimal|low|medium|high|max (low is a good default for tool use).",
         "Checkpoints: put \"cache_control\": {\"type\": \"ephemeral\"} on a message (or on a content block / tool in /v1/messages) to keep a restorable state right after it, in memory and on disk; usage.inkwell_checkpoints lists the positions (tokens) that have one. Mark the end of the part you will keep when compacting (system prompt and first messages). At most 4 per request.",
-        "Loops: the generation stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times in the thinking, twice as many in the answer; tool calls are not watched); it ends as a length stop and usage.inkwell_stop_reason is \"loop\". Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have'; keep the reasoning effort, since changing it makes Inkwell read the whole prompt again.",
+        "Loops: the generation stops when a run of tokens keeps coming back (--loop-guard, default 30 tokens seen 20 times in the thinking, twice as many in the answer; tool calls are not watched); it ends as a length stop and usage.inkwell_stop_reason is \"loop\"; usage.inkwell_loop says which part looped, the repeated text, where it started and the last text before it. Set inkwell_loop_guard per request (\"30:20\", \"off\", or {\"ngram\", \"repeats\"}). Resume with a short user message such as 'stop re-checking and answer with what you have'; keep the reasoning effort, since changing it makes Inkwell read the whole prompt again.",
         "Sessions: send the header X-Inkwell-Session: <project name> (1-64 letters, digits, '.', '_', '-') with every request of a project. When a request of another session arrives, the KV in VRAM is saved to disk first (about 3 s per GB) and the new session resumes from its own saved state; usage.inkwell_queue_s says how long the request waited, profile.activity what the engine is doing. Without the header, a prompt that would overwrite 2,048 tokens or more of the KV in VRAM counts as another session. One user only: sessions keep projects apart, not people.",
         "Side requests (a question about the conversation, a summary) that branch off and are then dropped are free: the state before the last message of every prompt is kept, so the next turn of the main conversation resumes from it (side_branches: true)."
     ])
@@ -1562,6 +1647,8 @@ struct Params {
     max_tokens: usize,
     temp: f32,
     top_p: f32,
+    /// reasoning effort written in the prompt (None: a raw prompt)
+    effort: Option<f32>,
     seed: u64,
     stop: Vec<String>,
     marks: Vec<Mark>,
@@ -1578,6 +1665,7 @@ fn submit(ctx: &Ctx, p: Params) -> (Receiver<Ev>, Arc<AtomicBool>) {
         max_tokens: p.max_tokens,
         temp: p.temp,
         top_p: p.top_p,
+        effort: p.effort,
         seed: p.seed,
         stop: p.stop,
         marks: p.marks,
@@ -1644,6 +1732,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
             .and_then(Value::as_f64)
             .unwrap_or(1.0) as f32,
         top_p: body.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        effort: Some(effort),
         seed: body
             .get("seed")
             .and_then(Value::as_u64)
@@ -1681,6 +1770,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
             cached,
             checkpoints,
             queue_s,
+            loop_info,
         }) = done
         else {
             return Err(anyhow!("no result"));
@@ -1696,7 +1786,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
             "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
             "choices": [{"index": 0, "message": msg, "finish_reason": openai_reason(reason)}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s},
+                      "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info},
             "timings": {"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s, "predicted_per_second": gen_tokens as f64 / decode_s},
         });
         let r = json_response(200, &v);
@@ -1746,10 +1836,11 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
                     cached,
                     checkpoints,
                     queue_s,
+                    loop_info,
                 } => {
                     let mut b = chunk(json!({}), json!(openai_reason(reason)));
                     let usage = json!({"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
-                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s});
+                                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info});
                     let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
                                          "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
                     let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
@@ -1979,6 +2070,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
         max_tokens: body.get("max_tokens").and_then(Value::as_u64).map_or(ctx.max_tokens_default, |v| v as usize),
         temp: body.get("temperature").and_then(Value::as_f64).unwrap_or(1.0) as f32,
         top_p: body.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        effort: Some(anthropic_effort(body, ctx.default_effort).0),
         seed: random_seed(),
         stop: stop_list(body.get("stop_sequences")),
     };
@@ -1996,7 +2088,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
                     content.push(json!({"type": "tool_use", "id": tool_use_id(), "name": name, "input": args}))
                 }
                 Ev::Error(e) => return Err(anyhow!(e)),
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, loop_info, .. } => {
                     let mut blocks = Vec::new();
                     if show_thinking && !thinking.trim().is_empty() {
                         blocks.push(json!({"type": "thinking", "thinking": thinking.trim(), "signature": "inkwell"}));
@@ -2008,7 +2100,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
                     let v = json!({"id": id, "type": "message", "role": "assistant", "model": model, "content": blocks,
                         "stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null,
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s}});
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info}});
                     let data = serde_json::to_vec(&v)?;
                     return Ok(tiny_http::Response::new(
                         200.into(),
@@ -2087,7 +2179,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
                     index += 1;
                     any_text = true;
                 }
-                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, .. } => {
+                Ev::Done { reason, prompt_tokens, gen_tokens, cached, checkpoints, queue_s, loop_info, .. } => {
                     close(&mut open, &mut index, &mut out);
                     if !any_text {
                         // an empty answer is still one (empty) text block
@@ -2098,7 +2190,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
                     out.extend(ev("message_delta", json!({"type": "message_delta",
                         "delta": {"stop_reason": anthropic_stop(reason), "stop_sequence": Value::Null},
                         "usage": {"input_tokens": prompt_tokens - cached, "cache_read_input_tokens": cached,
-                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s}})));
+                                  "cache_creation_input_tokens": 0, "output_tokens": gen_tokens, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info}})));
                     out.extend(ev("message_stop", json!({"type": "message_stop"})));
                 }
                 Ev::Error(msg) => {
@@ -2130,8 +2222,9 @@ fn ollama(
         _ => ctx.default_effort,
     };
     let show_thinking = !matches!(think, Some(Value::Bool(false)));
+    let raw = generate && body.get("raw").and_then(Value::as_bool).unwrap_or(false);
     let (prompt, marks) = if generate {
-        if body.get("raw").and_then(Value::as_bool).unwrap_or(false) {
+        if raw {
             (body.get("prompt")
                 .and_then(Value::as_str)
                 .unwrap_or("")
@@ -2175,6 +2268,7 @@ fn ollama(
             .and_then(Value::as_f64)
             .unwrap_or(1.0) as f32,
         top_p: opts.get("top_p").and_then(Value::as_f64).unwrap_or(1.0) as f32,
+        effort: (!raw).then_some(effort),
         seed: opts
             .get("seed")
             .and_then(Value::as_u64)
@@ -2209,6 +2303,7 @@ fn ollama(
             decode_s,
             checkpoints,
             queue_s,
+            loop_info,
             ..
         }) = done
         {
@@ -2223,6 +2318,7 @@ fn ollama(
             v["inkwell_checkpoints"] = json!(checkpoints);
             v["inkwell_stop_reason"] = json!(reason);
             v["inkwell_queue_s"] = json!(queue_s);
+            v["inkwell_loop"] = loop_info.clone();
             v["prompt_eval_duration"] = json!(ns(*prefill_s));
             v["eval_count"] = json!(gen_tokens);
             v["eval_duration"] = json!(ns(*decode_s));
@@ -2510,7 +2606,7 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                     }
                     (Post, "suspend") => {
                         let (tx, rx) = channel();
-                        let job = Job { prompt: String::new(), model: String::new(), max_tokens: 0, temp: 1.0, top_p: 1.0, seed: 0,
+                        let job = Job { prompt: String::new(), model: String::new(), max_tokens: 0, temp: 1.0, top_p: 1.0, effort: None, seed: 0,
                             stop: Vec::new(), marks: Vec::new(), loop_guard: None, session: Some(name.to_string()), suspend_only: true,
                             queued: Instant::now(), tx, cancel: Arc::new(AtomicBool::new(false)) };
                         let _ = ctx.jobs.lock().unwrap().send(job);
@@ -2792,6 +2888,42 @@ mod tests {
         assert!(a.contains("<|message_tool|>Read<|content_text|>fn main() {}"));
     }
 
+    /// Fake vocabulary for the texts of a loop: 0 is a special token, the others are the letters a, b, c...
+    fn texts(out: &[u32], first: usize, ngram: usize) -> (String, String) {
+        loop_texts(out, first, ngram, |t| t == 0, |t| if t == 0 { b"<|x|>".to_vec() } else { vec![b'a' + t as u8 - 1] })
+    }
+
+    #[test]
+    fn loop_texts_are_the_run_and_what_came_before_it() {
+        // "zz" of the thinking, a special token, then the answer "abc" + "de" "de"
+        assert_eq!(texts(&[26, 26, 0, 1, 2, 3, 4, 5, 4, 5], 7, 2), ("de".to_string(), "abc".to_string()));
+        // a loop from the first token of the answer: nothing coherent before it, and not the thinking
+        assert_eq!(texts(&[26, 26, 0, 4, 5, 4, 5], 4, 2), ("de".to_string(), String::new()));
+    }
+
+    #[test]
+    fn last_coherent_is_at_most_200_characters() {
+        let mut out = vec![1; 300];
+        out.extend([2, 3, 2, 3]);
+        assert_eq!(texts(&out, 301, 2), ("bc".to_string(), "a".repeat(200)));
+        // a character split between two tokens is not cut in half
+        let (_, before) = loop_texts(&[1, 2, 3, 9, 9], 4, 1, |_| false, |t| match t {
+            1 => vec![0xa8], // the end of a character
+            2 => vec![0xc3],
+            3 => vec![0xa8],
+            _ => b"x".to_vec(),
+        });
+        assert_eq!(before, "è");
+    }
+
+    #[test]
+    fn effort_is_reported_with_its_name() {
+        for n in ["none", "minimal", "low", "medium", "high", "max"] {
+            assert_eq!(effort_label(effort_value(Some(&json!(n)), 0.5)), json!(n));
+        }
+        assert_eq!(effort_label(0.35), json!(0.35));
+    }
+
     /// A change of session: a different name, or without a name a prompt that overwrites 2,048 tokens or more.
     #[test]
     fn session_switch() {
@@ -2900,12 +3032,16 @@ mod access_flow {
     }
 
     fn start_with(access: Access, sessions: Option<(Arc<Mutex<crate::sessions::Index>>, usize)>) -> u16 {
+        let (jtx, jrx) = channel::<Job>();
+        std::mem::forget(jrx);
+        start_jobs(access, sessions, jtx)
+    }
+
+    fn start_jobs(access: Access, sessions: Option<(Arc<Mutex<crate::sessions::Index>>, usize)>, jtx: Sender<Job>) -> u16 {
         let server = tiny_http::Server::http("127.0.0.1:0").unwrap();
         let port = server.server_addr().to_ip().unwrap().port();
         let mmap = memmap2::MmapOptions::new().len(4096).map_anon().unwrap().make_read_only().unwrap();
         let g: &'static Gguf = Box::leak(Box::new(Gguf { mmap, version: 3, kv: Default::default(), tensors: Default::default(), data_offset: 0 }));
-        let (jtx, jrx) = channel::<Job>();
-        std::mem::forget(jrx);
         let ctx = Arc::new(Ctx {
             jobs: Mutex::new(jtx),
             default_effort: 0.5,
@@ -2961,6 +3097,80 @@ mod access_flow {
 
     fn post(port: u16, path: &str, headers: &str, body: &str) -> String {
         send(port, &format!("POST {path} HTTP/1.1\r\n{headers}Content-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len()))
+    }
+
+    // ---- the context of a loop stop, on every API ----
+
+    /// An engine that answers "ok" and ends with the reason and the loop context of a real stop.
+    fn fake_engine() -> u16 {
+        let (jtx, jrx) = channel::<Job>();
+        std::thread::spawn(move || {
+            for job in jrx {
+                let stop = LoopStop { part: "answer", fragment: "de".into(), started_at: 4, last_coherent: "abc".into(), repeats: 6 };
+                let _ = job.tx.send(Ev::Text("ok".into()));
+                let _ = job.tx.send(Ev::Done {
+                    reason: "loop", prompt_tokens: 10, gen_tokens: 9, prefill_s: 1.0, decode_s: 1.0, cached: 2,
+                    checkpoints: vec![], queue_s: 0.0,
+                    loop_info: loop_info(&job, "fast", Some(&stop), (None, None), [10, 2, 9, 1024]),
+                });
+            }
+        });
+        start_jobs(Access::new("127.0.0.1", None, None, None, 1 << 20).unwrap(), None, jtx)
+    }
+
+    /// Every JSON object of an answer: the whole body, SSE data lines or NDJSON lines.
+    fn objects(resp: &str) -> Vec<Value> {
+        resp.lines()
+            .filter_map(|l| serde_json::from_str::<Value>(l.strip_prefix("data: ").unwrap_or(l)).ok())
+            .filter(Value::is_object)
+            .collect()
+    }
+
+    #[test]
+    fn a_loop_stop_carries_its_context_on_every_api() {
+        let port = fake_engine();
+        let msgs = json!([{"role": "user", "content": "hi"}]);
+        for stream in [false, true] {
+            for (path, at) in [("/v1/chat/completions", "/usage/inkwell_loop"), ("/v1/messages", "/usage/inkwell_loop"),
+                               ("/api/chat", "/inkwell_loop")] {
+                let body = json!({"messages": msgs, "stream": stream, "stream_options": {"include_usage": true},
+                    "temperature": 0.3, "options": {"temperature": 0.3}, "reasoning_effort": "low", "think": "low",
+                    "output_config": {"effort": "low"}, "inkwell_loop_guard": "2:3"});
+                let r = post(port, path, "Host: 127.0.0.1\r\nContent-Type: application/json\r\n", &body.to_string());
+                let found: Vec<Value> = objects(&r).iter().filter_map(|v| v.pointer(at).cloned()).collect();
+                assert_eq!(found, [json!({
+                    "part": "answer", "fragment": "de", "repeats": 6, "started_at_token": 4, "stopped_at_token": 9,
+                    "last_coherent": "abc",
+                    "tokens": {"prompt": 10, "cached": 2, "generated": 9, "max_context": 1024},
+                    "settings": {"mode": "fast", "reasoning_effort": "low", "temperature": 0.3, "top_p": 1.0,
+                                 "loop_guard": {"ngram": 2, "thinking": 3, "answer": 6}},
+                })], "{path} stream={stream}: {r}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_normal_stop_has_the_same_fields_without_a_fragment() {
+        let (tx, _rx) = channel();
+        let mut job = Job { prompt: String::new(), model: String::new(), max_tokens: 0, temp: 1.0, top_p: 0.95, effort: Some(0.7), seed: 0,
+            stop: Vec::new(), marks: Vec::new(), loop_guard: Some(LoopConfig::default()), session: None, suspend_only: false,
+            queued: Instant::now(), tx, cancel: Arc::new(AtomicBool::new(false)) };
+        let v = loop_info(&job, "precise", None, (Some(1), Some(4)), [10, 0, 90, 65536]);
+        assert_eq!(v, json!({
+            "part": "answer", "fragment": null, "repeats": 4, "started_at_token": null, "stopped_at_token": null,
+            "last_coherent": null,
+            "tokens": {"prompt": 10, "cached": 0, "generated": 90, "max_context": 65536},
+            "settings": {"mode": "precise", "reasoning_effort": "medium", "temperature": 1.0, "top_p": 0.95,
+                         "loop_guard": {"ngram": 30, "thinking": 20, "answer": 40}},
+        }));
+        // guard off: nothing was counted
+        job.loop_guard = None;
+        let v = loop_info(&job, "precise", None, (None, None), [10, 0, 90, 65536]);
+        assert_eq!((&v["part"], &v["repeats"], &v["settings"]["loop_guard"]), (&Value::Null, &Value::Null, &Value::Null));
+        // an answer shorter than a run
+        job.loop_guard = Some(LoopConfig::default());
+        let v = loop_info(&job, "precise", None, (Some(0), Some(0)), [10, 0, 5, 65536]);
+        assert_eq!((&v["part"], &v["repeats"]), (&Value::Null, &json!(0)));
     }
 
     // ---- sessions (issue #79): list, pin, delete ----
