@@ -591,8 +591,11 @@ struct GSlot {
     kvd: u64,
     /// KV streams indexed by position (row r = position r): (device pointer, bytes per row)
     rows: Vec<(u64, usize)>,
-    /// state that is not indexed by position (ring buffers): (device pointer, bytes), saved whole
+    /// state that is not indexed by position (the 8-bit ring of the mixed KV): (device pointer, bytes), saved whole
     blobs: Vec<(u64, usize)>,
+    /// sliding-window rings (position p at row p % cache_len): (device pointer, bytes per row). A checkpoint keeps
+    /// only the last `ring_keep` positions, so its size does not depend on the prompt chunk
+    rings: Vec<(u64, usize)>,
 }
 
 struct Bufs {
@@ -1492,6 +1495,7 @@ impl Engine {
             let quantized = !layers[phys].swa && (r8 > 0 || c4 > 0);
             let mut rows: Vec<(u64, usize)> = Vec::new();
             let mut blobs: Vec<(u64, usize)> = Vec::new();
+            let mut rings: Vec<(u64, usize)> = Vec::new();
             let (kcache, vcache, kvdesc) = if quantized {
                 let nkv = cfg.n_head_kv;
                 let mut desc: Vec<u64> = Vec::new();
@@ -1514,7 +1518,7 @@ impl Engine {
             } else {
                 let (kc, vc) = (alloc(2 * cache_len * kvd)?, alloc(2 * cache_len * kvd)?);
                 if layers[phys].swa {
-                    blobs.extend([(kc, 2 * cache_len * kvd), (vc, 2 * cache_len * kvd)]);
+                    rings.extend([(kc, 2 * kvd), (vc, 2 * kvd)]);
                 } else {
                     rows.extend([(kc, 2 * kvd), (vc, 2 * kvd)]);
                 }
@@ -1531,6 +1535,7 @@ impl Engine {
                 kvd: kvdesc,
                 rows,
                 blobs,
+                rings,
             });
         }
         // the expert cache, with its elastic places in the large KV streams (not with an f16 cache: expert bytes read

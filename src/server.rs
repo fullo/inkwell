@@ -694,7 +694,7 @@ fn suspend(eng: &Engine, sess: &mut Session, name: Option<&str>) -> Result<Optio
         .collect();
     ckpts.sort_by_key(|c| c.pos);
     ckpts.dedup_by_key(|c| c.pos);
-    ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()?, client: false });
+    ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt(p)?, client: false });
     let toks = sess.cached.clone();
     save_to_disk(eng, sess, PendingSave { toks, ckpts }, name)?;
     Ok(Some(t.elapsed().as_secs_f64()))
@@ -840,7 +840,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
     if let Some(p) = disk_loaded {
         start = p;
         sess.cached = toks[..p].to_vec();
-        ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt()?, client: false });
+        ckpts.push(gpu::kvdisk::Ckpt { pos: p, data: eng.capture_ckpt(p)?, client: false });
     } else if disk_failed {
         // the rows and the state of the engine may be half written: nothing of it is reused
         eng.reset()?;
@@ -920,7 +920,7 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
             eng.prefill_part(&toks[a..cpos], false)?;
             a = cpos;
         }
-        let data = eng.capture_ckpt()?;
+        let data = eng.capture_ckpt(cpos)?;
         if new_marks.contains(&cpos) {
             sess.keep(toks[..cpos].to_vec(), data.clone(), client_new.contains(&cpos));
         }
@@ -934,10 +934,10 @@ fn run_job(eng: &Engine, tok: &Tokenizer, sess: &mut Session, job: &Job, toks: V
         let pos_now = toks.len();
         let save_pos = eng.pos()?;
         let _ = save_pos;
-        ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last()?, client: false });
+        ckpts.push(gpu::kvdisk::Ckpt { pos: pos_now, data: eng.capture_ckpt_before_last(pos_now)?, client: false });
     }
     if new_marks.contains(&toks.len()) {
-        let data = eng.capture_ckpt_before_last()?;
+        let data = eng.capture_ckpt_before_last(toks.len())?;
         sess.keep(toks.clone(), data, client_new.contains(&toks.len()));
     }
     sess.cached.extend_from_slice(&toks[start..]);

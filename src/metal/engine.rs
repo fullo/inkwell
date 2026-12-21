@@ -1612,7 +1612,9 @@ impl Engine {
     /// The part of the state that is not one KV row per position: the rings of the sliding-window layers, the
     /// 8-bit ring of the mixed KV and the convolution histories (the same content as the CUDA checkpoint, in this
     /// engine's own layout).
-    pub fn capture_ckpt(&self) -> Result<Vec<u8>> {
+    /// The non-positional state; `_fed` (tokens fed) is used by the CUDA backend, which keeps only the last window
+    /// of each sliding-window ring. Here the rings are saved whole, as before.
+    pub fn capture_ckpt(&self, _fed: usize) -> Result<Vec<u8>> {
         self.sync()?;
         let mut out = Vec::new();
         for &(p, n) in self.slots.iter().flat_map(|s| s.blobs.iter()) {
@@ -1626,8 +1628,8 @@ impl Engine {
         Ok(out)
     }
     /// After a prompt the sampled token is not processed yet, so the state is still the one after the prompt.
-    pub fn capture_ckpt_before_last(&self) -> Result<Vec<u8>> {
-        self.capture_ckpt()
+    pub fn capture_ckpt_before_last(&self, fed: usize) -> Result<Vec<u8>> {
+        self.capture_ckpt(fed)
     }
     fn restore_ckpt(&self, data: &[u8]) -> Result<()> {
         self.sync()?;
