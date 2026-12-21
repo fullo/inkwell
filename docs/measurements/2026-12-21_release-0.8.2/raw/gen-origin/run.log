@@ -1,0 +1,19 @@
+[2026-12-21 13:37:24Z] gen-origin A_mx_16384 start vram_before=1386
+[2026-12-21 13:38:26Z] gen-origin A_mx_16384 end exit=0: {"ctx":16384,"decode_tok_s":63.63401848777037,"expert_cache":[335,49152,1500456960],"host_weights_gib":1.8265199661254883,"kv":"q8","label":"A_mx_16384","prefill_tok_s":1401.1363845495432,"vram_gib":15.401599884033203}
+[2026-12-21 13:38:26Z] gen-origin B_mx_16384 start vram_before=1386
+[2026-12-21 13:38:55Z] gen-origin B_mx_16384 end exit=0: {"ctx":16384,"decode_tok_s":63.35735055399321,"expert_cache":[354,49152,1585557504],"host_weights_gib":1.8265199661254883,"kv":"q8","label":"B_mx_16384","prefill_tok_s":1394.5665748965707,"vram_gib":15.401599884033203}
+[2026-12-21 13:38:56Z] gen-origin A_mx_24576 start vram_before=1386
+[2026-12-21 13:39:31Z] gen-origin A_mx_24576 end exit=0: {"ctx":24576,"decode_tok_s":65.08825280602831,"expert_cache":[131,49152,586745856],"host_weights_gib":1.9600038528442383,"kv":"q8","label":"A_mx_24576","prefill_tok_s":1355.8429150057736,"vram_gib":15.401599884033203}
+[2026-12-21 13:39:31Z] gen-origin B_mx_24576 start vram_before=1386
+[2026-12-21 13:40:06Z] gen-origin B_mx_24576 end exit=0: {"ctx":24576,"decode_tok_s":61.22481095285082,"expert_cache":[389,49152,1742321664],"host_weights_gib":1.9600038528442383,"kv":"q8","label":"B_mx_24576","prefill_tok_s":1350.9876681311328,"vram_gib":15.401599884033203}
+[2026-12-21 13:40:07Z] gen-origin A_mx_49152 start vram_before=1348
+[2026-12-21 13:41:04Z] gen-origin A_mx_49152 end exit=0: {"ctx":49152,"decode_tok_s":57.17487507289796,"expert_cache":[400,49152,1791590400],"host_weights_gib":2.3562841415405273,"kv":"q8","label":"A_mx_49152","prefill_tok_s":1227.0164028217762,"vram_gib":15.401599884033203}
+[2026-12-21 13:41:05Z] gen-origin B_mx_49152 start vram_before=1348
+[2026-12-21 13:42:03Z] gen-origin B_mx_49152 end exit=0: {"ctx":49152,"decode_tok_s":57.218132193643505,"expert_cache":[396,49152,1773674496],"host_weights_gib":2.3562841415405273,"kv":"q8","label":"B_mx_49152","prefill_tok_s":1222.772517121931,"vram_gib":15.401599884033203}
+[2026-12-21 13:42:04Z] gen-origin A_nosplitk_mx_32768 start vram_before=1348
+[2026-12-21 13:42:47Z] gen-origin A_nosplitk_mx_32768 end exit=0: {"ctx":32768,"decode_tok_s":61.4778378878405,"expert_cache":[261,49152,1169012736],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"A_nosplitk_mx_32768","prefill_tok_s":1233.7464875518376,"vram_gib":15.401599884033203}
+[2026-12-21 13:42:47Z] gen-origin A_dbench_32768 start vram_before=1348
+[2026-12-21 13:43:39Z] gen-origin A_dbench_32768 end exit=0: decode ms/token: min 15.342 median 15.511  (65.2 / 64.5 tok/s)
+[2026-12-21 13:43:39Z] gen-origin B_dbench_32768 start vram_before=1348
+[2026-12-21 13:44:31Z] gen-origin B_dbench_32768 end exit=0: decode ms/token: min 15.322 median 15.408  (65.3 / 64.9 tok/s)
+[2026-12-21 13:44:31Z] gen-origin finished

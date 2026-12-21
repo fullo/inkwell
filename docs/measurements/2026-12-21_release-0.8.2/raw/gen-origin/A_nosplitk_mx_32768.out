@@ -1,0 +1,1 @@
+{"ctx":32768,"decode_tok_s":61.4778378878405,"expert_cache":[261,49152,1169012736],"host_weights_gib":2.0934877395629883,"kv":"q8","label":"A_nosplitk_mx_32768","prefill_tok_s":1233.7464875518376,"vram_gib":15.401599884033203}
