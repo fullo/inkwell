@@ -892,7 +892,7 @@ ask for it the first time the API answers 401 and keep it in the browser.
 
 ## For harness authors
 
-`GET /v1/inkwell/profile` returns the current mode, the context of every mode, the KV storage, the files of the disk
+`GET /v1/inkwell/profile` returns the Inkwell version (`version`, also in `/health` and in the console), the current mode, the context of every mode, the KV storage, the files of the disk
 cache, the measured speeds and costs of every mode on this machine (from `--profile`), and these rules.
 `vram` holds the plan made at startup: the free VRAM and, per mode, the context, whether every weight stays in VRAM
 with it, and the largest context that does for each prompt chunk (2,048, 1,024 and 512 tokens). `engine` holds what the

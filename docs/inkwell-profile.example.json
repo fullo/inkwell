@@ -1,7 +1,7 @@
 {
  "machine": "RTX 5060 Ti 16 GB, Ryzen 5 3600, 48 GB RAM",
  "units": "tokens/s, GiB",
- "measured_with": "Inkwell 0.7.4, 2026-12-12 (docs/measurements/2026-12-12_v0.7.4-release/raw: inkwell matrix; fast from raw/C, one run per cell and median of 3 at 256K with q8; precise from raw/modes, median of 3); ultra_fast: Inkwell 0.7.0, 2026-12-09/10 (docs/measurements/2026-12-09_v0.7-release/suite), the same code in 0.7.4 because every expert stays on the card. weights_in_ram_gib includes the token-embedding table: about 0.24 GiB for fast and 0.23 for ultra_fast",
+ "measured_with": "Inkwell 0.8.1, 2026-12-21 (docs/measurements/2026-12-21_v0.8.1-readme: inkwell matrix, median of 3) for the rows with experts in RAM: precise and fast q8 at 256K; 0.8.2 reads prompts within 0.5% of 0.8.1 (docs/measurements/2026-12-21_release-0.8.2). The rows with every expert on the card: Inkwell 0.7.4, 2026-12-12 (docs/measurements/2026-12-12_v0.7.4-release/raw: fast from raw/C, one run per cell), the same CUDA code up to 0.8.2; ultra_fast: Inkwell 0.7.0, 2026-12-09/10 (docs/measurements/2026-12-09_v0.7-release/suite), the same code because every expert stays on the card. weights_in_ram_gib includes the token-embedding table: about 0.24 GiB for fast and 0.23 for ultra_fast",
  "fast": {
   "weights": "UD-IQ3_XXS",
   "runs": [
@@ -72,7 +72,7 @@
    {
     "ctx": 262144,
     "kv": "q8",
-    "prefill": 788,
+    "prefill": 891,
     "decode": 37.8,
     "vram_gib": 15.38,
     "weights_in_ram_gib": 2.17
@@ -122,23 +122,23 @@
    {
     "ctx": 32768,
     "kv": "mix",
-    "prefill": 1310,
-    "decode": 62.2,
+    "prefill": 1327,
+    "decode": 62.3,
     "vram_gib": 15.4,
     "weights_in_ram_gib": 1.97
    },
    {
     "ctx": 32768,
     "kv": "q8",
-    "prefill": 1268,
-    "decode": 60.3,
+    "prefill": 1316,
+    "decode": 59.8,
     "vram_gib": 15.4,
     "weights_in_ram_gib": 2.09
    },
    {
     "ctx": 131072,
     "kv": "mix",
-    "prefill": 913,
+    "prefill": 1019,
     "decode": 49.3,
     "vram_gib": 15.38,
     "weights_in_ram_gib": 2.81
@@ -146,8 +146,8 @@
    {
     "ctx": 131072,
     "kv": "q8",
-    "prefill": 724,
-    "decode": 42.6,
+    "prefill": 914,
+    "decode": 42.4,
     "vram_gib": 15.38,
     "weights_in_ram_gib": 3.69
    }
