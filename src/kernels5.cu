@@ -198,7 +198,8 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
         #pragma unroll
         for (int j = 0; j < CN; ++j) acc[i][j] = 0.0f;
     __syncthreads();
-    // dense with gridDim.z > 1: split-K, partial sums added into Y (zeroed by the caller)
+    // dense with gridDim.z > 1: split-K, the partial sum of split z goes to Y + z * N * rows (no split may be empty;
+    // splitk_sum adds them in order)
     const bool splitk = !alist && gridDim.z > 1;
     int kbeg = 0, kend = cols;
     if (splitk) {
@@ -248,7 +249,7 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
         for (int i = 0; i < 8; ++i) {
             int r = r0 + tr * 8 + i;
             if (r < rows) {
-                if (splitk) atomicAdd(&Y[(long long)a * rows + r], acc[i][j]);
+                if (splitk) Y[((long long)blockIdx.z * N + a) * rows + r] = acc[i][j];
                 else Y[(long long)a * rows + r] = acc[i][j];
             }
         }

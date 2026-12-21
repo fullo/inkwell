@@ -960,6 +960,7 @@ impl Engine {
             "ctl_up_b",
             "gemm_f32",
             "gemm_f32b",
+            "splitk_sum",
             "gemm_bf16",
             "gemm_q8_0",
             "gemm_q4_k",

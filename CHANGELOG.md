@@ -20,6 +20,10 @@
   1,516 tokens/s, generation 61.6 → 62.2; six short turns 17.49 → 17.33 s; with 512-token chunks the quality checks
   give the same digits and resumed answers are identical to cold ones
   ([docs/measurements/2026-12-21_prompt-loan-small](docs/measurements/2026-12-21_prompt-loan-small/results.md)).
+- **Prompt reading gives the same bits at every run (CUDA, being measured):** the small dense matrices of prompt
+  reading (router, loop controller) split their sums over several blocks (split-K); the partial sums were added with
+  atomics, in an order that changed from run to run. Each split now writes its own partial sum and a small kernel
+  adds them in a fixed order. `INKWELL_NO_SPLITK=1` still turns the split off.
 
 ## v0.8.1 (2026-12-20)
 
