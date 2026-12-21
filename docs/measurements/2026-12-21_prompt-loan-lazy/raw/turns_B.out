@@ -1,0 +1,20 @@
+server up in 43.3 s
+1 2.92 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.000426, "inkwell_stop_reason": "length", "prompt_tokens": 96, "prompt_tokens_details": {"cached_tokens": 0}, "total_tokens": 296} {"predicted_per_second": 73.6276966189904, "prompt_per_second": 469.5522281476018}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
+    elastic expert places: retired 32 (now 189 in use), 0 MB copied
+2 3.05 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0002827, "inkwell_stop_reason": "length", "prompt_tokens": 140, "prompt_tokens_details": {"cached_tokens": 96}, "total_tokens": 340} {"predicted_per_second": 73.96685774401749, "prompt_per_second": 127.12401843644969}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
+3 3.07 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0003797, "inkwell_stop_reason": "length", "prompt_tokens": 186, "prompt_tokens_details": {"cached_tokens": 140}, "total_tokens": 386} {"predicted_per_second": 73.39564819586892, "prompt_per_second": 132.75180347653884}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
+4 3.05 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0005527, "inkwell_stop_reason": "length", "prompt_tokens": 235, "prompt_tokens_details": {"cached_tokens": 186}, "total_tokens": 435} {"predicted_per_second": 73.82450350437536, "prompt_per_second": 143.31709462906025}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
+5 3.04 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0008711, "inkwell_stop_reason": "length", "prompt_tokens": 269, "prompt_tokens_details": {"cached_tokens": 235}, "total_tokens": 469} {"predicted_per_second": 73.51018020432596, "prompt_per_second": 106.04645708143931}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
+6 3.07 {"completion_tokens": 200, "inkwell_checkpoints": [], "inkwell_queue_s": 0.0009848, "inkwell_stop_reason": "length", "prompt_tokens": 309, "prompt_tokens_details": {"cached_tokens": 269}, "total_tokens": 509} {"predicted_per_second": 73.39962395904654, "prompt_per_second": 123.03573449872782}
+    expert places lent by the prompt reading: retired 140 (now 0 in use), 0 MB copied
+    expert places lent by the prompt reading: filled 140 (now 140 in use), 0 MB copied
