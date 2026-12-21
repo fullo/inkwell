@@ -1,0 +1,101 @@
+{
+ "config": "c4",
+ "branch": "regress/c4-20261221-c4",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-0.8.2/bin/inkwell-v0.8.2-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "4b08196ee7beb2d866b24d6cd01a1fc7ea6b19e1efd5fe3c3509f4ef1ab141e0"
+ },
+ "start": "2026-12-21T15:39:45Z",
+ "end": "2026-12-21T16:09:55Z",
+ "total_s": 1810,
+ "pieces_ok": 3,
+ "pieces_of": 5,
+ "pieces": {
+  "a": true,
+  "b": true,
+  "c": true,
+  "d": false,
+  "e": false
+ },
+ "ci": null,
+ "inkwell_tokens": {
+  "requests": 421,
+  "read": 22177142,
+  "cached": 22017682,
+  "generated": 45562
+ },
+ "inkwell_stop_reason": {
+  "tool_calls": 418,
+  "stop": 3
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 116,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": true,
+ "steps": {
+  "a": {
+   "start": "2026-12-21T15:39:54Z",
+   "end": "2026-12-21T15:41:47Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 12,
+   "toolCalls": 11,
+   "errors": 1,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 24496,
+   "updated": "2026-12-21T15:41:45.075Z"
+  },
+  "b": {
+   "start": "2026-12-21T15:41:47Z",
+   "end": "2026-12-21T15:44:49Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 32,
+   "toolCalls": 31,
+   "errors": 2,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 29586,
+   "updated": "2026-12-21T15:44:46.962Z"
+  },
+  "c": {
+   "start": "2026-12-21T15:44:49Z",
+   "end": "2026-12-21T15:45:50Z",
+   "delivered": true,
+   "state": "idle",
+   "turns": 9,
+   "toolCalls": 8,
+   "errors": 1,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 20598,
+   "updated": "2026-12-21T15:45:48.239Z"
+  },
+  "d": {
+   "start": "2026-12-21T15:45:50Z",
+   "end": "2026-12-21T16:09:55Z",
+   "delivered": false,
+   "state": "idle",
+   "turns": 369,
+   "toolCalls": 370,
+   "errors": 2,
+   "loops": 0,
+   "pending": null,
+   "asked": 0,
+   "contextTokens": 0,
+   "updated": "2026-12-21T16:09:54.649Z"
+  }
+ },
+ "pi": {
+  "version": "1.7.0",
+  "inkpen": "7cb45ec",
+  "supervisor": "522b1fc"
+ }
+}

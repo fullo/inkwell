@@ -90,4 +90,4 @@ anche. Altre variabili in `common/lib.sh` (limite 30 minuti: `RG_LIMIT_S`).
 
 ## Risultati
 
-In `results/`: un file per giornata di giri, con la tabella e i `metrics.json`.
+In `results/`: un file per giornata di giri, con la tabella e i `metrics.json` (primo: [2026-12-21](results/2026-12-21.md)).

@@ -19,7 +19,9 @@ ap.add_argument("--prompt")
 ap.add_argument("--max-tokens", type=int, default=16000)
 a = ap.parse_args()
 
-prompt = a.prompt if a.prompt is not None else sys.stdin.read()
+# stdin and stdout as UTF-8: on Windows the default code page turned "·" into "Â·" (c1 run of 21/12)
+sys.stdout.reconfigure(encoding="utf-8")
+prompt = a.prompt if a.prompt is not None else sys.stdin.buffer.read().decode("utf-8")
 parts = []
 for f in a.file:
     with open(f, encoding="utf-8") as h:

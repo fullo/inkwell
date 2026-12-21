@@ -1,0 +1,104 @@
+{
+ "config": "c2",
+ "branch": "regress/c2-20261221-c2",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-0.8.2/bin/inkwell-v0.8.2-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "4b08196ee7beb2d866b24d6cd01a1fc7ea6b19e1efd5fe3c3509f4ef1ab141e0"
+ },
+ "start": "2026-12-21T16:22:19Z",
+ "end": "2026-12-21T16:37:51Z",
+ "total_s": 932,
+ "pieces_ok": 5,
+ "pieces_of": 5,
+ "pieces": {
+  "a": true,
+  "b": true,
+  "c": true,
+  "d": true,
+  "e": true
+ },
+ "ci": {
+  "run": 50847447611,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/50847447611",
+  "jobs": [
+   "unit:success",
+   "export:success",
+   "e2e:success",
+   "qmk-baseline:success",
+   "qmk:success"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 106,
+  "read": 2225022,
+  "cached": 2114172,
+  "generated": 35923
+ },
+ "inkwell_stop_reason": {
+  "tool_calls": 100,
+  "stop": 5,
+  "(none:?)": 1
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 1,
+ "repaired_tool_calls": 34,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": false,
+ "steps": {
+  "a": {
+   "start": "2026-12-21T16:22:26Z",
+   "end": "2026-12-21T16:25:48Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 18,
+   "result": "Done. Step (a) is committed locally on `regress/c2-20261221-c2` as `1a785ea` (\"Tap dance: model, keycodes, writeKeymap and writeRules\"; keycodes.mjs, model.mjs, keymap-write.mjs staged; package-lock.json left untracked).\n\nWhat changed in `src/keymap-write.mjs` only:\n- `writeKeymap` validates `TD(name)` usage against `model.tapDances` (throws `Error` on an undefined dance), and when dances are present writes, before `keymaps`: `enum ap2_tap_dances { NAMES };`, `static const uint16_t ap2_td_keys[][3] = { [N] = { tap, hold, doubleTap }, ... };`, the shared `ap2_td_finished`/`ap2_td_reset` helpers, per-dance `<name>_finished`/`_reset` pair (lower-case), and the `tap_dance_action_t tap_dance_actions[]` table with `ACTION_TAP_DANCE_FN_ADVANCED`. With no dances (absent or empty) output is byte-identical to before (verified by the \"unchanged\" test).\n- Added `writeRules(model)`: `\"\"` without dances, otherwise `\"TAP_DANCE_ENABLE = yes\\n\"`.\n\nTest results (`node --test test/tap-dance.test.mjs`, and `npm test` overall — 29 pass / 3 fail):\n\nExpected failures (only the step-(b)/(c) ones):\n- ✖ \"writeKeymap with tap dances: C for QMK, and the round trip\" — every assertion before `parseKeymap(...)` passes (enum/table/helpers/actions/`register_code16`/`unregister_code16`/`tap_code16`/KC keycodes/`ACTION_TAP_DANCE_FN_ADVANCED`); it fails only at `assert.deepEqual(parsed.tapDances, ...)`, which needs step (b)'s `parseKeymap`.\n- ✖ \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\" — step (c); `scripts/export.mjs` is unmodified.\n- ✖ \"scripts/export.mjs applies custom.json to the default keymap\" — pre-existing on the pristine tree (verified via `git stash`), also step (c): the fixture already contains `TD(...)` keys and export.mjs doesn't pass tap dance names to `isValidKeycode`.\n\nAll other 29 tests pass, including the previously passing export/CI-fixture tests (the CI fixture custom.json test still passes; \"the two export tests\" failing are the two step-(c) tests listed above). No `deliver`/`ask_supervisor` tool exists in this harness, so this final message is the report."
+  },
+  "b": {
+   "start": "2026-12-21T16:25:48Z",
+   "end": "2026-12-21T16:30:06Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 52,
+   "result": "Done. Step (b) complete.\n\n**Changed**\n- `src/keymap-parse.mjs` (only file): `parseKeymap` now finds the `ap2_td_keys[][3] = { ... }` table (after comment stripping), splits the rows at top-level commas, and parses each `[NAME] = { tap, hold, doubleTap }` row — splitting the three items at commas outside parentheses and trimming — returning `tapDances: [{ name, tap, hold, doubleTap }]` in row order. Without the table, no `tapDances` property is returned. The new enum/functions/actions table before `keymaps` does not disturb layer parsing (the keymaps regex only matches `keymaps = ... LAYOUT_...` entries).\n\n`src/model.mjs` needed no change: `fromKeymap` already copies `parsed.tapDances` (via `cloneTapDances` + `validateTapDance`), so `fromKeymap(parseKeymap(writeKeymap(m)))` deep-equals `m`.\n\n**Tests**\n- `node --test test/tap-dance.test.mjs`: 11 tests — 10 pass, 1 fail (only `export.mjs writes rules.mk next to keymap.c when custom.json has tap dances`, which fails in `scripts/export.mjs` with `Invalid keycode: TD(LSFT_PAREN)` — the expected pre-existing step-(c) failure). The required round-trip test (\"writeKeymap with tap dances: C for QMK, and the round trip\") passes, and the \"writeKeymap without tap dances is unchanged\" test passes.\n- `npm test`: 32 tests — 30 pass, 2 fail, both being the export tests (`scripts/export.mjs applies custom.json to the default keymap` and the tap-dance rules.mk export test), i.e. the pre-existing export failures deferred to step (c).\n\nCommitted locally on `regress/c2-20261221-c2` as `ab88219` — \"Tap dance: parseKeymap reads the table back\". Not pushed; no PR opened. (`package-lock.json` remains untracked and was left out of the commit.)\n\nNote: there is no `deliver`/`ask_supervisor` tool in this harness, so the results are reported here directly."
+  },
+  "c": {
+   "start": "2026-12-21T16:30:06Z",
+   "end": "2026-12-21T16:31:24Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 13,
+   "result": "Done. Changes to `scripts/export.mjs` (the only file touched):\n\n- Imports `writeRules` from `src/keymap-write.mjs` and `setTapDance` from `src/model.mjs`.\n- Validates each `custom.json` `tapDances[]` entry via `setTapDance` (with a minimal model carrying the layer names), and passes the validated dance names as the third argument to `isValidKeycode` when checking key changes (so `TD(LSFT_PAREN)` is accepted when that dance exists).\n- Builds `exportModel = { layers }` and only adds `tapDances` when the array is non-empty, so output without tap dances is byte-identical.\n- Writes `keymap.c` as before, plus `rules.mk` in the same folder via `writeRules(exportModel)` (empty file when there are no tap dances).\n\nTest results (`npm test`, all 32 tests, 0 failures):\n\n- The export test \"scripts/export.mjs applies custom.json to the default keymap\" (uses `test/fixtures/custom.json` with TD keys at 41 and 52) — pass\n- \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\" — pass\n- \"the CI fixture custom.json uses the Shift tap dances\" — pass\n- All other tests (round trip, keymap-write, keymap-parse, model, keycodes) — pass\n\nCommitted locally on `regress/c2-20261221-c2` (not pushed): `7b16300 Tap dance: export.mjs writes rules.mk`. Note: no `deliver`/`ask_supervisor` tool exists in this run, so the CI run id is not available — there is no CI run for this step in this environment."
+  },
+  "d": {
+   "start": "2026-12-21T16:31:24Z",
+   "end": "2026-12-21T16:33:56Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 19,
+   "result": "Tap dance page step done, committed on `regress/c2-20261221-c2` (commit `5459178`).\n\nWhat changed:\n- `index.html`: new \"Tap dance\" panel with `#td-name`, `#td-tap`, `#td-hold`, `#td-double`, and `#td-save`; `#td-list` container; export block now has a readonly `#rules-output` textarea plus a `#download-rules` link (hidden until export, same pattern as `#download-keymap`).\n- `src/ui.mjs`: `renderTapDances()` renders one `[data-td]` element per dance (name + tap/hold/doubleTap) and re-adds `TD(<name>)` options to `#keycode-list` (deduped, replaces previous TD options — base KEYCODES options untouched). `saveTapDance()` calls `setTapDance`; invalid input shows the error in `#error` and leaves the model unchanged. `exportKeymap()` fills `#rules-output` via `writeRules(model)` and shows the rules.mk download link when non-empty. `render()` (called on load/import/JSON load/layer render) now refreshes the dance list and datalist.\n- `src/style.css`: panel layout and `.td-item`/`.td-form` styling; `#download-rules` link style.\n\nTests:\n- `npm test`: 32/32 pass (including the new tap-dance model/write tests).\n- `npm run e2e` (checked nothing on port 4173 first): 7/7 pass, including the 3 `tap-dance.spec.mjs` tests (define/assign/export, invalid input refused, save/load JSON round trip) and the 4 existing UI tests.\n\nNote: the harness's \"deliver\" custom-message convention doesn't exist here, so this final message is the hand-off. No CI run was requested for this step; no push or PR was made."
+  },
+  "e": {
+   "start": "2026-12-21T16:33:56Z",
+   "end": "2026-12-21T16:37:50Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 6,
+   "result": "CI run 50847447611 on branch regress/c2-20261221-c2 is green — all five jobs passed:\n\n- unit: success\n- e2e: success\n- export: success\n- qmk-baseline: success\n- qmk: success (compiles the exported keymap.c + rules.mk for annepro2/c18 and c15)\n\nBranch pushed to origin (`git push -u origin regress/c2-20261221-c2`, branch created). No fixes were needed. package-lock.json left untracked per instructions; no PR opened (benchmark run). Local tests (`npm test` / `npm run e2e`) had passed before push. No further action required — nothing to ask the supervisor about."
+  }
+ },
+ "claude": {
+  "turns": 108,
+  "input": 110850,
+  "cache_read": 2114172,
+  "cache_write": 0,
+  "output": 35923,
+  "cost_usd": 2.509411,
+  "models": [
+   "inkling-2-mini-fast"
+  ]
+ }
+}
