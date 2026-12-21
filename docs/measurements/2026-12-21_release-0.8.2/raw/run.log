@@ -1,0 +1,17 @@
+[2026-12-21 13:21:42Z] === check
+[2026-12-21 13:21:43Z] check R_precise_gpu-check_r1 vram_before=1385
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:23:49Z] check R_precise_pcheck_r1 vram_before=1408
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:25:52Z] check R_precise_gpu-check_r2 vram_before=1379
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:27:57Z] check R_precise_pcheck_r2 vram_before=1346
+PASS (max KL Some(0.35), max mean KL Some(0.03), min agreement Some(0.85), confident Some(0.6))
+[2026-12-21 13:29:59Z] === speed
+[2026-12-21 13:30:00Z] sp_R_precise_r1 start vram_before=1346
+[2026-12-21 13:31:15Z] sp_R_precise_r1 end exit=0
+[2026-12-21 13:31:15Z] sp_R_precise_r2 start vram_before=1346
+[2026-12-21 13:31:57Z] sp_R_precise_r2 end exit=0
+[2026-12-21 13:31:58Z] sp_R_iq3_r1 start vram_before=1323
+[2026-12-21 13:32:26Z] sp_R_iq3_r1 end exit=0
+[2026-12-21 13:32:26Z] all.sh finished: check speed
