@@ -47,28 +47,37 @@ impl LoopConfig {
 pub struct LoopGuard {
     cfg: LoopConfig,
     toks: Vec<u32>,
-    counts: HashMap<u64, u32>,
+    /// for each run (by hash): how many times it was seen, and the position of its first token the first time
+    counts: HashMap<u64, (u32, usize)>,
+    max: u32,
 }
 
 impl LoopGuard {
     pub fn new(cfg: LoopConfig) -> Self {
-        LoopGuard { cfg, toks: Vec::new(), counts: HashMap::new() }
+        LoopGuard { cfg, toks: Vec::new(), counts: HashMap::new(), max: 0 }
     }
 
-    /// Adds a token; true when the last `ngram` tokens have now appeared `repeats` times.
-    pub fn push(&mut self, tok: u32) -> bool {
+    /// Adds a token, the `at`-th one of the generation. When the last `ngram` tokens have now appeared `repeats`
+    /// times: the position of their first token the first time they were seen, that is where the loop starts.
+    pub fn push(&mut self, tok: u32, at: usize) -> Option<usize> {
         self.toks.push(tok);
         let n = self.cfg.ngram;
         if self.toks.len() < n {
-            return false;
+            return None;
         }
         // FNV-1a over the run: n multiplications per token, nothing next to a forward pass
         let h = self.toks[self.toks.len() - n..]
             .iter()
             .fold(0xcbf29ce484222325u64, |h, &t| (h ^ t as u64).wrapping_mul(0x100000001b3));
-        let c = self.counts.entry(h).or_insert(0);
-        *c += 1;
-        *c >= self.cfg.repeats
+        let (count, first) = self.counts.entry(h).or_insert((0, at + 1 - n));
+        *count += 1;
+        self.max = self.max.max(*count);
+        (*count >= self.cfg.repeats).then_some(*first)
+    }
+
+    /// The highest number of times one run was seen (0: fewer tokens than a run).
+    pub fn max_repeats(&self) -> u32 {
+        self.max
     }
 
     /// Breaks the runs: tokens outside the thinking do not join the ones inside it.
@@ -99,9 +108,9 @@ mod tests {
     fn varied_text_does_not_trigger() {
         let mut g = LoopGuard::new(LoopConfig { ngram: 4, repeats: 3 });
         let mut x = 1u64;
-        for _ in 0..10_000 {
+        for i in 0..10_000 {
             x = x.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
-            assert!(!g.push((x >> 33) as u32 % 50_000));
+            assert_eq!(g.push((x >> 33) as u32 % 50_000, i + 1), None);
         }
     }
 
@@ -111,13 +120,15 @@ mod tests {
         let cycle = [10, 11, 12, 13, 14, 15];
         let mut fired = None;
         for (i, &t) in cycle.iter().cycle().take(60).enumerate() {
-            if g.push(t) {
-                fired = Some(i);
+            if let Some(first) = g.push(t, i + 1) {
+                fired = Some((i, first));
                 break;
             }
         }
         // the run 10..13 is complete at token 3, again at 9 and at 15
-        assert_eq!(fired, Some(15));
+        // (counted from 0; its first token is the first one generated)
+        assert_eq!(fired, Some((15, 1)));
+        assert_eq!(g.max_repeats(), 3);
     }
 
     #[test]
@@ -129,11 +140,32 @@ mod tests {
                 if gap && i == 2 {
                     g.gap();
                 }
-                fired |= g.push(t);
+                fired |= g.push(t, i + 1).is_some();
             }
             fired
         };
         assert!(run(false));
         assert!(!run(true));
+    }
+
+    #[test]
+    fn the_start_of_the_loop_is_where_the_run_was_first_written() {
+        let mut g = LoopGuard::new(LoopConfig { ngram: 3, repeats: 3 });
+        // two tokens before the loop, and the guard starts late: the thinking was 100 tokens long
+        let text = [1, 2, 7, 8, 9, 7, 8, 9, 7, 8, 9];
+        let fired: Vec<_> = text.iter().enumerate().filter_map(|(i, &t)| g.push(t, 101 + i)).collect();
+        assert_eq!(fired, [103], "7 8 9 starts at token 103");
+    }
+
+    #[test]
+    fn the_highest_count_is_kept_across_a_gap() {
+        let mut g = LoopGuard::new(LoopConfig { ngram: 2, repeats: 50 });
+        assert_eq!(g.max_repeats(), 0);
+        for (i, t) in [5, 6, 5, 6, 5, 6].into_iter().enumerate() {
+            g.push(t, i + 1);
+        }
+        g.gap();
+        g.push(1, 20);
+        assert_eq!(g.max_repeats(), 3);
     }
 }

@@ -7,6 +7,12 @@
   input, writes a single file with `--write`, reads and writes UTF-8 on every system, and has a `--timeout`. The
   regression test `tests/regress-codegen/c1-claude-skill` uses this skill instead of its own copy. README sections
   "Using Inkwell from Claude Code" / "Usare Inkwell da Claude Code".
+- **The context of a loop stop:** every response carries `inkwell_loop` next to `inkwell_stop_reason` (in `usage`; at
+  the top level in Ollama; in the last usage chunk or event of a stream). After a stop of the loop guard it says which
+  part looped, the repeated text, how many times it came back, the token where it started and the one where it
+  stopped, and the last 200 characters before the loop, so that a client can write a precise resume message. In every
+  response it has the token counts and the settings used (mode, effort, temperature, `top_p`, guard thresholds). The
+  thresholds and the generated text do not change.
 
 ## v0.8.2 (2026-12-21)
 

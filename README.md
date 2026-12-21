@@ -975,6 +975,37 @@ per request; a mark inside a part that is already cached but has no saved state 
 means re-reading at most 8,192 tokens).
 Mark the end of what you will keep when compacting: the next prompt that starts the same way resumes from there.
 
+**What happened in a loop.** When the loop guard stops a generation, the client sees a normal stop for length and
+`usage.inkwell_stop_reason: "loop"`. `usage.inkwell_loop` (`inkwell_loop` in Ollama responses) tells the rest:
+
+```json
+"inkwell_loop": {
+  "part": "answer",
+  "fragment": "The quick brown fox jumps over the lazy dog.\nThe quick brown fox jumps over the lazy dog.\nThe quick brown ",
+  "repeats": 40,
+  "started_at_token": 299,
+  "stopped_at_token": 835,
+  "last_coherent": "",
+  "tokens": {"prompt": 44, "cached": 0, "generated": 835, "max_context": 32768},
+  "settings": {"mode": "fast", "reasoning_effort": "none", "temperature": 0.0, "top_p": 1.0,
+               "loop_guard": {"ngram": 30, "thinking": 20, "answer": 40}}
+}
+```
+
+- `part` is `thinking` or `answer`; `fragment` is the repeated run and `repeats` how many times it was seen.
+- `started_at_token` and `stopped_at_token` count the generated tokens from 1, thinking included: the difference is
+  what the loop cost.
+- `last_coherent` holds up to 200 characters written in that part right before the loop: empty when the part started
+  with the loop, as here.
+- `tokens` and `settings` are what the request really used, defaults included. `reasoning_effort` is a name, or a
+  number when it matches none; `loop_guard` is `null` when the guard is off.
+
+Every other response has the same object with `fragment`, `last_coherent` and the two positions set to `null`;
+`repeats` is then the highest count seen (1: nothing came back; 0: fewer tokens than a run) and `part` where it was
+seen. Check `fragment`, not `part`, to know whether there was a loop. In a stream the object is in the last usage
+chunk or event; on `/v1/chat/completions` ask for it with `"stream_options": {"include_usage": true}`. The text of
+a loop in the thinking is included also when the client did not ask to see the thinking.
+
 **Side requests are free.** A request that branches off the conversation and is then dropped (a question "by the
 way", a summary) used to leave nothing to resume from, so the next turn read everything again. Inkwell now keeps the
 state right before the last message of every prompt, which is exactly where such a branch starts: the next turn of
