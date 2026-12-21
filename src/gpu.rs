@@ -323,6 +323,7 @@ fn build_lru(
     // needs them (Engine::chunk_bufs)
     let n_kv_el = el_tok.len();
     let mut loan_pieces: Vec<[(u64, usize); 2]> = Vec::new();
+    let mut loan_cls: Vec<i32> = Vec::new();
     if !loan_regions.is_empty() {
         let mut cold_g: Vec<usize> = (0..n_g).filter(|&g| loc[g] < 0 && loc[g] != i32::MIN).collect();
         cold_g.sort_by(|&a, &b| share_of(b).total_cmp(&share_of(a)).then(a.cmp(&b)));
@@ -353,6 +354,7 @@ fn build_lru(
             slot_cls.push(g_cls[g]);
             slot_share.push(share_of(g));
             loan_pieces.push([(a, m[0]), (b, m[1])]);
+            loan_cls.push(g_cls[g]);
         }
         stream.synchronize()?;
     }
@@ -404,6 +406,8 @@ fn build_lru(
         el: (n_el > 0).then(|| Elastic {
             base: 0,
             what: "elastic expert places",
+            lazy: false,
+            cls: Vec::new(),
             tok: el_tok,
             pieces: el_pieces,
             n_active: std::cell::Cell::new(n_el),
@@ -414,6 +418,8 @@ fn build_lru(
         loan: (n_loan > 0).then(|| Elastic {
             base: n_el,
             what: "expert places lent by the prompt reading",
+            lazy: !env_flag("INKWELL_LOAN_FILL"),
+            cls: loan_cls,
             tok: vec![usize::MAX; n_loan],
             pieces: loan_pieces,
             n_active: std::cell::Cell::new(n_loan),
@@ -531,6 +537,10 @@ pub(crate) struct Elastic {
     /// the first place is slot n_base + base of ExpertLru; the name of the places in the log
     base: usize,
     what: &'static str,
+    /// put to use empty (owner -1, the oldest age): the expert cache fills them on its misses, a one-way copy each,
+    /// instead of a copy of all of them at once; the size class of each place
+    lazy: bool,
+    cls: Vec<i32>,
     tok: Vec<usize>,
     /// (VRAM address, bytes) of the gate_up and down parts of each place
     pieces: Vec<[(u64, usize); 2]>,
@@ -3413,6 +3423,12 @@ impl Engine {
             let mut used = vec![false; cold.len()];
             for k in a..b {
                 let s = lr.n_base + el.base + k;
+                if el.lazy {
+                    owner[s] = -1;
+                    cls[s] = el.cls[k];
+                    age[s] = 0;
+                    continue;
+                }
                 let [(pa, na), (pb, nb)] = el.pieces[k];
                 // a place takes an expert of the size it was carved for
                 let pick = cold.iter().enumerate().find(|&(i, &g)| !used[i] && lr.ms[g / ne] == [na, nb]);
