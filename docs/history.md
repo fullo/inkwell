@@ -1642,7 +1642,11 @@ a + (b + c). Some small multiplications were split among several groups of the G
 when it finished: the order changed from one run to the next, and so did the last digits. Two identical runs could
 give different answers after a few hundred tokens. Since 0.8.2 each group writes its piece aside, and a small kernel
 adds them always in the same order. Two runs give the same bytes, and the quality checks pass as before
-([data](measurements/2026-12-21_splitk/results.md)).
+([data](measurements/2026-12-21_splitk/results.md)). One number looked worse at first: in precise mode at 32K,
+generation went from 61.5 to 61.0 tokens/s. The new sums produce a slightly different text, and that text needed
+290 experts copied from RAM instead of 248-266. At 49K, where both versions copy about the same experts, they write
+at the same speed, and one generation step costs the same (15.34 and 15.32 ms). Like two drivers on different
+routes: the car is the same, the traffic is not ([data](measurements/2026-12-21_release-0.8.2/results.md)).
 
 **4. Multiplying at 4 bits: not yet.** basalt reads the prompt with the 4-bit instruction of Blackwell cards and writes
 each activation as the sum of two 4-bit numbers. Its own measurements, on the same model and over 20 blocks, give a

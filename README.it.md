@@ -33,8 +33,8 @@ ogni numero di Inkwell di questo README con esperti in RAM è stato rimisurato c
 Con tutti gli esperti nella scheda la 0.8.1 esegue il codice della 0.8, quindi quei numeri restano. La **0.8.2** rende
 più piccoli i checkpoint della cache su disco ([numeri più sotto](#contesto-lungo-compressione-della-kv-e-cache-su-disco)) e fa sì che la
 lettura del prompt dia gli stessi bit a ogni prova; le velocità della 0.8.1 sono state rimisurate con il codice della
-0.8.2 e restano entro lo 0,3% nella lettura del prompt (32K token, memoria a 8 bit: precisa 1.315 → 1.311 token/s,
-veloce 1.887 → 1.886; [dati](docs/measurements/2026-12-21_splitk/results.md)), quindi i numeri della 0.8.1 restano. I numeri delle
+0.8.2 e restano entro lo 0,5% nella lettura del prompt (32K token, memoria a 8 bit: precisa 1.315 → 1.311 token/s,
+veloce 1.887 → 1.886; [dati](docs/measurements/2026-12-21_splitk/results.md), [controllo](docs/measurements/2026-12-21_release-0.8.2/results.md)), quindi i numeri della 0.8.1 restano. I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati

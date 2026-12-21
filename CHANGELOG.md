@@ -31,7 +31,11 @@ loan of the prompt buffers to the experts, and prompt reading that gives the sam
   sums) and stay within the checks: precise file, 8-bit KV, 65,536 tokens, pcheck max KL 0.0238, top-1 33/33
   (0.8.1 code: 0.0139 and 0.0174 in two runs, 32/33). Speed, 32K, 8-bit KV: precise 1,315 / 61.5 → 1,311 / 61.0, fast
   1,887 / 68.2 → 1,886 / 68.2; resumed answers identical to cold ones
-  ([docs/measurements/2026-12-21_splitk](docs/measurements/2026-12-21_splitk/results.md)). `INKWELL_NO_SPLITK=1` still
+  ([docs/measurements/2026-12-21_splitk](docs/measurements/2026-12-21_splitk/results.md)). The precise generation at 32K
+  is lower because the new sums lead to another generated text, which copies more experts from RAM (290 against
+  248-266): at 49K, where both copy about the same experts, generation is equal (57.2 / 57.2), and the time per
+  decode step is the same (`dbench` 15.34 → 15.32 ms). Prompt reading costs 0.3-0.5%
+  ([docs/measurements/2026-12-21_release-0.8.2](docs/measurements/2026-12-21_release-0.8.2/results.md)). `INKWELL_NO_SPLITK=1` still
   turns the split off.
 
 ## v0.8.1 (2026-12-20)

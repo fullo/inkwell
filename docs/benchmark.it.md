@@ -70,7 +70,10 @@ Le etichette dei grafici sono in inglese.
 - **0.8.2** (non ancora nel grafico): `matrix` a 32K con la memoria a 8 bit, contro il codice della 0.8.1 nello stesso
   giorno, prompt / generazione in token/s: precisa 1.315 / 61,5 → 1.311 / 61,0, veloce 1.887 / 68,2 → 1.886 / 68,2
   ([dati](measurements/2026-12-21_splitk/results.md)). Con `INKWELL_LOAN=1` il file preciso legge a 1.516 e scrive a
-  62,2 ([dati](measurements/2026-12-21_prompt-loan-small/results.md)).
+  62,2 ([dati](measurements/2026-12-21_prompt-loan-small/results.md)). La generazione del file preciso cambia con il
+  testo generato, perché ogni testo copia dalla RAM un numero diverso di esperti: a 24K 65,1 → 61,2 (131 → 389 esperti
+  copiati), a 49K 57,2 → 57,2 (400 → 396); un passo di generazione costa uguale (15,34 → 15,32 ms) e la lettura del
+  prompt costa lo 0,3-0,5% ([dati](measurements/2026-12-21_release-0.8.2/results.md)).
 - Non misurati: la 0.8 con il file preciso a 128K. Le versioni 0.7.1-0.7.3 hanno cambiato solo il motore per Mac e
   non sono state misurate su CUDA. Le versioni prima della 0.6 sono state misurate su una copia più vecchia del testo
   (con dentro i percorsi assoluti dei file), quindi non sono confrontabili e non sono disegnate; stanno nella

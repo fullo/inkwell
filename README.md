@@ -32,9 +32,9 @@ every Inkwell number of this README with experts in RAM was measured again with 
 ([data](docs/measurements/2026-12-21_v0.8.1-readme/results.md); the places themselves: [data](docs/measurements/2026-12-20_elastic-experts/results.md)).
 With every expert on the card 0.8.1 runs the code of 0.8, so those numbers stay. **0.8.2** makes the checkpoints of
 the disk cache smaller ([numbers below](#long-context-kv-cache-compression-and-the-disk-cache)) and makes prompt reading give the same bits at
-every run; the speeds of 0.8.1 were measured again with 0.8.2 code and stay within 0.3% in prompt reading
+every run; the speeds of 0.8.1 were measured again with 0.8.2 code and stay within 0.5% in prompt reading
 (32K tokens, 8-bit memory: precise 1,315 → 1,311 tokens/s, fast 1,887 → 1,886;
-[data](docs/measurements/2026-12-21_splitk/results.md)), so the 0.8.1 numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
+[data](docs/measurements/2026-12-21_splitk/results.md), [control](docs/measurements/2026-12-21_release-0.8.2/results.md)), so the 0.8.1 numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with

@@ -1703,7 +1703,11 @@ a + (b + c). Alcune moltiplicazioni piccole erano divise tra più gruppi di calc
 pezzo quando finiva: l'ordine cambiava da una prova all'altra, e con esso le ultime cifre. Due prove uguali potevano
 dare risposte diverse dopo qualche centinaio di token. Dalla 0.8.2 ogni gruppo scrive il suo pezzo da parte, e un
 piccolo kernel li somma sempre nello stesso ordine. Due prove danno gli stessi byte, e i controlli di qualità passano
-come prima ([dati](measurements/2026-12-21_splitk/results.md)).
+come prima ([dati](measurements/2026-12-21_splitk/results.md)). Un numero sembrava peggiore: nel preciso a 32K la generazione
+è passata da 61,5 a 61,0 token/s. Le somme nuove producono un testo un po' diverso, e quel testo ha chiesto di copiare
+dalla RAM 290 esperti invece di 248-266. A 49K, dove le due versioni copiano circa gli stessi esperti, scrivono alla
+stessa velocità, e un passo di generazione costa uguale (15,34 e 15,32 ms). Come due autisti su strade diverse: l'auto
+è la stessa, il traffico no ([dati](measurements/2026-12-21_release-0.8.2/results.md)).
 
 **4. Moltiplicare a 4 bit: non ancora.** basalt legge il prompt con l'istruzione a 4 bit delle schede Blackwell e
 scrive ogni attivazione come somma di due numeri a 4 bit. Le sue stesse misure, sullo stesso modello e su 20 blocchi,
