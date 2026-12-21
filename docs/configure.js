@@ -1,7 +1,7 @@
 // Inkwell configuration helper: questions -> start command, variables and the reason for each choice.
 // Every number below comes from a measurement or a document in the repository; the link is next to it.
-// Data as of Inkwell 0.8.1. The numbers were measured with 0.8 or earlier; the elastic expert places of 0.8.1 change
-// only runs with experts in RAM (the precise mode here), not the fast mode, which keeps every weight on the card.
+// Data as of Inkwell 0.8.1. The precise-mode numbers (experts in RAM) were measured with 0.8.1
+// (docs/measurements/2026-12-21_v0.8.1-readme); the others with 0.8 or earlier, where 0.8.1 runs the same code.
 // When a measurement changes, change it here and in the linked file together.
 (function () {
   "use strict";
@@ -171,8 +171,8 @@
         r.mode = "fast";
         r.args.push("--mode fast");
         r.models.push(MODELS.fast);
-        r.why.push({ text: t("Fast mode only: every weight stays on the card. At 32K tokens with the mixed KV it reads 1,891 tokens/s and writes 70.3, against 1,310 and 62.2 for the precise mode; the precise file is not opened, so you do not need to build it. The price is quality: 95.92% same next token as the reference, against 97.25%.",
-          "Solo modalità veloce: tutti i pesi restano nella scheda. A 32K token con la KV mista legge 1.891 token/s e scrive 70,3, contro 1.310 e 62,2 della precisa; il file preciso non viene aperto, quindi non serve costruirlo. Il prezzo è la qualità: 95,92% di token successivi uguali al riferimento, contro 97,25%."),
+        r.why.push({ text: t("Fast mode only: every weight stays on the card. At 32K tokens with the mixed KV it reads 1,891 tokens/s and writes 70.3, against 1,327 and 62.3 for the precise mode; the precise file is not opened, so you do not need to build it. The price is quality: 95.92% same next token as the reference, against 97.25%.",
+          "Solo modalità veloce: tutti i pesi restano nella scheda. A 32K token con la KV mista legge 1.891 token/s e scrive 70,3, contro 1.327 e 62,3 della precisa; il file preciso non viene aperto, quindi non serve costruirlo. Il prezzo è la qualità: 95,92% di token successivi uguali al riferimento, contro 97,25%."),
           src: [[t("speed", "velocità"), SRC.speed], [t("quality", "qualità"), SRC.quality]] });
         if (before("c", "s")) {
           r.args.push("--ctx auto");
