@@ -1,0 +1,78 @@
+##### runs/c1-20261221-c1/out/keymap.c
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got [
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got ]
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got a
+##### runs/c5-20261222/out/keymap.c
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got [
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got ]
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got a
+##### runs/c6-20261222/out/keymap.c
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got (
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got (a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got )
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got )a
+##### runs/c7-20261222/out/keymap.c
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got [
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got ]
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got a
+##### runs/c8-20261222/out/keymap.c
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got {
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got (a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got }
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got )a
+##### control: runs/c7 without "|| state->interrupted"
+-- left Shift
+tap                                want (   got (
+double tap                         want [   got [
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want (a  got (a
+-- right Shift
+tap                                want )   got )
+double tap                         want ]   got ]
+hold 300 ms + a                    want A   got A
+hold, a after 50 ms                want A   got A
+tap, a after 100 ms                want )a  got )a

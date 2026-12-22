@@ -38,6 +38,7 @@ Per le configurazioni con Claude Code si aggiunge in coda una nota (`footer.md`)
 | 5 | `c5-inkling-sonnet/` | Claude Sonnet (`common/sonnet.mjs`) | Inkling dentro `claude -p --bare`, senza strumenti di modifica: la 1 a ruoli invertiti |
 | 6 | `c6-inkling-splits/` | Claude Sonnet | come la 5, ma Inkling riceve il compito intero (`task.md`) e lo divide lui |
 | 7 | `c7-claude-splits/` | Claude Sonnet | Claude (il modello della 1) con il compito della 6: il giro di controllo |
+| 8 | `c8-inkling-qmk-api/` | Claude Sonnet | come la 6, con in più le righe vere dell'API di QMK (`qmk-api.md`) |
 
 - Una sessione per passo, in tutte le configurazioni (come il 9/12 con pi).
 - **Skill della configurazione 1.** È la skill `inkwell` del plugin nella radice del repo (`skills/inkwell/`), la
@@ -79,6 +80,11 @@ richiesta in `requests.jsonl`: token, `usage.inkwell_stop_reason`, chiamate di s
 | `interventions` | interventi umani o del coordinatore (c1: righe di interventions.log) | `meta.json` |
 | `claude` | (c1, c2) turni, token e costo come li conta Claude Code; in c2 sono token di Inkling | stream-json |
 | `timed_out` | il giro ha superato 30 minuti ed è stato fermato | run script |
+
+## I tasti nel simulatore
+
+`tap-sim/run.sh <keymap.c>...` preme i tasti tap dance di un keymap generato, con il codice vero di QMK e senza tastiera (gcc e
+curl, per esempio da WSL). La CI compila soltanto: gli errori di comportamento si vedono qui. Non entra nei passi riusciti.
 
 ## Come si lancia
 
