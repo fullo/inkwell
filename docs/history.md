@@ -19,7 +19,8 @@ questions, and the answers are hidden in blocks you can open.
   longer depends on the topic;
 - how to check that a faster engine did not get worse;
 - what 0.8 checks before it trusts a file or a request, and how it keeps several projects of one person apart;
-- what another engine for the same card, Strata, does faster and slower, and what Inkwell could learn from it.
+- what another engine for the same card, Strata, does faster and slower, and what Inkwell could learn from it;
+- how 0.9.0 tells whoever drives it why it stopped, and how a fixed task shows regressions.
 
 **What you need to know first:** what a neural network layer is (weights multiplied by numbers), that a graphics
 card (GPU) has its own memory (VRAM), and how to run a command in a terminal. Terms are explained the first time
@@ -46,6 +47,8 @@ they appear and collected in the [glossary](#glossary).
    decoding, and why it gains little with a model made of experts.
 10. [Chapter 13](#13-v08-checking-what-comes-from-outside): v0.8, the checks on files and requests, the projects kept
    apart, and the matrix units of the M5.
+11. [0.9.0](#090-talking-to-whoever-drives-inkwell): what Inkwell tells Claude and pi when it stops, and the fixed
+   code-generation test.
 
 All numbers, except those of chapter 10 and of the Mac part of chapter 13 (measured on a Mac, as they say), come from measurements on one machine:
 AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, with the model file UD-IQ3_XXS unless stated
@@ -77,6 +80,11 @@ timeline
                         : comparison with llama.cpp on the Mac
     v0.8.0 (2026-12-13) : model file, disk cache and requests checked before use
                         : named sessions, checks with PASS or FAIL, prompt on the matrix units of the M5
+    v0.8.1 (2026-12-20) : copies of the most used experts in the VRAM still free (an idea of Strata)
+                        : a LoRA on the attention output, switched on per request
+    v0.8.2 (2026-12-21) : smaller checkpoints and repeatable prompt reading (ideas of basalt)
+    v0.9.0 (2026-12-22) : the context of a loop in every response, the Claude Code skill as a plugin
+                        : a fixed code-generation test; engine unchanged
 ```
 
 ![Inkwell's speed by version, and llama.cpp](history_speed.png)
@@ -1653,6 +1661,45 @@ each activation as the sum of two 4-bit numbers. Its own measurements, on the sa
 divergence from the reference (KLD) of 0.00264, against 0.00252 for the path with 8-bit activations, the same kind of
 rounding Inkwell uses (Inkwell was not measured with basalt's method). For Inkwell quality comes
 before speed, so this idea stayed out of 0.8.2.
+
+## 0.9.0: talking to whoever drives Inkwell
+
+0.9.0 does not change the engine: same weights, same kernels, same defaults and the same generated text. What changes
+is what Inkwell tells the programs that use it (Claude Code, pi) and how we check that those programs work well. This
+is why 0.9.0 has no speed measurements of its own: the numbers stay those of 0.8.x.
+
+**1. Saying why it stopped.** The loop guard stops the generation when a run of 30 tokens comes back 20 times in the
+reasoning, or 40 times in the answer. Up to 0.8.2 the program driving Inkwell only knew that there had been a loop.
+It is like a satnav that says "route interrupted" without saying where. Since 0.9.0 every response carries
+`inkwell_loop`: which part repeated, the repeated text, how many times it came back, the token where it started and
+the one where it stopped, the last 200 characters before the loop, the tokens used and the settings. Whoever drives can
+then resume from the right point, with a precise message, instead of starting again. In responses without a loop the
+repeated text is `null`. The thresholds do not change, and in the test on the PC 19 responses of 19 gave the same text
+as the previous code ([PR 128](https://github.com/fullo/inkwell/pull/128)).
+
+**2. A fixed task to notice regressions.** `tests/regress-codegen` always holds the same job, in five steps: C code for
+a keyboard firmware and a web page, up to a green CI on GitHub. We give it to three setups: Claude Code handing the
+files to write to Inkling with the `inkwell` skill, Claude Code with Inkling as its model, and pi with Inkpen. On
+21/12, with 0.8.2, the first two did 5 steps of 5 (12 min 10 s and 15 min 32 s). pi with Inkpen stopped at 3 of 5, at
+the 30-minute limit; repeated, it did 5 of 5 in 19 min 37 s. With the 0.9.0 code and the latest Inkpen it did 5 of 5
+in 14 min 29 s ([results](../tests/regress-codegen/results/2026-12-21.md)). Each row is a single run: it tells whether
+something broke, not how often it succeeds.
+
+**3. Reads that show nothing new (Inkpen 0.7.0).** In the failed run pi read the same pieces of one file for 24
+minutes, with line ranges that were a little different every time: 333 reads and a single change. It is like a student
+who rereads the same page, starting from a different line each time. No check noticed: every response was different,
+so Inkwell's loop guard did not fire, and Inkpen's check on reads without changes was not there, because the test used
+a copy of Inkpen from 9/12. Inkpen 0.7.0 counts the reads in which at least 80% of the lines were already seen, and
+resets the count when a file of the project changes or when something is run (tests, programs): a warning at the 15th,
+a block at the 25th. Replayed on the recorded sessions ([simulation](../tests/regress-codegen/reread-sim/README.md)),
+the rule stops the three real cycles and warns only one of the 59 successful sessions, one that was really stuck. The
+limit: the thresholds were chosen on the same data, and in the 0.9.0 run the cycle did not show up, so the new check
+has not yet been seen at work live.
+
+**4. The MCP server: not now.** We evaluated an MCP server inside Inkwell, to carry all the communication with Claude.
+The skill already does the same job (5 steps of 5 in the first setup), and an MCP server would have changed how
+Inkling is called, not who writes the code. So for now it is not done. The skill instead became a Claude Code plugin,
+installable from the `fullo-plugins` marketplace ([README](../README.md#using-inkwell-from-claude-code)).
 
 ## Try it yourself
 

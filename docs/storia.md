@@ -23,7 +23,8 @@ ogni capitolo finisce con qualche domanda, e le risposte sono nascoste in blocch
 - che cosa controlla la 0.8 prima di fidarsi di un file o di una richiesta, e come tiene separati i diversi progetti
   di una persona;
 - che cosa fa più in fretta e più piano un altro motore per la stessa scheda, Strata, e cosa Inkwell potrebbe
-  impararne.
+  impararne;
+- come la 0.9.0 dice a chi la guida perché si è fermata, e come un compito fisso fa vedere le regressioni.
 
 **Cosa serve sapere prima:** che cos'è uno strato (*layer*) di una rete neurale, cioè dei pesi moltiplicati per dei
 numeri; che una scheda grafica (GPU) ha una memoria tutta sua (la VRAM); come si lancia un comando in un terminale. I
@@ -50,6 +51,8 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
    decodifica speculativa, e perché con un modello a esperti rende poco.
 10. Il [capitolo 13](#13-la-08-controllare-quello-che-arriva-da-fuori): la 0.8, i controlli su file e richieste, i
    progetti tenuti separati e le unità per le matrici dell'M5.
+11. [La 0.9.0](#la-090-parlare-con-chi-guida-inkwell): che cosa dice Inkwell a Claude e a pi quando si ferma, e il
+   test fisso di generazione di codice.
 
 Tutti i numeri, tranne quelli del capitolo 10 e della parte sul Mac del capitolo 13 (misurati su un Mac, come vi è indicato), vengono da misure fatte su
 una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, con il file del modello UD-IQ3_XXS quando non è indicato altro. Quando un numero è calcolato a
@@ -80,6 +83,11 @@ timeline
                         : confronto con llama.cpp sul Mac
     v0.8.0 (2026-12-13) : file del modello, cache su disco e richieste controllati prima dell'uso
                         : sessioni con nome, controlli con PASS o FAIL, prompt sulle unità per le matrici dell'M5
+    v0.8.1 (2026-12-20) : copie degli esperti più usati nella VRAM ancora libera (idea di Strata)
+                        : LoRA sull'uscita dell'attenzione, da accendere per richiesta
+    v0.8.2 (2026-12-21) : checkpoint più piccoli e lettura del prompt ripetibile (idee di basalt)
+    v0.9.0 (2026-12-22) : il contesto di un loop in ogni risposta, la skill per Claude Code come plugin
+                        : un test fisso di generazione di codice; motore invariato
 ```
 
 ![La velocità di Inkwell versione per versione, e llama.cpp](history_speed.png)
@@ -1714,6 +1722,47 @@ scrive ogni attivazione come somma di due numeri a 4 bit. Le sue stesse misure, 
 danno una divergenza dal riferimento (KLD) di 0,00264, contro 0,00252 della strada con le attivazioni a 8 bit, lo
 stesso tipo di arrotondamento che usa Inkwell (Inkwell non è stato misurato con il metodo di basalt). Per
 Inkwell la qualità viene prima della velocità, quindi questa idea è rimasta fuori dalla 0.8.2.
+
+## La 0.9.0: parlare con chi guida Inkwell
+
+La 0.9.0 non cambia il motore: stessi pesi, stessi kernel, stesse impostazioni predefinite e stesso testo generato.
+Cambia quello che Inkwell dice ai programmi che lo usano (Claude Code, pi) e il modo in cui controlliamo che quei
+programmi lavorino bene. Per questo la 0.9.0 non ha misure di velocità proprie: i numeri restano quelli della 0.8.x.
+
+**1. Dire perché si è fermato.** Il loop guard ferma la generazione quando un pezzo di 30 token torna 20 volte nel
+ragionamento, o 40 nella risposta. Fino alla 0.8.2 il programma che guidava Inkwell sapeva solo che c'era stato un
+loop. È come un navigatore che dice "percorso interrotto" senza dire dove. Dalla 0.9.0 ogni risposta porta
+`inkwell_loop`: quale parte si è ripetuta, il testo ripetuto, quante volte è tornato, il token dove è cominciato e
+quello dove si è fermato, gli ultimi 200 caratteri prima del loop, i token usati e le impostazioni. Chi guida può così
+ripartire dal punto giusto, con un messaggio preciso, invece di rifare tutto. Nelle risposte senza loop il testo
+ripetuto vale `null`. Le soglie non cambiano, e nella prova sul PC 19 risposte su 19 hanno dato lo stesso testo del
+codice precedente ([PR 128](https://github.com/fullo/inkwell/pull/128)).
+
+**2. Un compito fisso per accorgersi delle regressioni.** In `tests/regress-codegen` c'è sempre lo stesso lavoro, in
+cinque passi: codice C per il firmware di una tastiera e una pagina web, fino alla CI verde su GitHub. Lo diamo a tre
+configurazioni: Claude Code che passa i file da scrivere a Inkling con la skill `inkwell`, Claude Code con Inkling
+come modello, e pi con Inkpen. Il 21/12, con la 0.8.2, le prime due hanno fatto 5 passi su 5 (12 min 10 s e
+15 min 32 s). pi con Inkpen si è fermato a 3 su 5, al limite di 30 minuti; ripetuto, ha fatto 5 su 5 in 19 min 37 s.
+Con il codice della 0.9.0 e l'ultimo Inkpen ha fatto 5 su 5 in 14 min 29 s
+([risultati](../tests/regress-codegen/results/2026-12-21.md)). Ogni riga è un giro solo: dice se qualcosa si è rotto,
+non quante volte riesce.
+
+**3. Le letture che non mostrano niente di nuovo (Inkpen 0.7.0).** Nel giro fallito pi ha riletto per 24 minuti gli
+stessi pezzi di un file, con intervalli di righe sempre un po' diversi: 333 letture e una sola modifica. È come uno
+studente che rilegge la stessa pagina partendo ogni volta da una riga diversa. Nessun controllo se n'è accorto: ogni
+risposta era diversa, quindi il loop guard di Inkwell non scattava, e il controllo di Inkpen sulle letture senza
+modifiche non c'era, perché il test usava una copia di Inkpen del 9/12. Inkpen 0.7.0 conta le letture in cui almeno
+l'80% delle righe è già stato visto, e azzera il conto quando cambia un file del progetto o quando si esegue qualcosa
+(test, programmi): avviso alla 15ª, blocco alla 25ª. Rigiocata sulle sessioni registrate
+([simulazione](../tests/regress-codegen/reread-sim/README.md)), la regola ferma i tre cicli veri e avvisa una sola
+delle 59 sessioni riuscite, una che era davvero ferma. Il limite: le soglie sono scelte sugli stessi dati, e nel giro
+della 0.9.0 il ciclo non si è presentato, quindi il controllo nuovo non è ancora stato visto al lavoro dal vivo.
+
+**4. Il server MCP: non ora.** Abbiamo valutato un server MCP dentro Inkwell, per far passare da lì tutte le
+comunicazioni con Claude. La skill fa già lo stesso lavoro (5 passi su 5 nella prima configurazione), e un server MCP
+avrebbe cambiato il modo di chiamare Inkling, non chi scrive il codice. Per ora quindi non si fa. La skill invece è
+diventata un plugin di Claude Code, installabile dal marketplace `fullo-plugins`
+([README](../README.it.md#usare-inkwell-da-claude-code)).
 
 ## Prova tu
 

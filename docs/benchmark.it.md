@@ -74,6 +74,9 @@ Le etichette dei grafici sono in inglese.
   testo generato, perché ogni testo copia dalla RAM un numero diverso di esperti: a 24K 65,1 → 61,2 (131 → 389 esperti
   copiati), a 49K 57,2 → 57,2 (400 → 396); un passo di generazione costa uguale (15,34 → 15,32 ms) e la lettura del
   prompt costa lo 0,3-0,5% ([dati](measurements/2026-12-21_release-0.8.2/results.md)).
+- **0.9.0**: non cambia il motore (stessi pesi, kernel e impostazioni predefinite; il testo generato è lo stesso,
+  [PR 128](https://github.com/fullo/inkwell/pull/128)) e non ha misure di velocità proprie: per la 0.9.0 valgono i
+  numeri della 0.8.2 e, dove indicato, della 0.8.1.
 - Non misurati: la 0.8 con il file preciso a 128K. Le versioni 0.7.1-0.7.3 hanno cambiato solo il motore per Mac e
   non sono state misurate su CUDA. Le versioni prima della 0.6 sono state misurate su una copia più vecchia del testo
   (con dentro i percorsi assoluti dei file), quindi non sono confrontabili e non sono disegnate; stanno nella
