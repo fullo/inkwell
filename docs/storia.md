@@ -1764,6 +1764,49 @@ avrebbe cambiato il modo di chiamare Inkling, non chi scrive il codice. Per ora 
 diventata un plugin di Claude Code, installabile dal marketplace `fullo-plugins`
 ([README](../README.it.md#usare-inkwell-da-claude-code)).
 
+## A ruoli invertiti: Inkling guida, Claude scrive
+
+Nel test fisso della 0.9.0 guida Claude e scrive Inkling. Il 22/12 Francesco ha chiesto la prova contraria: Inkling dà
+gli ordini, lancia i test e controlla, e Claude Sonnet 5.5 scrive il codice. Abbiamo tolto a Inkling gli strumenti per
+modificare i file, e a Sonnet quelli per eseguire comandi: se il codice era sbagliato, doveva accorgersene Inkling.
+I giri sono due, uno per tipo, sulla stessa scheda e con la 0.9.0 in modalità veloce
+([risultati](../tests/regress-codegen/results/2026-12-22.md)).
+
+| | Claude guida, Inkling scrive (21/12) | Inkling guida, 5 passi già divisi | Inkling guida e divide da solo |
+|---|---|---|---|
+| Passi riusciti | 5 su 5 | 5 su 5 | non finito, fermato a 30 min |
+| CI su GitHub | verde | verde al primo colpo | rossa: il C per la tastiera non compila |
+| Tempo | 12 min 10 s | 12 min 48 s | 30 min 1 s (limite) |
+| Richieste a chi scrive | 6 | 5 | 5 |
+| Costo di Claude (stima di Claude Code) | 1,28 $ (Opus 5.5) | 0,30 $ (Sonnet 5.5) | 0,28 $ (Sonnet 5.5) |
+| Modifiche al codice fatte da chi guida | 1 | 0 | 0 |
+
+**Con il lavoro già diviso, Inkling guida bene.** Ha ricevuto gli stessi cinque passi che il giorno prima aveva
+ricevuto Claude, e ci ha messo quasi lo stesso tempo. Ha anche guardato il lavoro di Sonnet: nel passo della pagina ha
+chiesto una correzione a tre campi. Il costo più basso non dice che Inkling è più bravo: viene dal fatto che qui
+Claude scrive soltanto, con un modello meno caro, mentre leggere, provare e controllare tocca al PC.
+
+**Quando deve dividere da solo, il problema è quello che crede di sapere.** I pezzi li ha scelti bene: prima chi scrive
+e chi legge il C, poi lo script, poi la pagina. In 12 minuti e mezzo tutti i test sul PC erano verdi. Ma nel primo
+ordine Inkling aveva dettato riga per riga il codice C per il firmware QMK, con un tipo (`action_record_t`) e un campo
+(`tap_count`) che in QMK non esistono. È come un capocantiere che detta a memoria le misure di una porta: il falegname
+la fa precisa, e la porta non entra. Sonnet ha scritto quello che c'era nell'ordine, senza obiettare. I test sul PC
+guardano solo il testo del C e non lo compilano, quindi l'errore è uscito nella CI. La prima correzione ha tolto il
+tipo inventato ma non il campo; la seconda è arrivata a 28 minuti e mezzo, e il giro si è fermato prima di poterla provare.
+
+**Verde non vuol dire giusto.** Finito il giro, abbiamo mandato noi alla CI quell'ultima correzione: compila, ed è
+tutto verde. Leggendo il codice, però, il doppio tocco non funziona: al posto di `[` scrive `(`. QMK chiama la
+funzione una volta sola alla fine dei tocchi e tiene lui il conto in `state->count`; Inkling, che non lo sapeva, ha
+aggiunto un contatore suo, che così arriva sempre e solo a 1. Nessun test del progetto prova i tocchi, e quindi nessuno
+se n'è accorto. Questo lo abbiamo dedotto dal sorgente di QMK, non provato su una tastiera.
+
+**Cosa ne ricaviamo.** Inkling può guidare quando qualcuno ha già diviso il lavoro e scritto i dettagli che contano:
+nei cinque passi già pronti c'era anche il C giusto per QMK. Senza quei dettagli li inventa, e chi scrive li copia. Un
+ordine dovrebbe quindi dire che cosa si vuole ottenere, e lasciare le funzioni di una libreria a chi può controllarle.
+
+Il limite: è un giro solo per tipo, e Claude non ha mai fatto la prova più difficile, cioè dividere da solo lo stesso
+compito. Non sappiamo quindi se se la sarebbe cavata meglio.
+
 ## Prova tu
 
 1. Compila Inkwell e lancia il benchmark di velocità a due lunghezze di contesto:

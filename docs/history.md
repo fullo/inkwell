@@ -1701,6 +1701,51 @@ The skill already does the same job (5 steps of 5 in the first setup), and an MC
 Inkling is called, not who writes the code. So for now it is not done. The skill instead became a Claude Code plugin,
 installable from the `fullo-plugins` marketplace ([README](../README.md#using-inkwell-from-claude-code)).
 
+## Roles reversed: Inkling leads, Claude writes
+
+In the fixed task of 0.9.0 Claude leads and Inkling writes. On 22/12 Francesco asked for the opposite: Inkling gives
+the orders, runs the tests and checks, and Claude Sonnet 5.5 writes the code. We took the file-editing tools away from
+Inkling, and the command-running tools away from Sonnet: if the code was wrong, it was up to Inkling to notice. There
+are two runs, one of each kind, on the same card and with 0.9.0 in fast mode
+([results, in Italian](../tests/regress-codegen/results/2026-12-22.md)).
+
+| | Claude leads, Inkling writes (21/12) | Inkling leads, 5 steps already split | Inkling leads and splits by itself |
+|---|---|---|---|
+| Steps done | 5 of 5 | 5 of 5 | not finished, stopped at 30 min |
+| CI on GitHub | green | green at the first try | red: the C for the keyboard does not compile |
+| Time | 12 min 10 s | 12 min 48 s | 30 min 1 s (limit) |
+| Requests to the writer | 6 | 5 | 5 |
+| Cost of Claude (Claude Code's estimate) | $1.28 (Opus 5.5) | $0.30 (Sonnet 5.5) | $0.28 (Sonnet 5.5) |
+| Code changes made by the leader | 1 | 0 | 0 |
+
+**With the work already split, Inkling leads well.** It received the same five steps Claude had received the day
+before, and took almost the same time. It also looked at Sonnet's work: in the page step it asked for a correction to
+three fields. The lower cost does not say that Inkling is better: it comes from Claude only writing here, with a
+cheaper model, while reading, testing and checking are done on the PC.
+
+**When it has to split by itself, the problem is what it believes it knows.** It chose the pieces well: first the code
+that writes and reads the C, then the script, then the page. In 12 and a half minutes every test on the PC was green.
+But in its first order Inkling had dictated, line by line, the C code for the QMK firmware, with a type
+(`action_record_t`) and a field (`tap_count`) that do not exist in QMK. It is like a foreman dictating the size of a
+door from memory: the carpenter makes it exactly so, and the door does not fit. Sonnet wrote what the order said,
+without objecting. The tests on the PC only look at the text of the C and do not compile it, so the error came out in
+the CI. The first correction removed the invented type but not the field; the second came at 28 and a half minutes, and the run stopped
+before it could be tried.
+
+**Green does not mean right.** After the run we sent that last correction to the CI ourselves: it compiles, and
+everything is green. Reading the code, though, the double tap does not work: instead of `[` it types `(`. QMK calls the
+function only once, at the end of the taps, and keeps the count itself in `state->count`; Inkling did not know, and
+added a counter of its own, which therefore only ever reaches 1. No test of the project tries the taps, so none
+noticed. We deduced this from the QMK source; we did not try it on a keyboard.
+
+**What we take from it.** Inkling can lead when someone has already split the work and written the details that
+matter: the five ready-made steps also held the right C for QMK. Without those details it makes them up, and the writer
+copies them. So an order should say what result is wanted, and leave the functions of a library to whoever can check
+them.
+
+The limit: it is a single run of each kind, and Claude never took the harder test, splitting the same task by itself.
+So we do not know whether it would have done better.
+
 ## Try it yourself
 
 1. Build Inkwell and run the speed benchmark at two context lengths:

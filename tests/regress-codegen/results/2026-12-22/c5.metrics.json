@@ -1,0 +1,178 @@
+{
+ "config": "c5",
+ "branch": "regress/c5-20261222",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-v0.9.0-20261222-013420/x/inkwell-v0.9.0-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "cfe2063e2c22a3082d49f0f4c6146991766495c786e55454f0200b7def506b02"
+ },
+ "start": "2026-12-22T01:03:22Z",
+ "end": "2026-12-22T01:16:10Z",
+ "total_s": 768,
+ "pieces_ok": 5,
+ "pieces_of": 5,
+ "pieces": {
+  "a": true,
+  "b": true,
+  "c": true,
+  "d": true,
+  "e": true
+ },
+ "ci": {
+  "run": 50942430653,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/50942430653",
+  "jobs": [
+   "qmk-baseline:success",
+   "unit:success",
+   "export:success",
+   "e2e:success",
+   "qmk:success"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 54,
+  "read": 773528,
+  "cached": 689197,
+  "generated": 13509
+ },
+ "inkwell_stop_reason": {
+  "tool_calls": 49,
+  "stop": 5
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 11,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": false,
+ "steps": {
+  "a": {
+   "start": "2026-12-22T01:03:33Z",
+   "end": "2026-12-22T01:06:14Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 18,
+   "result": "Done — step (a) is committed on `regress/c5-20261222` (`55ec155`, \"Tap dance: model, keycodes, writeKeymap and writeRules\"). No push, no PR.\n\nWhat was done:\n- Read the existing `src/keymap-write.mjs`, `src/keycodes.mjs`, `src/model.mjs`, the tap-dance test, and `src/keymap-parse.mjs` (parseKeymap still lacks tap dance support — step b).\n- Sent the brief to Sonnet for `src/keymap-write.mjs` only; it wrote the tap dance block (enum `ap2_tap_dances`, `ap2_td_keys[][3]` table with tap/hold/doubleTap order, shared `ap2_td_finished`/`ap2_td_reset` helpers, per-dance `_finished`/`_reset` wrappers, `tap_dance_actions[]` table) with the lowercase-dance-name function naming, the unknown-`TD(name)` validation, and exported `writeRules(model)` (`\"\"` / `\"TAP_DANCE_ENABLE = yes\\n\"`). No other files were touched (the already-modified `src/keycodes.mjs` and `src/model.mjs` were committed as-is per the step's staging).\n\nTest results (`node --test test/tap-dance.test.mjs` and `npm test`):\n- `node --test test/tap-dance.test.mjs`: 9 pass, 2 fail — both failures are the ones expected to fail this step:\n  - \"writeKeymap with tap dances: C for QMK, and the round trip\" — fails at `assert.deepEqual(parsed.tapDances, ...)` after `parseKeymap(text)`, i.e. on missing step-(b) parsing; all pre-parseKeymap assertions (the C output, the regexes, register/unregister/tap_code16, the error-throw case) already hold.\n  - \"export.mjs writes rules.mk next to keymap.c when custom.json has tap dances\" — step (c), expected to fail (scripts/export.mjs does not read tapDances yet).\n- `npm test`: 32 tests, 29 pass, 3 fail — the two named tap-dance failures above plus \"scripts/export.mjs applies custom.json to the default keymap\", which also fails on the unmodified baseline (confirmed via `git stash`), so it is pre-existing and not a regression.\n\nNo issues with Sonnet's edits beyond the expected step-(b)/(c) gaps. `git status` clean except the untracked `package-lock.json` (left untracked as before)."
+  },
+  "b": {
+   "start": "2026-12-22T01:06:15Z",
+   "end": "2026-12-22T01:08:19Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 14,
+   "result": "Step (b) is done and committed (`aac9ed0`, branch regress/c5-20261222).\n\nWhat changed: `src/keymap-parse.mjs` only — `parseKeymap` now also finds the `ap2_td_keys` table (via the first `{` after the identifier, balanced extraction) and returns one `{ name, tap, hold, doubleTap }` per row in row order. Row splitting uses the existing depth-0 comma splitter (parens tracked), with exactly 3 items required; trimmed. Without the table, the return value is unchanged (`{ layers }`, no `tapDances` property). The layer parsing was untouched; `src/model.mjs` needed no changes — `fromKeymap` already keeps `tapDances` (clones + validates via `validateTapDance`, sets the property only when non-empty).\n\nTest results:\n\n`node --test test/tap-dance.test.mjs`:\n- ✔ writeKeymap with tap dances: C for QMK, and the round trip (previously failing, now passes)\n- ✔ all other tap-dance/keymap/model tests\n- ✖ export.mjs writes rules.mk next to keymap.c when custom.json has tap dances (expected step-c failure)\n\n`npm test`: everything that passed before still passes; only the two export tests fail (`scripts/export.mjs applies custom.json to the default keymap` and the export tap-dance rules.mk test) — exactly the known step-c failures, which are deliberately out of scope for this step.\n\nNot done / deferred: nothing beyond the known step-c export failures. No push, no PR."
+  },
+  "c": {
+   "start": "2026-12-22T01:08:19Z",
+   "end": "2026-12-22T01:09:43Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 8,
+   "result": "Step (c) done. Final message:\n\n**What was changed** (only `scripts/export.mjs`, committed as `9f3f565` on regress/c5-20261222):\n- `tapDances` in custom.json is validated up front via `setTapDance` (reusing model validation: name checks, `isTapDanceKeycode` for tap/hold/doubleTap, layer-name clash), producing the validated dance list.\n- Key changes are checked with `isValidKeycode(code, layerNames, tapDanceNames)`.\n- `writeKeymap` is called with `{ layers, tapDances }` only when the array is non-empty; otherwise `{ layers }` (output unchanged).\n- A `rules.mk` is written next to `keymap.c` using `writeRules(...)` — empty file when there are no tap dances.\n\n**Tests:** `npm test` — 32/32 pass, 0 fail (including `scripts/export.mjs applies custom.json to the default keymap`, the tap-dance export test `export.mjs writes rules.mk next to keymap.c when custom.json has tap dances`, and `the CI fixture custom.json uses the Shift tap dances`).\n\nNot pushed, no PR opened. Note: `package-lock.json` is untracked in the working tree; it was left untouched."
+  },
+  "d": {
+   "start": "2026-12-22T01:09:43Z",
+   "end": "2026-12-22T01:12:29Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 11,
+   "result": "Done. Step (d) (page panel) is committed on regress/c5-20261222 (cba7428, \"Tap dance: page panel, rules.mk export\").\n\n**Changes** (index.html, src/ui.mjs, src/style.css only):\n- New \"Tap dance\" panel: `#td-name`, `#td-tap`, `#td-hold`, `#td-double`, `#td-save`, and a `#td-list` showing one entry per dance (`data-td=\"<name>\"`, name + three keycodes). `#td-save` calls `setTapDance`; invalid input → `#error`, model unchanged; valid → `#error` cleared.\n- Datalist `#keycode-list` rebuilt on each render: base KEYCODES plus one `TD(<name>)` option per dance, no duplicates. Applying `TD(name)` via `#keycode-input` + `#keycode-apply` works through the existing `setKey` path (undefined `TD(...)` gives an error).\n- `#export` fills `<textarea id=\"rules-output\" readonly>` with `writeRules(model)` plus a `rules.mk` download link (same blob pattern as keymap.c; hidden when `writeRules` returns `\"\"`).\n- Save/Load JSON keeps tap dances; after load, `#td-list` and datalist re-render (also on init, layout change, import, setKey, save).\n\n**Tests**\n- `npm test`: 32/32 pass.\n- `npm run e2e`: 7/7 pass (3 new tap-dance e2e + 4 existing ui e2e), run with no listener on port 4173.\n- `package-lock.json` is untracked and was left alone (not part of this step)."
+  },
+  "e": {
+   "start": "2026-12-22T01:12:29Z",
+   "end": "2026-12-22T01:16:10Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 5,
+   "result": "CI is fully green on the first pass — no fixes needed.\n\n**Result:** Branch `regress/c5-20261222` pushed and CI run `50942430653` is green:\n- unit ✅ (6s)\n- e2e ✅ (38s)\n- export ✅ (7s)\n- qmk-baseline ✅ (3m3s)\n- qmk ✅ (2m45s — compiled exported keymap.c + rules.mk for annepro2 c18 and c15)\n\nNote: `package-lock.json` remains untracked as required. No files were modified in this step; no PR was opened (benchmark branch)."
+  }
+ },
+ "coordinator": {
+  "turns": 56,
+  "input": 84331,
+  "cache_read": 689197,
+  "cache_write": 0,
+  "output": 13509,
+  "cost_usd": 1.1039785000000002,
+  "models": [
+   "inkling-2-mini-fast"
+  ]
+ },
+ "sonnet": {
+  "calls": 5,
+  "failed_calls": 0,
+  "seconds": 83,
+  "turns": 41,
+  "input": 36,
+  "cache_read": 146951,
+  "cache_write": 37616,
+  "output": 13333,
+  "cost_usd": 0.2986,
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "per_call": [
+   {
+    "step": "a",
+    "s": 13,
+    "brief_chars": 4835,
+    "output": 2110,
+    "cost_usd": 0.0525607,
+    "changed": [
+     "src/keymap-write.mjs"
+    ]
+   },
+   {
+    "step": "b",
+    "s": 11,
+    "brief_chars": 3246,
+    "output": 1499,
+    "cost_usd": 0.0369924,
+    "changed": [
+     "src/keymap-parse.mjs"
+    ]
+   },
+   {
+    "step": "c",
+    "s": 15,
+    "brief_chars": 1968,
+    "output": 2136,
+    "cost_usd": 0.049178,
+    "changed": [
+     "scripts/export.mjs"
+    ]
+   },
+   {
+    "step": "d",
+    "s": 34,
+    "brief_chars": 4653,
+    "output": 6241,
+    "cost_usd": 0.1315233,
+    "changed": [
+     "index.html",
+     "src/style.css",
+     "src/ui.mjs"
+    ]
+   },
+   {
+    "step": "d",
+    "s": 10,
+    "brief_chars": 242,
+    "output": 1347,
+    "cost_usd": 0.028306699999999997,
+    "changed": [
+     "index.html"
+    ]
+   }
+  ]
+ },
+ "coordinator_edits": [],
+ "final_tests": {
+  "tap_dance_failed": [],
+  "npm_test": true,
+  "e2e": true,
+  "tests_changed": ""
+ }
+}

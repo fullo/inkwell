@@ -6,7 +6,7 @@ for s in $STEPS; do
 	D="$RUN/steps/$s"; mkdir -p "$D"
 	[ -f "$D/step.json" ] && continue
 	brief "$s" "$FOOTER" > "$D/task.md"
-	t1=$(now); lim=$(left)
+	t1=$(now); lim=$(left); export RG_STEP=$s
 	[ "$lim" -le 0 ] && { TIMED_OUT=true; break; }
 	set +e
 	( cd "$RUN/repo" && timeout "$lim" claude -p "$(cat "$D/task.md")" --output-format stream-json --verbose \
