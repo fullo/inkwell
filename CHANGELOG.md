@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+**Security** (`src/access.rs`; hardening, no known way to exploit either from a web page)
+
+- A `Host` header whose port is not a number is refused: `127.0.0.1:8085@evil.example` was read as `127.0.0.1`.
+- `--api-key` counts 16 characters, as its message says, not 16 bytes: 8 accented letters were accepted.
+- 15 more adversarial tests of the access rules, written for #81.
+
 ## v0.9.0 (2026-12-22)
 
 For the programs that drive Inkwell: the context of a loop stop in every response, the Claude Code skill as a plugin,

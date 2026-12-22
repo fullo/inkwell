@@ -60,7 +60,12 @@ fn hostname(h: &str) -> &str {
     if h.matches(':').count() > 1 {
         return h;
     }
-    h.split(':').next().unwrap_or("")
+    // "name" or "name:port", nothing else: "127.0.0.1:8085@evil.example" is not 127.0.0.1
+    match h.split_once(':') {
+        Some((n, port)) if port.bytes().all(|c| c.is_ascii_digit()) => n,
+        Some(_) => "",
+        None => h,
+    }
 }
 
 pub fn is_loopback(host: &str) -> bool {
@@ -90,7 +95,7 @@ impl Access {
     pub fn new(listen: &str, key: Option<String>, cors: Option<&str>, hosts: Option<&str>, max_body: usize) -> Result<Self> {
         let key = key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
         if let Some(k) = &key
-            && k.len() < 16
+            && k.chars().count() < 16
         {
             bail!("--api-key: use at least 16 characters (for example the output of `openssl rand -hex 24`)");
         }
@@ -454,5 +459,172 @@ mod tests {
         assert_eq!(a.check(true, false, Some("evil.example"), None, None, None), Allow);
         assert_eq!(a.check(true, true, Some("evil.example"), Some("http://evil.example"), None, None), Allow);
         assert!(matches!(a.check(true, false, Some("192.168.68.23:8085"), Some("https://evil.example"), None, None), Forbidden(_)));
+    }
+}
+
+/// Adversarial tests written on 2026-12-13 for #81, before the suite above, and never committed until now.
+#[cfg(test)]
+mod adversarial_81 {
+    use super::*;
+    use Verdict::*;
+
+    const KEY: &str = "0123456789abcdef0123";
+
+    fn lan() -> Access {
+        Access::new("0.0.0.0", Some(KEY.into()), Some("http://app.example:3000"), Some("slipstream.local"), DEFAULT_MAX_BODY).unwrap()
+    }
+
+    fn local() -> Access {
+        Access::new("127.0.0.1", None, None, None, 1).unwrap()
+    }
+
+    #[test]
+    fn adv_host_lookalikes_are_refused() {
+        let a = local();
+        for h in [
+            "localhost.evil.com", "localhost.evil.com:8085", "127.0.0.1.nip.io", "127.0.0.1.nip.io:8085", "evil.com@127.0.0.1",
+            "127.0.0.1@evil.com", "xlocalhost", "localhost-evil.com", "2130706433", "0x7f000001", "", " ", "[evil.com]:8085", "evil.com:8085:8085",
+        ] {
+            assert!(matches!(a.check(false, true, Some(h), None, None, None), Forbidden(_)), "Host {h:?} accepted");
+        }
+    }
+
+    #[test]
+    fn adv_host_legit_forms_are_accepted() {
+        let a = local();
+        for h in ["LOCALHOST:8085", "LocalHost", "[::1]:8085", "[::1]", "127.0.0.1", " 127.0.0.1:8085 "] {
+            assert_eq!(a.check(false, true, Some(h), None, None, None), Allow, "Host {h:?}");
+        }
+    }
+
+    #[test]
+    fn adv_malformed_host_is_refused() {
+        let a = local();
+        for h in ["[::1]evil.com", "[::1].evil.com:8085", "127.0.0.1:8085@evil.com", "127.0.0.1:evil.com", "localhost:evil.com", "[::1"] {
+            assert!(matches!(a.check(false, true, Some(h), None, None, None), Forbidden(_)), "Host {h:?} accepted");
+        }
+    }
+
+    #[test]
+    fn adv_origin_lookalikes_are_refused() {
+        let a = local();
+        let h = Some("127.0.0.1:8085");
+        for o in [
+            "null", "", "http://127.0.0.1:8085.evil.com", "http://127.0.0.1:80850", "http://127.0.0.1:808", "https://127.0.0.1:8085",
+            "http://127.0.0.1", "http://localhost:8085", "http://evil.com/http://127.0.0.1:8085", "http://127.0.0.1:8085@evil.com",
+            "file://", "HTTP://EVIL.COM",
+        ] {
+            assert!(matches!(a.check(false, true, h, Some(o), None, None), Forbidden(_)), "Origin {o:?} accepted");
+            assert!(matches!(a.check(true, true, h, Some(o), None, None), Forbidden(_)), "Origin {o:?} accepted on a public page");
+        }
+        let l = lan();
+        let auth = format!("Bearer {KEY}");
+        for o in [
+            "http://app.example:30000", "http://app.example", "https://app.example:3000", "http://evilapp.example:3000",
+            "http://app.example:3000.evil.com", "http://app.example:300", "null",
+        ] {
+            assert!(matches!(l.check(false, false, h, Some(o), Some(&auth), None), Forbidden(_)), "Origin {o:?} accepted");
+        }
+        // an Origin and no Host at all (HTTP/1.0)
+        assert!(matches!(a.check(false, true, None, Some("http://127.0.0.1:8085"), None, None), Forbidden(_)));
+    }
+
+    #[test]
+    fn adv_rebinding_page_is_same_origin_but_gets_no_api() {
+        // evil.example resolves to 127.0.0.1: for the browser the page and the API are the same origin
+        let a = local();
+        assert!(matches!(a.check(false, true, Some("evil.example:8085"), Some("http://evil.example:8085"), None, None), Forbidden(_)));
+        // and towards a LAN server it has no key
+        assert_eq!(lan().check(false, false, Some("evil.example:8085"), Some("http://evil.example:8085"), None, None), Unauthorized);
+    }
+
+    #[test]
+    fn adv_network_peer_is_never_trusted_for_its_headers() {
+        let a = lan();
+        for h in [Some("localhost"), Some("127.0.0.1:8085"), Some("[::1]:8085"), Some("slipstream.local"), None] {
+            assert_eq!(a.check(false, false, h, None, None, None), Unauthorized, "Host {h:?}");
+        }
+    }
+
+    #[test]
+    fn adv_key_near_misses_are_refused() {
+        let a = lan();
+        let h = Some("192.168.68.23:8085");
+        let longer = format!("{KEY}0");
+        let lower = KEY.to_ascii_uppercase();
+        let basic = format!("Basic {KEY}");
+        let token = format!("Token {KEY}");
+        let glued = format!("Bearer{KEY}");
+        for auth in ["", "Bearer", "Bearer ", "bearer  ", &KEY[..19], KEY, &basic, &token, &glued, &format!("Bearer {longer}"), &format!("Bearer {lower}"), "Bearer \0"] {
+            assert_eq!(a.check(false, false, h, None, Some(auth), None), Unauthorized, "Authorization {auth:?}");
+        }
+        for x in ["", " ", &KEY[..19], longer.as_str(), lower.as_str(), "Bearer 0123456789abcdef0123"] {
+            assert_eq!(a.check(false, false, h, None, None, Some(x)), Unauthorized, "x-api-key {x:?}");
+        }
+    }
+
+    #[test]
+    fn adv_two_key_headers_one_good() {
+        let a = lan();
+        let h = Some("192.168.68.23:8085");
+        assert_eq!(a.check(false, false, h, None, Some("Bearer wrong-key-of-20-chars"), Some(KEY)), Allow);
+        assert_eq!(a.check(false, false, h, None, Some(&format!("Bearer {KEY}")), Some("wrong")), Allow);
+        assert_eq!(a.check(false, false, h, None, Some("Bearer wrong-key-of-20-chars"), Some("wrong")), Unauthorized);
+    }
+
+    #[test]
+    fn adv_wrong_key_from_this_machine_is_a_401() {
+        // a client that presents a wrong key must be told so, not silently let in as "local"
+        let a = lan();
+        assert_eq!(a.check(false, true, Some("127.0.0.1:8085"), None, Some("Bearer wrong-key-of-20-chars"), None), Unauthorized);
+        assert_eq!(a.check(false, true, Some("127.0.0.1:8085"), None, None, Some("wrong-key-of-20-chars")), Unauthorized);
+    }
+
+    #[test]
+    fn adv_key_with_surrounding_whitespace_still_works() {
+        // INKWELL_API_KEY read from a file with its newline: the headers are trimmed, so the stored key must be too
+        let a = Access::new("0.0.0.0", Some(format!(" {KEY}\n")), None, None, 1).unwrap();
+        assert_eq!(a.check(false, false, Some("192.168.68.23:8085"), None, Some(&format!("Bearer {KEY}")), None), Allow);
+    }
+
+    #[test]
+    fn adv_blank_key_is_refused_at_startup() {
+        assert!(Access::new("0.0.0.0", Some(" ".repeat(16)), None, None, 1).is_err(), "16 spaces accepted as a key");
+        assert!(Access::new("0.0.0.0", Some("\t\n".repeat(8)), None, None, 1).is_err(), "whitespace accepted as a key");
+    }
+
+    #[test]
+    fn adv_key_length_is_in_characters() {
+        // 8 characters, 16 bytes
+        assert!(Access::new("0.0.0.0", Some("éééééééé".into()), None, None, 1).is_err());
+    }
+
+    #[test]
+    fn adv_listen_addresses_that_are_not_loopback_need_a_key() {
+        for h in ["", " ", "::", "[::]", "0", "localhost.evil.com", "127.0.0.1.nip.io", "::ffff:192.168.1.5", "192.168.1.5:8085", "0.0.0.0:8085", "10.0.0.1", "169.254.1.1", "*"] {
+            assert!(Access::new(h, None, None, None, 1).is_err(), "--host {h:?} started without a key");
+        }
+    }
+
+    #[test]
+    fn adv_cors_wildcard_without_key_does_not_open_the_api() {
+        // --cors-origin '*' on the default keyless loopback server: any web page the user visits could then use the API
+        // and read the answers (the Origin is echoed in Access-Control-Allow-Origin). Either refused at startup or not honoured.
+        let Ok(a) = Access::new("127.0.0.1", None, Some("*"), None, 1) else { return };
+        let h = Some("127.0.0.1:8085");
+        for o in ["https://evil.example", "null"] {
+            assert!(matches!(a.check(false, true, h, Some(o), None, None), Forbidden(_)), "Origin {o:?} may use a keyless server");
+        }
+    }
+
+    #[test]
+    fn adv_cors_list_is_exact() {
+        let a = Access::new("127.0.0.1", None, Some(" http://a.example:3000/ , https://b.example ,,"), None, 1).unwrap();
+        let h = Some("127.0.0.1:8085");
+        assert_eq!(a.check(false, true, h, Some("http://a.example:3000"), None, None), Allow);
+        assert_eq!(a.check(false, true, h, Some("https://B.example"), None, None), Allow);
+        for o in ["http://a.example", "http://b.example", "https://b.example:444", "https://b.example.evil.com", "http://a.example:3000,https://b.example"] {
+            assert!(matches!(a.check(false, true, h, Some(o), None, None), Forbidden(_)), "Origin {o:?} accepted");
+        }
     }
 }
