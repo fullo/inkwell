@@ -1706,18 +1706,18 @@ installable from the `fullo-plugins` marketplace ([README](../README.md#using-in
 In the fixed task of 0.9.0 Claude leads and Inkling writes. On 22/12 Francesco asked for the opposite: Inkling gives
 the orders, runs the tests and checks, and Claude Sonnet 5.5 writes the code. We took the file-editing tools away from
 Inkling, and the command-running tools away from Sonnet: if the code was wrong, it was up to Inkling to notice. There
-are two runs with Inkling, one of each kind, on the same card and with 0.9.0 in fast mode. A third run is the control:
+are three runs with Inkling, one of each kind, on the same card and with 0.9.0 in fast mode. Another run is the control:
 same whole task, same Sonnet writing, but Claude Opus 5.5 leads
 ([results, in Italian](../tests/regress-codegen/results/2026-12-22.md)).
 
-| | Claude leads, Inkling writes (21/12) | Inkling leads, 5 steps already split | Inkling leads and splits by itself | Claude leads and splits by itself |
-|---|---|---|---|---|
-| Steps done | 5 of 5 | 5 of 5 | not finished, stopped at 30 min | everything finished |
-| CI on GitHub | green | green at the first try | red: the C for the keyboard does not compile | green at the first try |
-| Time | 12 min 10 s | 12 min 48 s | 30 min 1 s (limit) | 6 min 51 s |
-| Requests to the writer | 6 | 5 | 5 | 3 |
-| Cost of Claude (Claude Code's estimate) | $1.28 | $0.30 | $0.28 | $1.01 ($0.72 leader, $0.29 Sonnet) |
-| Code changes made by the leader | 1 | 0 | 0 | 0 |
+| | Claude leads, Inkling writes (21/12) | Inkling leads, 5 steps already split | Inkling leads and splits by itself | Claude leads and splits by itself | Inkling splits by itself, with the real QMK lines |
+|---|---|---|---|---|---|
+| Steps done | 5 of 5 | 5 of 5 | not finished, stopped at 30 min | everything finished | everything finished |
+| CI on GitHub | green | green at the first try | red: the C for the keyboard does not compile | green at the first try | green at the first try |
+| Time | 12 min 10 s | 12 min 48 s | 30 min 1 s (limit) | 6 min 51 s | 14 min 20 s |
+| Requests to the writer | 6 | 5 | 5 | 3 | 4 |
+| Cost of Claude (Claude Code's estimate) | $1.28 | $0.30 | $0.28 | $1.01 ($0.72 leader, $0.29 Sonnet) | $0.32 |
+| Code changes made by the leader | 1 | 0 | 0 | 0 | 0 |
 
 **With the work already split, Inkling leads well.** It received the same five steps Claude had received the day
 before, and took almost the same time. It also looked at Sonnet's work: in the page step it asked for a correction to
@@ -1733,21 +1733,37 @@ without objecting. The tests on the PC only look at the text of the C and do not
 the CI. The first correction removed the invented type but not the field; the second came at 28 and a half minutes, and the run stopped
 before it could be tried.
 
-**Green does not mean right.** After the run we sent that last correction to the CI ourselves: it compiles, and
-everything is green. Reading the code, though, the double tap does not work: instead of `[` it types `(`. QMK calls the
-function only once, at the end of the taps, and keeps the count itself in `state->count`; Inkling did not know, and
-added a counter of its own, which therefore only ever reaches 1. No test of the project tries the taps, so none
-noticed. We deduced this from the QMK source; we did not try it on a keyboard.
-
 **Was it the task or the leader?** The control run answers: with the same text, the same tools and the same Sonnet,
 Claude finished in less than 7 minutes, with no corrections. It split the work almost as Inkling did (first the C, then
 the script, then the page), and it too dictated the C line by line, without looking it up anywhere. The difference is
-that it remembered it right: `state->count`, and no extra counter.
+that it remembered the QMK names right.
+
+**Giving it the real lines is enough.** We repeated the failed run, adding at the end of the task about thirty lines
+copied from the QMK source: the types, the fields and the macro to use. Inkling finished in 14 minutes and 20 seconds,
+with a green CI at the first try and no corrections. It is the same foreman, but with the drawing in hand. It is still
+slower than Claude, because it reasoned for more than 3 minutes before its first order, but reading, testing and
+checking cost no Claude tokens.
+
+**Green does not mean right.** The CI compiles the C, but does not press the keys. We did, with a small simulator that
+uses QMK's real code for the taps ([tap-sim](../tests/regress-codegen/tap-sim/run.sh)); it is not a test on a keyboard.
+No version is right in everything:
+
+| Pressing the left Shift key | Expected | Ready-made steps, Claude by itself | Inkling by itself | Inkling with the real lines |
+|---|---|---|---|---|
+| one tap | `(` | `(` | `(` | `(` |
+| held, then `a` | `A` | `A` | `A` | `A` |
+| two taps | `[` | `[` | **`(`** | **`{`** |
+| one tap, and `a` right after | `(a` | **`a`** | `(a` | `(a` |
+
+For the "Inkling by itself" column we used its last correction, the one left out of the run: sent to the CI afterwards,
+it is green. There Inkling keeps a counter of its own, which only ever reaches 1. With the real lines it uses the right
+field, but it presses Shift already at the first tap: QMK remembers it and applies it to `[` too, which becomes `{`. The
+C of the ready-made steps and Claude's, instead, lose the bracket when typing fast. The real lines removed the errors
+in names, not those in behaviour: for those you need a test that presses the keys.
 
 **What we take from it.** Splitting the work is not Inkling's weak point. The details of a library it cannot see are:
-it makes them up as confidently as it writes the right ones, and the writer copies them. Inkling can lead when those
-details are written in the task, as in the five ready-made steps, which held the C for QMK. Otherwise it is better for
-Claude to lead, or for someone to give Inkling the library's file to read: we have not tried this second way yet.
+it makes them up as confidently as it writes the right ones, and the writer copies them. With those lines in the task
+it can lead. And whoever leads, the work is as good as the tests that check it.
 
 The limit: it is a single run of each kind. It says what can happen, not how often it does.
 
