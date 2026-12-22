@@ -60,5 +60,16 @@ res.desktop = await shot("desktop", 1400, 900, false);
 res.dark = await shot("dark", 1400, 900, true);
 res.mobile = await shot("mobile", 390, 844, false);
 console.log(JSON.stringify({ problems: [...new Set(problems)], ...res }, null, 1));
+// Browser.close ferma anche i processi figli: con il solo kill() restano vivi, tengono aperti i file e il profilo (600 MB) non si cancella.
+const closed = edge.exitCode !== null ? Promise.resolve() : new Promise((r) => edge.once("exit", r));
+ws.send(JSON.stringify({ id: ++id, method: "Browser.close" }));
+await Promise.race([closed, sleep(10000)]);
 ws.close(); edge.kill();
-await sleep(500); try { rmSync(prof, { recursive: true, force: true }); } catch {}
+// I processi figli possono lasciare i file qualche secondo dopo l'uscita: riprova per 30 s, poi avvisa.
+for (let i = 0; ; i++) {
+	try { rmSync(prof, { recursive: true, force: true }); break; }
+	catch (e) {
+		if (i >= 60) { console.error("Profilo temporaneo non cancellato: " + prof + " (" + e.message + ")"); process.exitCode = 1; break; }
+		await sleep(500);
+	}
+}
