@@ -37,6 +37,7 @@ Per le configurazioni con Claude Code si aggiunge in coda una nota (`footer.md`)
 | 4 | `c4-pi-inkpen/` | Inkling | pi 1.7.0 + Inkpen + supervisore a file, come il 9/12 |
 | 5 | `c5-inkling-sonnet/` | Claude Sonnet (`common/sonnet.mjs`) | Inkling dentro `claude -p --bare`, senza strumenti di modifica: la 1 a ruoli invertiti |
 | 6 | `c6-inkling-splits/` | Claude Sonnet | come la 5, ma Inkling riceve il compito intero (`task.md`) e lo divide lui |
+| 7 | `c7-claude-splits/` | Claude Sonnet | Claude (il modello della 1) con il compito della 6: il giro di controllo |
 
 - Una sessione per passo, in tutte le configurazioni (come il 9/12 con pi).
 - **Skill della configurazione 1.** È la skill `inkwell` del plugin nella radice del repo (`skills/inkwell/`), la

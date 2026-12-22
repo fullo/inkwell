@@ -1706,17 +1706,18 @@ installable from the `fullo-plugins` marketplace ([README](../README.md#using-in
 In the fixed task of 0.9.0 Claude leads and Inkling writes. On 22/12 Francesco asked for the opposite: Inkling gives
 the orders, runs the tests and checks, and Claude Sonnet 5.5 writes the code. We took the file-editing tools away from
 Inkling, and the command-running tools away from Sonnet: if the code was wrong, it was up to Inkling to notice. There
-are two runs, one of each kind, on the same card and with 0.9.0 in fast mode
+are two runs with Inkling, one of each kind, on the same card and with 0.9.0 in fast mode. A third run is the control:
+same whole task, same Sonnet writing, but Claude Opus 5.5 leads
 ([results, in Italian](../tests/regress-codegen/results/2026-12-22.md)).
 
-| | Claude leads, Inkling writes (21/12) | Inkling leads, 5 steps already split | Inkling leads and splits by itself |
-|---|---|---|---|
-| Steps done | 5 of 5 | 5 of 5 | not finished, stopped at 30 min |
-| CI on GitHub | green | green at the first try | red: the C for the keyboard does not compile |
-| Time | 12 min 10 s | 12 min 48 s | 30 min 1 s (limit) |
-| Requests to the writer | 6 | 5 | 5 |
-| Cost of Claude (Claude Code's estimate) | $1.28 (Opus 5.5) | $0.30 (Sonnet 5.5) | $0.28 (Sonnet 5.5) |
-| Code changes made by the leader | 1 | 0 | 0 |
+| | Claude leads, Inkling writes (21/12) | Inkling leads, 5 steps already split | Inkling leads and splits by itself | Claude leads and splits by itself |
+|---|---|---|---|---|
+| Steps done | 5 of 5 | 5 of 5 | not finished, stopped at 30 min | everything finished |
+| CI on GitHub | green | green at the first try | red: the C for the keyboard does not compile | green at the first try |
+| Time | 12 min 10 s | 12 min 48 s | 30 min 1 s (limit) | 6 min 51 s |
+| Requests to the writer | 6 | 5 | 5 | 3 |
+| Cost of Claude (Claude Code's estimate) | $1.28 | $0.30 | $0.28 | $1.01 ($0.72 leader, $0.29 Sonnet) |
+| Code changes made by the leader | 1 | 0 | 0 | 0 |
 
 **With the work already split, Inkling leads well.** It received the same five steps Claude had received the day
 before, and took almost the same time. It also looked at Sonnet's work: in the page step it asked for a correction to
@@ -1738,13 +1739,17 @@ function only once, at the end of the taps, and keeps the count itself in `state
 added a counter of its own, which therefore only ever reaches 1. No test of the project tries the taps, so none
 noticed. We deduced this from the QMK source; we did not try it on a keyboard.
 
-**What we take from it.** Inkling can lead when someone has already split the work and written the details that
-matter: the five ready-made steps also held the right C for QMK. Without those details it makes them up, and the writer
-copies them. So an order should say what result is wanted, and leave the functions of a library to whoever can check
-them.
+**Was it the task or the leader?** The control run answers: with the same text, the same tools and the same Sonnet,
+Claude finished in less than 7 minutes, with no corrections. It split the work almost as Inkling did (first the C, then
+the script, then the page), and it too dictated the C line by line, without looking it up anywhere. The difference is
+that it remembered it right: `state->count`, and no extra counter.
 
-The limit: it is a single run of each kind, and Claude never took the harder test, splitting the same task by itself.
-So we do not know whether it would have done better.
+**What we take from it.** Splitting the work is not Inkling's weak point. The details of a library it cannot see are:
+it makes them up as confidently as it writes the right ones, and the writer copies them. Inkling can lead when those
+details are written in the task, as in the five ready-made steps, which held the C for QMK. Otherwise it is better for
+Claude to lead, or for someone to give Inkling the library's file to read: we have not tried this second way yet.
+
+The limit: it is a single run of each kind. It says what can happen, not how often it does.
 
 ## Try it yourself
 

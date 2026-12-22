@@ -1,0 +1,124 @@
+{
+ "config": "c7",
+ "branch": "regress/c7-20261222",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-0.8.2/bin/inkwell-v0.8.2-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "4b08196ee7beb2d866b24d6cd01a1fc7ea6b19e1efd5fe3c3509f4ef1ab141e0"
+ },
+ "start": "2026-12-22T07:50:05Z",
+ "end": "2026-12-22T07:56:56Z",
+ "total_s": 411,
+ "pieces_ok": 1,
+ "pieces_of": 5,
+ "pieces": {
+  "a": false,
+  "b": false,
+  "c": false,
+  "d": false,
+  "e": true
+ },
+ "ci": {
+  "run": 51004649851,
+  "status": "completed",
+  "conclusion": "success",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/51004649851",
+  "jobs": [
+   "e2e:success",
+   "qmk-baseline:success",
+   "export:success",
+   "unit:success",
+   "qmk:success"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 0,
+  "read": 0,
+  "cached": 0,
+  "generated": 0
+ },
+ "inkwell_stop_reason": {},
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 0,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": false,
+ "steps": {
+  "all": {
+   "start": "2026-12-22T07:50:14Z",
+   "end": "2026-12-22T07:56:56Z",
+   "exit": 0,
+   "delivered": true,
+   "turns": 19,
+   "result": "Tap dance keys are implemented: everything passes locally, and the CI on the branch is green, including the QMK build for `annepro2/c18` and `annepro2/c15`.\n\n**Commits on `regress/c7-20261222`** (Sonnet wrote the code; I checked each diff and ran the tests before committing):\n1. `58db963`: keycode validation and model support. This is the work that was already there uncommitted; the keycodes, model and other existing unit tests passed (20/20) before I committed it.\n2. `f86f27c`: `writeKeymap` now writes the tap dance C (one finished/reset pair per dance calling a shared helper, `ACTION_TAP_DANCE_FN_ADVANCED(NULL, …)`). The new `writeRules` returns `TAP_DANCE_ENABLE = yes` when there are dances, and `parseKeymap` reads the `ap2_td_keys` table back.\n3. `f493ace`: `scripts/export.mjs` reads `tapDances` from custom.json and writes `rules.mk` next to `keymap.c` (an empty file when there are no dances).\n4. `9be1940`-ish (last commit): the page. It has the tap dance panel (`#td-name`, `#td-tap`, `#td-hold`, `#td-double`, `#td-save`, `#td-list` with a Remove button) and `TD(name)` entries in `#keycode-list`. Export also fills `#rules-output` and offers a `rules.mk` download.\n\n**Results**\n- `npm test`: 32 passed, 0 failed.\n- `npm run e2e`: 7 passed. Port 4173 was free before the run.\n- CI run **51004649851** (`gh run watch` exited 0):\n\n| Job | Result |\n|---|---|\n| unit | success |\n| e2e | success |\n| export | success |\n| qmk-baseline | success |\n| qmk | success |\n\nNo fix rounds were needed. No pull request was opened, and `package-lock.json` is still untracked.\n\nOn the page, switching between ANSI and ISO still starts a new blank keymap, so it also drops any tap dances you defined. That is how the switch already behaved, and I left it unchanged."
+  }
+ },
+ "coordinator": {
+  "turns": 19,
+  "input": 38,
+  "cache_read": 638285,
+  "cache_write": 50824,
+  "output": 9084,
+  "cost_usd": 0.7160810000000001,
+  "models": [
+   "claude-opus-5-5"
+  ]
+ },
+ "sonnet": {
+  "calls": 3,
+  "failed_calls": 0,
+  "seconds": 66,
+  "turns": 35,
+  "input": 22,
+  "cache_read": 123641,
+  "cache_write": 40377,
+  "output": 11506,
+  "cost_usd": 0.289,
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "per_call": [
+   {
+    "step": "all",
+    "s": 20,
+    "brief_chars": 3821,
+    "output": 3487,
+    "cost_usd": 0.0983719,
+    "changed": [
+     "src/keymap-parse.mjs",
+     "src/keymap-write.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 14,
+    "brief_chars": 1413,
+    "output": 2142,
+    "cost_usd": 0.0518706,
+    "changed": [
+     "scripts/export.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 32,
+    "brief_chars": 3373,
+    "output": 5877,
+    "cost_usd": 0.13873359999999998,
+    "changed": [
+     "index.html",
+     "src/style.css",
+     "src/ui.mjs"
+    ]
+   }
+  ]
+ },
+ "coordinator_edits": [],
+ "final_tests": {
+  "tap_dance_failed": [],
+  "npm_test": true,
+  "e2e": true,
+  "tests_changed": ""
+ }
+}

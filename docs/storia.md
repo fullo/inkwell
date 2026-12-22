@@ -1769,17 +1769,18 @@ diventata un plugin di Claude Code, installabile dal marketplace `fullo-plugins`
 Nel test fisso della 0.9.0 guida Claude e scrive Inkling. Il 22/12 Francesco ha chiesto la prova contraria: Inkling dà
 gli ordini, lancia i test e controlla, e Claude Sonnet 5.5 scrive il codice. Abbiamo tolto a Inkling gli strumenti per
 modificare i file, e a Sonnet quelli per eseguire comandi: se il codice era sbagliato, doveva accorgersene Inkling.
-I giri sono due, uno per tipo, sulla stessa scheda e con la 0.9.0 in modalità veloce
+I giri con Inkling sono due, uno per tipo, sulla stessa scheda e con la 0.9.0 in modalità veloce. Un terzo giro fa da
+controllo: stesso compito intero, stesso Sonnet che scrive, ma a guidare è Claude Opus 5.5
 ([risultati](../tests/regress-codegen/results/2026-12-22.md)).
 
-| | Claude guida, Inkling scrive (21/12) | Inkling guida, 5 passi già divisi | Inkling guida e divide da solo |
-|---|---|---|---|
-| Passi riusciti | 5 su 5 | 5 su 5 | non finito, fermato a 30 min |
-| CI su GitHub | verde | verde al primo colpo | rossa: il C per la tastiera non compila |
-| Tempo | 12 min 10 s | 12 min 48 s | 30 min 1 s (limite) |
-| Richieste a chi scrive | 6 | 5 | 5 |
-| Costo di Claude (stima di Claude Code) | 1,28 $ (Opus 5.5) | 0,30 $ (Sonnet 5.5) | 0,28 $ (Sonnet 5.5) |
-| Modifiche al codice fatte da chi guida | 1 | 0 | 0 |
+| | Claude guida, Inkling scrive (21/12) | Inkling guida, 5 passi già divisi | Inkling guida e divide da solo | Claude guida e divide da solo |
+|---|---|---|---|---|
+| Passi riusciti | 5 su 5 | 5 su 5 | non finito, fermato a 30 min | tutto finito |
+| CI su GitHub | verde | verde al primo colpo | rossa: il C per la tastiera non compila | verde al primo colpo |
+| Tempo | 12 min 10 s | 12 min 48 s | 30 min 1 s (limite) | 6 min 51 s |
+| Richieste a chi scrive | 6 | 5 | 5 | 3 |
+| Costo di Claude (stima di Claude Code) | 1,28 $ | 0,30 $ | 0,28 $ | 1,01 $ (0,72 chi guida, 0,29 Sonnet) |
+| Modifiche al codice fatte da chi guida | 1 | 0 | 0 | 0 |
 
 **Con il lavoro già diviso, Inkling guida bene.** Ha ricevuto gli stessi cinque passi che il giorno prima aveva
 ricevuto Claude, e ci ha messo quasi lo stesso tempo. Ha anche guardato il lavoro di Sonnet: nel passo della pagina ha
@@ -1800,12 +1801,18 @@ funzione una volta sola alla fine dei tocchi e tiene lui il conto in `state->cou
 aggiunto un contatore suo, che così arriva sempre e solo a 1. Nessun test del progetto prova i tocchi, e quindi nessuno
 se n'è accorto. Questo lo abbiamo dedotto dal sorgente di QMK, non provato su una tastiera.
 
-**Cosa ne ricaviamo.** Inkling può guidare quando qualcuno ha già diviso il lavoro e scritto i dettagli che contano:
-nei cinque passi già pronti c'era anche il C giusto per QMK. Senza quei dettagli li inventa, e chi scrive li copia. Un
-ordine dovrebbe quindi dire che cosa si vuole ottenere, e lasciare le funzioni di una libreria a chi può controllarle.
+**Era il compito o chi guidava?** Il giro di controllo risponde: con lo stesso testo, gli stessi strumenti e lo stesso
+Sonnet, Claude ha finito in meno di 7 minuti, senza correzioni. Ha diviso il lavoro quasi come Inkling (prima il C, poi
+lo script, poi la pagina) e anche lui ha dettato il C riga per riga, senza cercarlo da nessuna parte. La differenza è
+che lo ricordava giusto: `state->count`, e nessun contatore in più.
 
-Il limite: è un giro solo per tipo, e Claude non ha mai fatto la prova più difficile, cioè dividere da solo lo stesso
-compito. Non sappiamo quindi se se la sarebbe cavata meglio.
+**Cosa ne ricaviamo.** Dividere il lavoro non è il punto debole di Inkling: lo sono i dettagli di una libreria che non
+ha davanti, perché li inventa con la stessa sicurezza con cui scrive quelli giusti, e chi esegue li copia. Inkling può
+guidare quando quei dettagli sono scritti nel compito, come nei cinque passi già pronti, che contenevano il C per QMK.
+Altrimenti conviene che guidi Claude, o che qualcuno dia a Inkling il file della libreria da leggere: questa seconda
+strada non l'abbiamo ancora provata.
+
+Il limite: è un giro solo per tipo. Dice che cosa può succedere, non quante volte succede.
 
 ## Prova tu
 
