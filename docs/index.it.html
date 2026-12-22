@@ -3230,6 +3230,37 @@ svg text.t-bold{font-weight:700}
 </section>
 
 
+<!-- 17b-v090.html -->
+<section class="chapter" id="v090" data-title="17. La 0.9.0: dire a chi guida perché ci si è fermati">
+  <h2><span class="num">17</span> La 0.9.0: dire a chi guida perché ci si è fermati</h2>
+  <p class="lead">La 0.9.0 non cambia il motore: stessi pesi, stessi kernel, stesso testo generato, e quindi nessuna misura di velocità nuova. Cambia quello che Inkwell dice ai programmi che lo guidano, Claude Code e pi, e il modo in cui controlliamo che lavorino bene.</p>
+
+  <div class="idea">
+    <h4>L'idea</h4>
+    <p>Un navigatore che dice solo "percorso interrotto" non aiuta. Se dice dove, da quanto tempo e qual era l'ultima strada giusta, si riparte dal punto giusto.</p>
+  </div>
+
+  <h3>Il contesto di un loop in ogni risposta</h3>
+  <p>Quando il loop guard ferma la generazione, la risposta porta <code>inkwell_loop</code>: quale parte si è ripetuta, il testo ripetuto, quante volte, il token di inizio e quello di fine, gli ultimi 200 caratteri prima del loop, i token e le impostazioni. Senza loop il testo ripetuto vale <code>null</code>. Le soglie non cambiano: nella prova sul PC 19 risposte su 19 hanno dato lo stesso testo del codice precedente.</p>
+
+  <h3>Un compito fisso contro le regressioni</h3>
+  <p>Lo stesso lavoro in cinque passi, dal codice C di un firmware fino alla CI verde, dato a Claude Code con la skill <code>inkwell</code>, a Claude Code con Inkling come modello e a pi con Inkpen. Ogni riga è un giro solo.</p>
+  <div class="misure">
+    <div class="bars" data-unit="minuti per i 5 passi, modalità veloce, memoria a 8 bit" data-max="30.2">
+      <div class="bar" data-value="12.2" style="--v:0.404"><span class="label">Claude + skill (0.8.2)</span><span class="val">12 min 10 s</span></div>
+      <div class="bar" data-value="15.5" style="--v:0.514"><span class="label">Claude Code con Inkling (0.8.2)</span><span class="val">15 min 32 s</span></div>
+      <div class="bar alt" data-value="30.2" style="--v:1"><span class="label">pi + Inkpen del 9/12 (0.8.2)</span><span class="val">3/5, fermato a 30 min</span></div>
+      <div class="bar hi" data-value="14.5" style="--v:0.480"><span class="label">pi + Inkpen 0.7.0 (0.9.0)</span><span class="val">14 min 29 s</span></div>
+    </div>
+    <p>Nel giro fallito pi ha riletto per 24 minuti gli stessi pezzi di un file. Inkpen 0.7.0 conta le letture che non mostrano niente di nuovo: avviso alla 15ª, blocco alla 25ª. Rigiocata sulle sessioni registrate ferma i tre cicli veri e avvisa una sola delle 59 sessioni riuscite; dal vivo non è ancora scattata.</p>
+  </div>
+
+  <details class="domanda"><summary><b>Domanda 17.1</b> Perché il loop guard di Inkwell non ha fermato le riletture?</summary><p>Perché ogni risposta era diversa: cambiava l'intervallo di righe da leggere. Il loop guard guarda il testo che il modello scrive dentro una risposta; le riletture sono un ciclo tra una risposta e l'altra, e quello lo vede solo chi guida, cioè Inkpen.</p></details>
+  <details class="domanda"><summary><b>Domanda 17.2</b> Perché non c'è un server MCP dentro Inkwell?</summary><p>La skill per Claude Code fa già lo stesso lavoro, e un server MCP avrebbe cambiato il modo di chiamare Inkling, non chi scrive il codice. La skill è diventata un plugin installabile dal marketplace <code>fullo-plugins</code>.</p></details>
+  <p class="fonte">Approfondimenti: <a href="https://github.com/fullo/inkwell/blob/main/docs/storia.md#la-090-parlare-con-chi-guida-inkwell">storia: la 0.9.0</a> · <a href="https://github.com/fullo/inkwell/blob/main/tests/regress-codegen/results/2026-12-21.md">risultati del test</a> · <a href="https://github.com/fullo/inkwell/blob/main/tests/regress-codegen/reread-sim/README.md">simulazione delle riletture</a> · <a href="https://github.com/fullo/inkwell/pull/128">inkwell_loop</a></p>
+</section>
+
+
 <!-- 18-glossario.html -->
 <section class="chapter" id="glossario" data-title="Glossario">
   <h2>Glossario</h2>

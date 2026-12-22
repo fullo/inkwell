@@ -3224,6 +3224,37 @@ svg text.t-bold{font-weight:700}
 </section>
 
 
+<!-- 17b-v090.html -->
+<section class="chapter" id="v090" data-title="17. v0.9.0: telling whoever drives why it stopped">
+  <h2><span class="num">17</span> v0.9.0: telling whoever drives why it stopped</h2>
+  <p class="lead">0.9.0 does not change the engine: same weights, same kernels, same generated text, so no new speed measurements. What changes is what Inkwell tells the programs that drive it, Claude Code and pi, and how we check that they work well.</p>
+
+  <div class="idea">
+    <h4>The idea</h4>
+    <p>A satnav that only says "route interrupted" does not help. If it says where, for how long and which was the last right road, you start again from the right point.</p>
+  </div>
+
+  <h3>The context of a loop in every response</h3>
+  <p>When the loop guard stops the generation, the response carries <code>inkwell_loop</code>: which part repeated, the repeated text, how many times, the token where it started and the one where it stopped, the last 200 characters before the loop, the tokens and the settings. Without a loop the repeated text is <code>null</code>. The thresholds do not change: in the test on the PC 19 responses of 19 gave the same text as the previous code.</p>
+
+  <h3>A fixed task against regressions</h3>
+  <p>The same five-step job, from the C code of a firmware to a green CI, given to Claude Code with the <code>inkwell</code> skill, to Claude Code with Inkling as its model and to pi with Inkpen. Each row is a single run.</p>
+  <div class="misure">
+    <div class="bars" data-unit="minutes for the 5 steps, fast mode, 8-bit memory" data-max="30.2">
+      <div class="bar" data-value="12.2" style="--v:0.404"><span class="label">Claude + skill (0.8.2)</span><span class="val">12 min 10 s</span></div>
+      <div class="bar" data-value="15.5" style="--v:0.514"><span class="label">Claude Code with Inkling (0.8.2)</span><span class="val">15 min 32 s</span></div>
+      <div class="bar alt" data-value="30.2" style="--v:1"><span class="label">pi + Inkpen of 9/12 (0.8.2)</span><span class="val">3/5, stopped at 30 min</span></div>
+      <div class="bar hi" data-value="14.5" style="--v:0.480"><span class="label">pi + Inkpen 0.7.0 (0.9.0)</span><span class="val">14 min 29 s</span></div>
+    </div>
+    <p>In the failed run pi read the same pieces of one file for 24 minutes. Inkpen 0.7.0 counts the reads that show nothing new: a warning at the 15th, a block at the 25th. Replayed on the recorded sessions it stops the three real cycles and warns only one of the 59 successful sessions; live, it has not fired yet.</p>
+  </div>
+
+  <details class="domanda"><summary><b>Question 17.1</b> Why did Inkwell's loop guard not stop the rereads?</summary><p>Because every response was different: the range of lines to read changed. The loop guard looks at the text the model writes inside one response; the rereads are a cycle between one response and the next, and only whoever drives, that is Inkpen, sees it.</p></details>
+  <details class="domanda"><summary><b>Question 17.2</b> Why is there no MCP server inside Inkwell?</summary><p>The Claude Code skill already does the same job, and an MCP server would have changed how Inkling is called, not who writes the code. The skill became a plugin, installable from the <code>fullo-plugins</code> marketplace.</p></details>
+  <p class="fonte">More: <a href="https://github.com/fullo/inkwell/blob/main/docs/history.md#090-talking-to-whoever-drives-inkwell">history: 0.9.0</a> · <a href="https://github.com/fullo/inkwell/blob/main/tests/regress-codegen/results/2026-12-21.md">test results</a> · <a href="https://github.com/fullo/inkwell/blob/main/tests/regress-codegen/reread-sim/README.md">reread simulation</a> · <a href="https://github.com/fullo/inkwell/pull/128">inkwell_loop</a></p>
+</section>
+
+
 <!-- 18-glossario.html -->
 <section class="chapter" id="glossario" data-title="Glossary">
   <h2>Glossary</h2>

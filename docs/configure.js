@@ -4,6 +4,7 @@
 // (docs/measurements/2026-12-21_v0.8.1-readme); the others with 0.8 or earlier, where 0.8.1 runs the same code.
 // 0.8.2 keeps the defaults of `serve` and measures the same speed within 0.3% in prompt reading at 32K
 // (docs/measurements/2026-12-21_splitk); INKWELL_LOAN=1 is an option this page does not suggest.
+// 0.9.0 does not change the engine (same kernels, weights and defaults), so every number here holds for it.
 // When a measurement changes, change it here and in the linked file together.
 (function () {
   "use strict";

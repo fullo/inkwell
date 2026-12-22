@@ -14,6 +14,17 @@ Linux, Windows and macOS, no GPU); the numerical checks need a GPU and a model a
 | numerical | the GPU against the CPU reference of `model.rs`, token by token (KL of the two distributions, top token) | by hand, GPU | `inkwell gpu-check MODEL TOKENS N`, `inkwell pcheck MODEL TOKENS N`; macOS: `inkwell metal-test --model F` |
 | quality | perplexity, needle in a haystack, against a saved reference | by hand, GPU | `inkwell ppl`, `inkwell niah` (`bench/`) |
 | speed | prompt reading and generation per release | by hand, GPU | `bench/bench.sh`, `bench/bench.ps1`; results in `docs/measurements/` |
+| agent work | the same five-step coding task (C firmware and a web page, up to a green CI) for Claude Code with the `inkwell` skill, Claude Code with Inkling as its model, and pi with Inkpen | by hand, GPU | `tests/regress-codegen/`; results in `tests/regress-codegen/results/` |
+| agent rules (replay) | when Inkpen's checks on repeated reads would warn or block, replayed on recorded pi sessions, without a model | by hand, no GPU | `tests/regress-codegen/reread-sim/` |
+
+## Agent work: the fixed coding task
+`tests/regress-codegen` checks whether a new version of Inkwell, of Inkpen or of the way they are driven writes code
+worse than before. The task, the starting commit and the five briefs are always the same (see its README); every run
+records the steps done, the time, the requests, the tokens, the stops of the loop guard and the repaired tool calls in
+a `metrics.json`. A run is one try, not a success rate: on 2026-12-21 the same pi + Inkpen setup failed once (3 of 5,
+a cycle of rereads) and succeeded on the repeat (5 of 5)
+([results](../tests/regress-codegen/results/2026-12-21.md)). Since 0.9.0 the pi setup takes the latest Inkpen `main`
+unless `RG_INKPEN_REF` names another commit, and writes both versions into `metrics.json`.
 
 ## Rule for kernel changes
 Every change to a GPU kernel, or to the host code that prepares its inputs, comes with a numerical correctness test,

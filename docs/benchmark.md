@@ -71,6 +71,9 @@ number.
   that is generated, because each text copies a different number of experts from RAM: at 24K 65.1 → 61.2 (131 → 389
   experts copied), at 49K 57.2 → 57.2 (400 → 396); one decode step costs the same (15.34 → 15.32 ms) and prompt
   reading costs 0.3-0.5% ([data](measurements/2026-12-21_release-0.8.2/results.md)).
+- **0.9.0** does not change the engine (same weights, kernels and defaults; the generated text is the same,
+  [PR 128](https://github.com/fullo/inkwell/pull/128)) and has no speed measurements of its own: for 0.9.0 the numbers
+  of 0.8.2 hold and, where stated, those of 0.8.1.
 - Not measured: 0.8 with the precise file at 128K. Versions 0.7.1-0.7.3 changed only the Mac engine and were not
   measured on CUDA. Versions before 0.6 were measured on an older copy of the text (with absolute file paths in it),
   so they are not comparable and are not drawn; they are in the [history](history.md#timeline).
