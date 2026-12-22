@@ -1,0 +1,135 @@
+{
+ "config": "c6",
+ "branch": "regress/c6-20261222",
+ "inkwell": {
+  "bin": "F:/Claude-Data/F--GitHub-Inference/release-v0.9.0-20261222-013420/x/inkwell-v0.9.0-x86_64-pc-windows-msvc/inkwell.exe",
+  "sha256": "cfe2063e2c22a3082d49f0f4c6146991766495c786e55454f0200b7def506b02"
+ },
+ "start": "2026-12-22T01:16:35Z",
+ "end": "2026-12-22T01:46:36Z",
+ "total_s": 1801,
+ "pieces_ok": 0,
+ "pieces_of": 5,
+ "pieces": {
+  "a": false,
+  "b": false,
+  "c": false,
+  "d": false,
+  "e": false
+ },
+ "ci": {
+  "run": 50945994285,
+  "status": "completed",
+  "conclusion": "failure",
+  "url": "https://github.com/fullo/annepro2-configurator/actions/runs/50945994285",
+  "jobs": [
+   "qmk-baseline:success",
+   "e2e:success",
+   "unit:success",
+   "export:success",
+   "qmk:failure"
+  ]
+ },
+ "inkwell_tokens": {
+  "requests": 46,
+  "read": 2211153,
+  "cached": 2122538,
+  "generated": 50492
+ },
+ "inkwell_stop_reason": {
+  "tool_calls": 46
+ },
+ "stops_loop": 0,
+ "stops_length": 0,
+ "unreadable_tool_calls": 0,
+ "repaired_tool_calls": 21,
+ "interventions": 0,
+ "intervention_notes": [],
+ "timed_out": true,
+ "steps": {
+  "all": {
+   "start": "2026-12-22T01:16:43Z",
+   "end": "2026-12-22T01:46:36Z",
+   "exit": 124,
+   "delivered": false,
+   "turns": null,
+   "result": ""
+  }
+ },
+ "sonnet": {
+  "calls": 5,
+  "failed_calls": 0,
+  "seconds": 78,
+  "turns": 35,
+  "input": 36,
+  "cache_read": 146330,
+  "cache_write": 33830,
+  "output": 12497,
+  "cost_usd": 0.275,
+  "models": [
+   "claude-sonnet-5-5"
+  ],
+  "per_call": [
+   {
+    "step": "all",
+    "s": 21,
+    "brief_chars": 4371,
+    "output": 3584,
+    "cost_usd": 0.07692779999999999,
+    "changed": [
+     "src/keymap-parse.mjs",
+     "src/keymap-write.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 10,
+    "brief_chars": 1925,
+    "output": 1433,
+    "cost_usd": 0.0328567,
+    "changed": [
+     "scripts/export.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 28,
+    "brief_chars": 4786,
+    "output": 5036,
+    "cost_usd": 0.1053278,
+    "changed": [
+     "index.html",
+     "src/style.css",
+     "src/ui.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 7,
+    "brief_chars": 1878,
+    "output": 813,
+    "cost_usd": 0.023140099999999997,
+    "changed": [
+     "src/keymap-write.mjs"
+    ]
+   },
+   {
+    "step": "all",
+    "s": 12,
+    "brief_chars": 2369,
+    "output": 1631,
+    "cost_usd": 0.0367426,
+    "changed": [
+     "src/keymap-write.mjs"
+    ]
+   }
+  ]
+ },
+ "coordinator_edits": [],
+ "final_tests": {
+  "tap_dance_failed": [],
+  "npm_test": true,
+  "e2e": true,
+  "tests_changed": ""
+ }
+}
