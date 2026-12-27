@@ -549,9 +549,9 @@ fn main() -> Result<()> {
             println!("qwen4 kernels: {} bytes of PTX in {:.2?}", ptx.to_src().len(), t0.elapsed());
             Ok(())
         }
-        #[cfg(not(target_os = "macos"))]
         Some("qwen4-gpu") => {
-            // qwen4-gpu <first part.gguf> <comma-separated token ids> <n_gen>: the CUDA path of Qwen4, greedy.
+            // qwen4-gpu <first part.gguf> <comma-separated token ids> <n_gen>: the GPU path of Qwen4 (CUDA, or Metal
+            // on macOS), greedy.
             // INKWELL_Q4_CHECK=N also runs the CPU reference on the first N prompt tokens and prints, per position,
             // the KL divergence of the GPU logits from the CPU ones, whether the top token is the same and the
             // largest logit difference. INKWELL_DUMP_LOGITS=FILE writes the prompt logits as qwen4-ref does.
@@ -563,6 +563,17 @@ fn main() -> Result<()> {
             let t0 = std::time::Instant::now();
             let mut eng = qwen4::gpu::Engine::new(&m, ctx)?;
             eprintln!("loaded in {:.2?}", t0.elapsed());
+            #[cfg(target_os = "macos")]
+            let mem = |eng: &qwen4::gpu::Engine| {
+                eprintln!(
+                    "metal memory: {:.2} GiB mapped weights + {:.2} GiB own buffers; Metal reports {:.2} GiB allocated",
+                    eng.mapped_bytes as f64 / 1073741824.0,
+                    eng.own_bytes as f64 / 1073741824.0,
+                    eng.gpu_allocated() as f64 / 1073741824.0
+                )
+            };
+            #[cfg(target_os = "macos")]
+            mem(&eng);
             let check: usize = std::env::var("INKWELL_Q4_CHECK").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
             let mut cpu = (check > 0).then(|| m.new_state());
             let mut dump = match std::env::var("INKWELL_DUMP_LOGITS") {
@@ -570,9 +581,20 @@ fn main() -> Result<()> {
                 Err(_) => None,
             };
             let (mut kl_sum, mut same, mut worst) = (0f64, 0usize, 0f32);
+            // INKWELL_NLL_FROM=P: the mean negative log-likelihood of the prompt's own next tokens from position P on
+            let nll_from: Option<usize> = std::env::var("INKWELL_NLL_FROM").ok().map(|s| s.parse()).transpose()?;
+            let (mut nll_sum, mut nll_n) = (0f64, 0usize);
             let mut logits = Vec::new();
             let t0 = std::time::Instant::now();
             for (i, &t) in toks.iter().enumerate() {
+                if let (Some(from), true) = (nll_from, i > 0) {
+                    if i - 1 >= from {
+                        let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+                        let z = logits.iter().map(|&v: &f32| (v as f64 - mx).exp()).sum::<f64>().ln() + mx;
+                        nll_sum += z - logits[t as usize] as f64;
+                        nll_n += 1;
+                    }
+                }
                 logits = eng.forward(t)?;
                 if let Some(w) = dump.as_mut() {
                     use std::io::Write;
@@ -601,6 +623,9 @@ fn main() -> Result<()> {
                 w.flush()?;
             }
             let dt = t0.elapsed();
+            if nll_n > 0 {
+                println!("nll: {nll_n} predictions from position {}, mean NLL {:.4}, perplexity {:.3}", nll_from.unwrap(), nll_sum / nll_n as f64, (nll_sum / nll_n as f64).exp());
+            }
             if check > 0 {
                 let n = check.min(toks.len());
                 println!("check: {n} positions, mean KLD {:.6}, same top {same}/{n}, max |dlogit| {worst:.4}", kl_sum / n as f64);
@@ -619,7 +644,15 @@ fn main() -> Result<()> {
                 let dt = t0.elapsed();
                 eprintln!("generation {} tok in {:.2?} ({:.1} tok/s)", n_gen - 1, dt, (n_gen - 1) as f64 / dt.as_secs_f64());
             }
+            #[cfg(target_os = "macos")]
+            {
+                mem(&eng);
+                eprintln!("kernels per token: {}", eng.kernels.get());
+            }
             println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            if let Ok(tk) = tokenizer::Tokenizer::load(files.meta()) {
+                println!("text: {}", serde_json::to_string(&tk.decode(&out))?);
+            }
             Ok(())
         }
         Some("qwen4-ref") => {

@@ -1,6 +1,6 @@
 ---
 name: inkwell
-description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti. Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
+description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti; anche per far girare Qwen4-35B-A3B (sperimentale, `scripts/qwen4.py`, risposta in JSON). Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
 ---
 
 # Inkwell: guida per il coordinatore
@@ -145,6 +145,39 @@ e scrivi solo il risultato."
 - `GET /v1/inkwell/sessions` elenca le sessioni; `POST /v1/inkwell/sessions/{nome}/suspend` salva subito (prima di
   chiudere); `POST …/pin` `{"pinned": true}` le protegge dallo sfratto; `DELETE` le cancella.
 - `--sessions-keep` (default 3) quante sessioni recenti restano su disco.
+
+## Qwen4-35B-A3B (sperimentale, Mac con Metal o PC con CUDA)
+
+Inkwell ha un secondo modello, Qwen4-35B-A3B (GGUF `qwen4exp`, file Unsloth `UD-IQ3_XXS` in due parti da 17,2 e
+11,5 GB in `models/qwen4/`). **Non passa ancora dal server**: niente `serve`, sessioni, cache di prefisso né loop guard.
+Ogni richiesta è un processo; i pesi sono il file mappato, quindi dalla seconda volta il caricamento dura circa un
+secondo. Decodifica greedy, un token alla volta (anche il prompt: ~2-10 token/s in lettura, ~50 token/s in scrittura
+su un M5 Pro). Una richiesta alla volta: il modello occupa 16 GiB dei 17,76 che macOS dà alla GPU su 24 GB.
+
+```bash
+# dalla cartella di Inkwell; stampa un solo oggetto JSON su stdout
+python3 SKILL_DIR/scripts/qwen4.py --chat --effort off --prompt "Spiega in due righe cos'è un MoE" --n 200
+python3 SKILL_DIR/scripts/qwen4.py --prompt "The capital of France is" --n 16
+python3 SKILL_DIR/scripts/qwen4.py --ids 760,6511,314,9338,369 --check 5      # GPU contro il riferimento CPU
+python3 SKILL_DIR/scripts/qwen4.py --prompt-file testo.txt --nll-from 0 --n 1  # perplessità di un testo
+python3 SKILL_DIR/scripts/qwen4.py --prompt "..." --lora adapter_model.safetensors
+```
+
+| Campo JSON | Significato |
+|---|---|
+| `ok`, `error` | esito; con `ok: false` c'è anche `log` (coda del log del motore). Codice d'uscita 1 |
+| `text`, `ids` | la continuazione generata (testo e token) |
+| `prompt_tokens`, `prompt_s`, `gen_tok_s` | lunghezza del prompt, tempo di lettura, velocità di scrittura |
+| `check` | con `--check N`: `mean_kld`, `same_top1` su `positions`, `max_dlogit`. Un KLD medio sotto ~0,001 è normale; vicino a 1 è un errore del motore |
+| `nll` | con `--nll-from P`: NLL media e perplessità delle previsioni del testo stesso dalla posizione P |
+| `memory` | pesi mappati, buffer propri e memoria che Metal dà per allocata |
+
+- `--chat` applica il template di Qwen4 (solo testo). `--effort off` chiude subito `<think>`: risposta senza ragionamento.
+  Con `low`/`high` il modello ragiona prima e servono più token (`--n`).
+- Il contesto di default è il prompt più `--n` più 16, almeno 4096 (`INKWELL_CTX` per alzarlo). Oltre 2052 token
+  l'attenzione QSA sceglie i blocchi; `--dense` li prende tutti (per misurare).
+- La LoRA si applica alle uscite dell'attenzione (`self_attn.o_proj`, `linear_attn.out_proj`, 4096→2048), come in Inkling.
+- Per i comandi diretti (`inkwell qwen4-gpu`, `qwen4-ref`) e i numeri misurati: `docs/measurements/2026-12-27_qwen4-metal/`.
 
 ## Altre fonti
 

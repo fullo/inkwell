@@ -21,6 +21,9 @@ use std::path::Path;
 #[cfg(not(target_os = "macos"))]
 #[path = "qwen4_gpu.rs"]
 pub mod gpu;
+#[cfg(target_os = "macos")]
+#[path = "metal/qwen4.rs"]
+pub mod gpu;
 
 /// The weights of one model split over several GGUF files (`-00001-of-0000N.gguf`).
 pub struct Files {
@@ -155,6 +158,9 @@ struct Layer {
 
 pub struct Model {
     pub cfg: Config,
+    /// the GGUF parts the weights are slices of (the GPU paths map them)
+    #[allow(dead_code)]
+    files: Vec<&'static Gguf>,
     tok_embd: W,
     ple_table: Option<W>,
     layers: Vec<Layer>,
@@ -452,6 +458,7 @@ impl Model {
             });
         }
         Ok(Self {
+            files: f.parts.clone(),
             ple_table: f.find("per_layer_token_embd.weight"),
             layers,
             head_norm: f.v32("output_hc_norm.weight")?,

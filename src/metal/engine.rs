@@ -1717,6 +1717,6 @@ fn type_code(t: GgmlType) -> i32 {
         GgmlType::Q2_0 => 13,
         GgmlType::IQ1_S => 14,
         GgmlType::IQ4_XS => 15,
-        GgmlType::Other(_) => -1,
+        GgmlType::IQ3_S | GgmlType::Other(_) => -1,
     }
 }

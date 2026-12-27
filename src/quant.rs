@@ -339,6 +339,29 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                 }
             }
         }
+        GgmlType::IQ3_S => {
+            // llama.cpp dequantize_row_iq3_s: f16 d, 64 low index bytes, 8 high-bit bytes, 32 sign bytes,
+            // 4 bytes of 4-bit scales (one per 32 values)
+            for (b, yb) in src.chunks_exact(110).zip(y.chunks_exact_mut(256)) {
+                let d = hf(b, 0);
+                let (qs, qh, signs, scales) = (&b[2..66], &b[66..74], &b[74..106], &b[106..110]);
+                for ib in 0..8 {
+                    let db = d * (1 + 2 * ((scales[ib / 2] >> (4 * (ib % 2))) & 0xf) as i32) as f32;
+                    for l in 0..4 {
+                        let h = qh[ib] as usize;
+                        let g1 = IQ3S_GRID[qs[8 * ib + 2 * l] as usize | ((h << (8 - 2 * l)) & 256)].to_le_bytes();
+                        let g2 = IQ3S_GRID[qs[8 * ib + 2 * l + 1] as usize | ((h << (7 - 2 * l)) & 256)].to_le_bytes();
+                        let sg = signs[4 * ib + l];
+                        for j in 0..4 {
+                            let s1 = if sg & KMASK_IQ2XS[j] != 0 { -1.0 } else { 1.0 };
+                            let s2 = if sg & KMASK_IQ2XS[j + 4] != 0 { -1.0 } else { 1.0 };
+                            yb[ib * 32 + l * 8 + j] = db * g1[j] as f32 * s1;
+                            yb[ib * 32 + l * 8 + j + 4] = db * g2[j] as f32 * s2;
+                        }
+                    }
+                }
+            }
+        }
         GgmlType::Other(t) => panic!("unsupported ggml type {t}"),
     }
 }
@@ -393,6 +416,22 @@ mod tests {
                 let tol = 1e-6 * b.abs().max(1e-6);
                 assert!((a - b).abs() <= tol, "{name} value {i}: {a} here, {b} in gguf-py");
             }
+        }
+    }
+
+    /// IQ3_S (the expert down matrices of Unsloth's Qwen4 UD-IQ3_XXS): 4 random blocks with fixed scales, the values
+    /// from llama.cpp's own dequantize_row_iq3_s (ggml-quants.c and the iq3s_grid of ggml-common.h compiled as C).
+    #[test]
+    fn dequant_iq3_s_matches_llama_cpp() {
+        let g: serde_json::Value = serde_json::from_str(include_str!("testdata/dequant_iq3s_golden.json")).unwrap();
+        let hex = g["bytes"].as_str().unwrap();
+        let src: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let want: Vec<f32> = g["values"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        assert_eq!(row_bytes(GgmlType::IQ3_S, want.len()), src.len());
+        let mut y = vec![0f32; want.len()];
+        dequant(GgmlType::IQ3_S, &src, &mut y);
+        for (i, (a, b)) in y.iter().zip(&want).enumerate() {
+            assert_eq!(a, b, "IQ3_S value {i}");
         }
     }
 
