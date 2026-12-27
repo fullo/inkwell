@@ -244,9 +244,10 @@ pub struct Engine<'m> {
     pub own_bytes: usize,
     /// kernels queued for the last token
     pub kernels: std::cell::Cell<usize>,
-    /// the LoRA of `--lora` on the attention outputs (lora.rs): per layer A and B in the arena, the rank, and the
-    /// on/off number the kernel reads (1.0 when the command turns it on)
+    /// the LoRA of the model (qwen4_lora.rs, INKWELL_Q4_LORA), in the arena: per layer the mixer output (A, B) and
+    /// the FFN (A shared, A experts, B); the rank, and the on/off number the kernels read (1.0: on)
     lora_w: Vec<Option<(u64, u64)>>,
+    lora_ffn: Vec<Option<(u64, u64, u64)>>,
     lora_rank: usize,
     lora_on_d: u64,
 }
@@ -433,12 +434,17 @@ impl<'m> Engine<'m> {
             pn: f4(hd)?,
             logits: f4(c.n_vocab)?,
         };
-        let lora_on_d = arena.up_f32(&[if crate::lora::default_on() { 1.0 } else { 0.0 }])?;
-        let (mut lora_w, mut lora_rank) = (vec![None; c.n_layer], 0);
-        if let Some(lo) = crate::lora::get() {
+        let lora_on_d = arena.up_f32(&[if m.lora.is_some() && m.lora_on { 1.0 } else { 0.0 }])?;
+        let (mut lora_w, mut lora_ffn, mut lora_rank) = (vec![None; c.n_layer], vec![None; c.n_layer], 0);
+        if let Some(lo) = &m.lora {
             lora_rank = lo.rank;
             for (&il, l) in &lo.layers {
-                lora_w[il] = Some((arena.up_f32(&l.a)?, arena.up_f32(&l.b)?));
+                if let Some((a, bm)) = &l.mix {
+                    lora_w[il] = Some((arena.up_f32(a)?, arena.up_f32(bm)?));
+                }
+                if let Some((a_sh, a_ex, bm)) = &l.ffn {
+                    lora_ffn[il] = Some((arena.up_f32(a_sh)?, arena.up_f32(a_ex)?, arena.up_f32(bm)?));
+                }
             }
         }
         let own_bytes = arena.bytes.get();
@@ -468,6 +474,7 @@ impl<'m> Engine<'m> {
             own_bytes,
             kernels: std::cell::Cell::new(0),
             lora_w,
+            lora_ffn,
             lora_rank,
             lora_on_d,
         })
@@ -610,7 +617,7 @@ impl<'m> Engine<'m> {
         )
     }
 
-    /// Turn the LoRA on or off (no effect without `--lora`).
+    /// Turn the LoRA on or off (no effect without one).
     #[allow(dead_code)]
     pub fn set_lora(&self, on: bool) -> Result<()> {
         self.sync()?;
@@ -762,7 +769,7 @@ impl<'m> Engine<'m> {
         }
     }
 
-    fn moe(&self, l: &LG) -> Result<()> {
+    fn moe(&self, il: usize, l: &LG) -> Result<()> {
         let c = &self.m.cfg;
         let b = &self.b;
         let (d, k) = (c.n_embd, c.n_expert_used);
@@ -779,7 +786,32 @@ impl<'m> Engine<'m> {
         self.launch_n("q4_swiglu", fs, &[A::P(b.shg), A::P(b.shu), A::P(b.shh), A::I(fs as i32)])?;
         self.mv(&l.down_shexp, b.shh, b.shy)?;
         self.mv(&l.shexp_gate, b.x, b.sg)?;
-        self.launch_n("q4_moe_out", d, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])
+        self.launch_n("q4_moe_out", d, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])?;
+        if let Some((a_sh, a_ex, bm)) = self.lora_ffn[il] {
+            self.launch(
+                "q4_lora_moe",
+                (1, 1),
+                256,
+                0,
+                &[
+                    A::P(b.eh),
+                    A::P(b.ids),
+                    A::P(b.wts),
+                    A::P(a_ex),
+                    A::P(b.shh),
+                    A::P(b.sg),
+                    A::P(a_sh),
+                    A::P(bm),
+                    A::P(b.y),
+                    A::P(self.lora_on_d),
+                    A::I(k as i32),
+                    A::I(ff as i32),
+                    A::I(self.lora_rank as i32),
+                    A::I(d as i32),
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     /// One token in, the logits of the next one out (as Model::forward).
@@ -814,7 +846,7 @@ impl<'m> Engine<'m> {
             self.mixer(il, &l.mx)?;
             self.hc_combine(n_lo)?;
             let n_lo = self.hc_mix(&l.hcf, true)?;
-            self.moe(l)?;
+            self.moe(il, l)?;
             self.hc_combine(n_lo)?;
         }
         self.hc_mix(&self.head, false)?;

@@ -7,7 +7,7 @@ request (the weights are a memory-mapped file, so a second run starts in about a
     python3 qwen4.py --chat --effort off --prompt "Explain QSA in two lines" [--system TEXT] [--n 256]
     python3 qwen4.py --ids 760,6511,314,9338,369 --check 5          # GPU against the CPU reference, per position
     python3 qwen4.py --prompt-file text.txt --nll-from 0 --n 1       # perplexity of a text
-    python3 qwen4.py --prompt "..." --lora adapter_model.safetensors # LoRA on the attention outputs
+    python3 qwen4.py --prompt "..." --lora adapter_model.safetensors # a Qwen4 LoRA (qwen4_lora.rs), on
 
 - --chat wraps the prompt in Qwen4's chat template (text only, as src/tokenizer.rs qwen4_chat_prompt): system line
   "Reasoning effort is set to EFFORT.", the optional --system message, the user message, then the assistant turn
@@ -89,9 +89,9 @@ def main():
         env["INKWELL_NLL_FROM"] = str(a.nll_from)
     if a.dense:
         env["INKWELL_QSA_DENSE"] = "1"
-    cmd = [exe, "qwen4-gpu", a.model, ids, str(max(a.n, 1))]
     if a.lora:
-        cmd += ["--lora", a.lora]
+        env["INKWELL_Q4_LORA"] = a.lora
+    cmd = [exe, "qwen4-gpu", a.model, ids, str(max(a.n, 1))]
     r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", env=env)
     out, err = r.stdout, r.stderr
     if r.returncode != 0:

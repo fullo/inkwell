@@ -33,7 +33,7 @@ const FUNCS: &[&str] = &[
     "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
     "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
     "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
-    "q4_ple_conv",
+    "q4_ple_conv", "q4_lora", "q4_lora_moe",
 ];
 
 fn type_code(t: GgmlType) -> Result<i32> {
@@ -154,7 +154,15 @@ enum Mx {
     Full { q: T, k: T, v: T, q_norm: u64, k_norm: u64, o: T, iq: T, ik: T, iq_norm: u64, ik_norm: u64, kc: u64, vc: u64, kraw: u64, pooled: u64 },
 }
 
+/// A layer's LoRA on the device (qwen4_lora.rs): the mixer output (A, B) and the FFN (A shared, A experts, B)
+#[derive(Default)]
+struct LoraG {
+    mix: Option<(u64, u64)>,
+    ffn: Option<(u64, u64, u64)>,
+}
+
 struct LG {
+    lora: LoraG,
     hca: HcG,
     hcf: HcG,
     ple: Option<PleG>,
@@ -228,6 +236,9 @@ pub struct Engine<'m> {
     pub pos: usize,
     toks: Vec<u32>,
     dense: bool,
+    /// device int: the LoRA acts (1) or not (0); its rank
+    lora_on: u64,
+    lora_rank: usize,
     /// bytes of state to clear on reset: (address, bytes)
     state: Vec<(u64, usize)>,
     pub vram_bytes: usize,
@@ -320,6 +331,7 @@ impl<'m> Engine<'m> {
             };
             let dummy = T { ptr: 0, ty: GgmlType::F32, rows: 0, cols: 0, row_bytes: 0, ms: 0 };
             layers.push(LG {
+                lora: LoraG::default(),
                 hca: hcg(&mut mem, &l.hc_attn)?,
                 hcf: hcg(&mut mem, &l.hc_ffn)?,
                 ple,
@@ -382,6 +394,22 @@ impl<'m> Engine<'m> {
             pn: mem.dev(f4(hd))?,
             logits: mem.dev(f4(c.n_vocab))?,
         };
+        // the LoRA, a few MB
+        let lora_on = mem.dev(16)?;
+        let mut lora_rank = 0;
+        if let Some(lo) = &m.lora {
+            lora_rank = lo.rank;
+            for (&il, ll) in &lo.layers {
+                let lg = &mut layers[il];
+                if let Some((a, b)) = &ll.mix {
+                    lg.lora.mix = Some((mem.up_f32(a)?, mem.up_f32(b)?));
+                }
+                if let Some((a_sh, a_ex, b)) = &ll.ffn {
+                    lg.lora.ffn = Some((mem.up_f32(a_sh)?, mem.up_f32(a_ex)?, mem.up_f32(b)?));
+                }
+            }
+            unsafe { result::memcpy_htod_sync(lora_on, &[m.lora_on as i32]) }?;
+        }
         // the experts: VRAM while it lasts (INKWELL_Q4_RESERVE_MB kept free, default 768), then pinned host memory;
         // INKWELL_Q4_VRAM_EXPERT_LAYERS=N puts the experts of the first N layers in VRAM and the rest in RAM
         let reserve = std::env::var("INKWELL_Q4_RESERVE_MB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(768) << 20;
@@ -422,6 +450,8 @@ impl<'m> Engine<'m> {
             pos: 0,
             toks: Vec::new(),
             dense: std::env::var_os("INKWELL_QSA_DENSE").is_some(),
+            lora_on,
+            lora_rank,
             state,
             vram_bytes,
             host_bytes,
@@ -438,6 +468,26 @@ impl<'m> Engine<'m> {
         self.pos = 0;
         self.toks.clear();
         Ok(())
+    }
+
+    /// Switch the LoRA on or off (no effect without one).
+    pub fn set_lora(&self, on: bool) -> Result<()> {
+        self.stream.synchronize()?;
+        unsafe { result::memcpy_htod_sync(self.lora_on, &[on as i32]) }?;
+        Ok(())
+    }
+
+    /// y += B (A x) of a mixer LoRA
+    fn lora_mix(&self, l: &LoraG, x: u64, n_in: usize) -> Result<()> {
+        let Some((a, bm)) = l.mix else { return Ok(()) };
+        let d = self.m.cfg.n_embd;
+        self.launch(
+            "q4_lora",
+            d.div_ceil(256) as u32,
+            256,
+            0,
+            &[A::P(x), A::I(n_in as i32), A::P(a), A::P(bm), A::I(self.lora_rank as i32), A::I(d as i32), A::P(self.b.y), A::P(self.lora_on)],
+        )
     }
 
     fn launch(&self, name: &str, grid: u32, block: u32, smem: u32, args: &[A]) -> Result<()> {
@@ -558,7 +608,7 @@ impl<'m> Engine<'m> {
     }
 
     /// The mixer of a layer: reads b.x, writes b.y. `keep` holds host buffers of async copies until the next sync.
-    fn mixer(&self, mx: &Mx, keep: &mut Vec<Vec<i32>>) -> Result<()> {
+    fn mixer(&self, mx: &Mx, lo: &LoraG, keep: &mut Vec<Vec<i32>>) -> Result<()> {
         let c = &self.m.cfg;
         let b = &self.b;
         let pos = self.pos;
@@ -593,7 +643,8 @@ impl<'m> Engine<'m> {
                         A::F(c.eps),
                     ],
                 )?;
-                self.mv(out, b.o, b.y)
+                self.mv(out, b.o, b.y)?;
+                self.lora_mix(lo, b.o, c.v_heads * c.d_state)
             }
             Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled } => {
                 let (bs, id) = (c.qsa_block, c.idx_dim);
@@ -691,7 +742,8 @@ impl<'m> Engine<'m> {
                         A::F(1.0 / (c.head_dim as f32).sqrt()),
                     ],
                 )?;
-                self.mv(o, b.ao, b.y)
+                self.mv(o, b.ao, b.y)?;
+                self.lora_mix(lo, b.ao, c.n_head * c.head_dim)
             }
         }
     }
@@ -713,7 +765,32 @@ impl<'m> Engine<'m> {
         self.launch("q4_swiglu", fs.div_ceil(256) as u32, 256, 0, &[A::P(b.shg), A::P(b.shu), A::P(b.shh), A::I(fs as i32)])?;
         self.mv(&l.down_shexp, b.shh, b.shy)?;
         self.mv(&l.shexp_gate, b.x, b.sg)?;
-        self.launch("q4_moe_out", d.div_ceil(256) as u32, 256, 0, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])
+        self.launch("q4_moe_out", d.div_ceil(256) as u32, 256, 0, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])?;
+        if let Some((a_sh, a_ex, bm)) = l.lora.ffn {
+            self.launch(
+                "q4_lora_moe",
+                d.div_ceil(256) as u32,
+                256,
+                0,
+                &[
+                    A::P(b.eh),
+                    A::P(b.ids),
+                    A::P(b.wts),
+                    A::I(k as i32),
+                    A::P(a_ex),
+                    A::P(b.shh),
+                    A::P(b.sg),
+                    A::P(a_sh),
+                    A::I(ff as i32),
+                    A::P(bm),
+                    A::I(self.lora_rank as i32),
+                    A::I(d as i32),
+                    A::P(b.y),
+                    A::P(self.lora_on),
+                ],
+            )?;
+        }
+        Ok(())
     }
 
     /// One token in, the logits of the next one out (as Model::forward).
@@ -743,7 +820,7 @@ impl<'m> Engine<'m> {
                 self.ple(p)?;
             }
             let n_lo = self.hc_mix(&l.hca, true)?;
-            self.mixer(&l.mx, &mut keep)?;
+            self.mixer(&l.mx, &l.lora, &mut keep)?;
             self.hc_combine(n_lo)?;
             let n_lo = self.hc_mix(&l.hcf, true)?;
             self.moe(l)?;

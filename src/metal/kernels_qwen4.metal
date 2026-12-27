@@ -490,3 +490,49 @@ kernel void q4_ple_conv(constant Q4PleConvArgs& a [[buffer(0)]], uint ch [[threa
     a.res[ch] += a.gated[ch] + q4_silu(acc);
     a.ring[(long)(a.pos % a.hist) * C + ch] = x;
 }
+
+// LoRA on the FFN down projections of a layer (qwen4_lora.rs, q4_lora_moe of kernels_qwen4.cu):
+// t = sum_e w_e A_{ids[e]} h_e + sigmoid(sg) A_sh h_sh, y += B t. One threadgroup: the r <= 16 dot products, then
+// the n_out outputs. eh: [k][ff] the routed experts' swiglu, Aex: [n_expert][r][ff], shh: [ff]. *on == 0: nothing.
+struct Q4LoraMoeArgs {
+    device const float* eh; device const int* ids; device const float* w; device const float* Aex;
+    device const float* shh; device const float* sg; device const float* Ash; device const float* B;
+    device float* y; device const float* on; int k; int ff; int r; int n_out;
+};
+kernel void q4_lora_moe(constant Q4LoraMoeArgs& a [[buffer(0)]], TG_ARGS) {
+    if (*a.on == 0.0f) return;
+    threadgroup float red[16][32];
+    threadgroup float u[16];
+    float acc[16];
+    for (int j = 0; j < 16; j++) acc[j] = 0.0f;
+    float g = q4_sigm(a.sg[0]);
+    for (int i = tid; i < a.ff; i += nt) {
+        for (int e = 0; e < a.k; e++) {
+            float hw = a.w[e] * a.eh[e * a.ff + i];
+            device const float* ae = a.Aex + (long)a.ids[e] * a.r * a.ff + i;
+            for (int j = 0; j < 16; j++)
+                if (j < a.r) acc[j] += ae[(long)j * a.ff] * hw;
+        }
+        float hs = g * a.shh[i];
+        for (int j = 0; j < 16; j++)
+            if (j < a.r) acc[j] += a.Ash[(long)j * a.ff + i] * hs;
+    }
+    for (int j = 0; j < 16; j++) {
+        if (j < a.r) {
+            float v = simd_sum(acc[j]);
+            if (lane == 0) red[j][sg] = v;
+        }
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    if ((int)tid < a.r) {
+        float s = 0.0f;
+        for (uint q = 0; q < nsg; q++) s += red[tid][q];
+        u[tid] = s;
+    }
+    threadgroup_barrier(mem_flags::mem_threadgroup);
+    for (int o = tid; o < a.n_out; o += nt) {
+        float s = 0.0f;
+        for (int j = 0; j < a.r; j++) s += a.B[(long)o * a.r + j] * u[j];
+        a.y[o] += s;
+    }
+}

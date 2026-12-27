@@ -556,7 +556,12 @@ fn main() -> Result<()> {
             // the KL divergence of the GPU logits from the CPU ones, whether the top token is the same and the
             // largest logit difference. INKWELL_DUMP_LOGITS=FILE writes the prompt logits as qwen4-ref does.
             let files = qwen4::Files::open(&path)?;
-            let m = qwen4::Model::load(&files)?;
+            let mut m = qwen4::Model::load(&files)?;
+            // INKWELL_Q4_LORA=adapter_model.safetensors: the Qwen4 LoRA, on (qwen4_lora.rs)
+            if let Ok(p) = std::env::var("INKWELL_Q4_LORA") {
+                m.set_lora(std::path::Path::new(&p))?;
+            }
+            let m = m;
             let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
             let ctx: usize = std::env::var("INKWELL_CTX").ok().map(|s| s.parse()).transpose()?.unwrap_or((toks.len() + n_gen + 16).max(4096));
@@ -658,7 +663,12 @@ fn main() -> Result<()> {
         Some("qwen4-ref") => {
             // qwen4-ref <first part.gguf> <comma-separated token ids> <n_gen>: CPU reference of Qwen4, greedy
             let files = qwen4::Files::open(&path)?;
-            let m = qwen4::Model::load(&files)?;
+            let mut m = qwen4::Model::load(&files)?;
+            // INKWELL_Q4_LORA=adapter_model.safetensors: the Qwen4 LoRA, on (qwen4_lora.rs)
+            if let Ok(p) = std::env::var("INKWELL_Q4_LORA") {
+                m.set_lora(std::path::Path::new(&p))?;
+            }
+            let m = m;
             let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
             let mut st = m.new_state();
