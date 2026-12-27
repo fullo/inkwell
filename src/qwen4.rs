@@ -18,6 +18,10 @@ use crate::quant;
 use anyhow::{Context, Result, bail};
 use std::path::Path;
 
+#[cfg(not(target_os = "macos"))]
+#[path = "qwen4_gpu.rs"]
+pub mod gpu;
+
 /// The weights of one model split over several GGUF files (`-00001-of-0000N.gguf`).
 pub struct Files {
     pub parts: Vec<&'static Gguf>,
@@ -522,15 +526,16 @@ impl Model {
         }
     }
 
-    fn ple(&self, st: &mut State, p: &Ple, res: &mut [f32], token: u32) {
+    /// The PLE input of `token` after the tokens `prev`: for each n-gram size and hash head, one row of the n-gram
+    /// table (ple_per_gram * (ple_ngram - 1) rows of ple_head_dim, concatenated).
+    fn ple_emb(&self, prev: &[u32], token: u32) -> Vec<f32> {
         let c = &self.cfg;
-        let (d, hc) = (c.n_embd, c.hc);
         let table = self.ple_table.as_ref().expect("PLE layer without per_layer_token_embd");
         // the n-gram context: the token, then its predecessors; an EOS or a missing token cuts the rest
         let mut ctx = vec![token as u64];
         let mut cut = false;
         for s in 1..c.ple_ngram {
-            let t = if cut { None } else { st.toks.len().checked_sub(s).map(|i| st.toks[i]) };
+            let t = if cut { None } else { prev.len().checked_sub(s).map(|i| prev[i]) };
             cut = cut || t.is_none() || t == Some(c.ple_eos);
             ctx.push(if cut { c.ple_eos as u64 } else { t.unwrap() as u64 });
         }
@@ -548,6 +553,13 @@ impl Model {
                 quant::dequant(table.ty, &table.data[o..o + table.row_bytes], &mut emb[h * c.ple_head_dim..(h + 1) * c.ple_head_dim]);
             }
         }
+        emb
+    }
+
+    fn ple(&self, st: &mut State, p: &Ple, res: &mut [f32], token: u32) {
+        let c = &self.cfg;
+        let (d, hc) = (c.n_embd, c.hc);
+        let emb = self.ple_emb(&st.toks, token);
         dbg("ple_embd-0", &emb);
         let key = grouped_norm(&p.key.mv(&emb), d, &p.norm_key, c.eps);
         let value = p.value.mv(&emb);

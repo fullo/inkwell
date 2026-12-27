@@ -1,0 +1,777 @@
+//! CUDA decode path of Qwen4 (GGUF arch `qwen4exp`), one token per forward, checked against the CPU reference in
+//! qwen4.rs (its parent module, whose weights and helpers it reads).
+//!
+//! First version, written for correctness: every step is one kernel of kernels_qwen4.cu or one GEMV of kernels.cu,
+//! launched one after the other on one stream; no CUDA graph, no batched prompt reading (the prompt is read one token
+//! at a time). Weights stay in their GGUF block layout. The experts of as many layers as fit go to VRAM, the others
+//! stay in pinned host memory that the kernels read over PCIe. The PLE n-gram rows are gathered on the CPU from the
+//! memory-mapped table (16 rows of 72 bytes per token) and uploaded.
+
+use super::{Hc, Mixer, Model};
+use crate::gguf::GgmlType;
+use crate::model::W;
+use anyhow::{Context, Result, bail};
+use cudarc::driver::{CudaContext, CudaFunction, CudaStream, LaunchConfig, PushKernelArg, result, sys};
+use std::collections::HashMap;
+use std::sync::Arc;
+
+const KERNELS: &str = include_str!("kernels.cu");
+const KERNELS_QWEN4: &str = include_str!("kernels_qwen4.cu");
+
+/// The NVRTC source of this path: the shared lookup tables, the dequantizers and GEMVs of Inkling, the Qwen4 kernels.
+pub fn source() -> String {
+    format!("{}\n{}\n{}", crate::gpu::tables_cuda(), KERNELS.trim_start_matches('\u{feff}'), KERNELS_QWEN4)
+}
+
+/// Compiles the kernels (no GPU needed: NVRTC only).
+pub fn compile() -> Result<cudarc::nvrtc::Ptx> {
+    cudarc::nvrtc::compile_ptx_with_opts(source(), cudarc::nvrtc::CompileOptions { arch: Some("compute_120"), ..Default::default() })
+        .map_err(|e| anyhow::anyhow!("NVRTC: {e:?}"))
+}
+
+const FUNCS: &[&str] = &[
+    "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
+    "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
+    "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
+    "q4_ple_conv",
+];
+
+fn type_code(t: GgmlType) -> Result<i32> {
+    Ok(match t {
+        GgmlType::F32 => 0,
+        GgmlType::F16 => 1,
+        GgmlType::BF16 => 2,
+        GgmlType::Q8_0 => 3,
+        GgmlType::Q4_K => 4,
+        GgmlType::Q5_K => 5,
+        GgmlType::Q6_K => 6,
+        GgmlType::IQ4_NL => 11,
+        GgmlType::IQ4_XS => 15,
+        t => bail!("Qwen4 GPU path: no kernel for weight type {t:?}"),
+    })
+}
+
+/// A weight on the device: `ptr` (VRAM, or the device address of mapped pinned host memory), bytes between the
+/// matrices of an expert tensor in `ms` (0 for a plain matrix).
+#[derive(Clone, Copy)]
+struct T {
+    ptr: u64,
+    ty: GgmlType,
+    rows: usize,
+    cols: usize,
+    row_bytes: usize,
+    ms: i64,
+}
+
+#[derive(Clone, Copy)]
+enum A {
+    P(u64),
+    I(i32),
+    L(i64),
+    F(f32),
+}
+
+/// Device and pinned host allocations, freed on drop.
+struct Mem {
+    list: Vec<(u64, bool)>,
+    vram: usize,
+    host: usize,
+}
+
+impl Mem {
+    fn dev(&mut self, bytes: usize) -> Result<u64> {
+        let n = bytes.max(16);
+        let p = unsafe { result::malloc_sync(n) }?;
+        self.list.push((p, false));
+        unsafe { result::memset_d8_sync(p, 0, n) }?;
+        self.vram += n;
+        Ok(p)
+    }
+    fn up(&mut self, data: &[u8]) -> Result<u64> {
+        let p = self.dev(data.len())?;
+        unsafe { result::memcpy_htod_sync(p, data) }?;
+        Ok(p)
+    }
+    fn up_f32(&mut self, v: &[f32]) -> Result<u64> {
+        let p = self.dev(v.len() * 4)?;
+        unsafe { result::memcpy_htod_sync(p, v) }?;
+        Ok(p)
+    }
+    /// pinned host memory mapped into the device address space, filled with `data`; returns the device address
+    fn mapped(&mut self, data: &[u8]) -> Result<u64> {
+        let h = unsafe { result::malloc_host(data.len(), 0x02 /* CU_MEMHOSTALLOC_DEVICEMAP */) }? as *mut u8;
+        self.list.push((h as u64, true));
+        unsafe { std::ptr::copy_nonoverlapping(data.as_ptr(), h, data.len()) };
+        let mut d: sys::CUdeviceptr = 0;
+        unsafe { sys::cuMemHostGetDevicePointer_v2(&mut d, h as *mut std::ffi::c_void, 0) }.result()?;
+        self.host += data.len();
+        Ok(d)
+    }
+    fn w(&mut self, w: &W, host: bool) -> Result<T> {
+        type_code(w.ty)?;
+        let ms = w.rows * w.row_bytes;
+        let ptr = if host { self.mapped(w.data)? } else { self.up(w.data)? };
+        Ok(T { ptr, ty: w.ty, rows: w.rows, cols: w.cols, row_bytes: w.row_bytes, ms: if w.data.len() > ms { ms as i64 } else { 0 } })
+    }
+    /// an f32 vector used as a 1-row matrix
+    fn row(&mut self, v: &[f32]) -> Result<T> {
+        Ok(T { ptr: self.up_f32(v)?, ty: GgmlType::F32, rows: 1, cols: v.len(), row_bytes: v.len() * 4, ms: 0 })
+    }
+}
+
+impl Drop for Mem {
+    fn drop(&mut self) {
+        for &(p, host) in &self.list {
+            unsafe {
+                if host {
+                    let _ = sys::cuMemFreeHost(p as *mut std::ffi::c_void);
+                } else {
+                    let _ = sys::cuMemFree_v2(p);
+                }
+            }
+        }
+    }
+}
+
+struct HcG {
+    norm: u64,
+    down: T,
+    up: T,
+}
+
+struct PleG {
+    key: T,
+    value: T,
+    norm_key: u64,
+    norm_query: u64,
+    norm_conv: u64,
+    conv: u64,
+    ring: u64,
+}
+
+enum Mx {
+    Lin { qkvz: T, ba: T, a: u64, dt_bias: u64, conv: u64, norm: u64, out: T, s: u64, hist: u64 },
+    Full { q: T, k: T, v: T, q_norm: u64, k_norm: u64, o: T, iq: T, ik: T, iq_norm: u64, ik_norm: u64, kc: u64, vc: u64, kraw: u64, pooled: u64 },
+}
+
+struct LG {
+    hca: HcG,
+    hcf: HcG,
+    ple: Option<PleG>,
+    mx: Mx,
+    router: T,
+    gate_exps: T,
+    up_exps: T,
+    down_exps: T,
+    shexp_gate: T,
+    gate_shexp: T,
+    up_shexp: T,
+    down_shexp: T,
+}
+
+/// Work buffers (device addresses), sized for the largest use.
+struct Bufs {
+    res: u64,
+    xn: u64,
+    lo: u64,
+    gate: u64,
+    x: u64,
+    y: u64,
+    qkvz: u64,
+    ba: u64,
+    mixed: u64,
+    o: u64,
+    qg: u64,
+    kk: u64,
+    vv: u64,
+    q: u64,
+    ag: u64,
+    ao: u64,
+    qv: u64,
+    score: u64,
+    cells: u64,
+    rl: u64,
+    ids: u64,
+    wts: u64,
+    eg: u64,
+    eu: u64,
+    eh: u64,
+    ed: u64,
+    shg: u64,
+    shu: u64,
+    shh: u64,
+    shy: u64,
+    sg: u64,
+    ple_emb: u64,
+    pk: u64,
+    pv: u64,
+    pq: u64,
+    pg: u64,
+    pgated: u64,
+    pn: u64,
+    logits: u64,
+}
+
+pub struct Engine<'m> {
+    m: &'m Model,
+    /// first, so that it is freed while the context is alive (fields drop in order)
+    mem: Mem,
+    _ctx: Arc<CudaContext>,
+    stream: Arc<CudaStream>,
+    f: HashMap<&'static str, CudaFunction>,
+    layers: Vec<LG>,
+    embd: T,
+    head: HcG,
+    output: T,
+    b: Bufs,
+    max_ctx: usize,
+    pub pos: usize,
+    toks: Vec<u32>,
+    dense: bool,
+    /// bytes of state to clear on reset: (address, bytes)
+    state: Vec<(u64, usize)>,
+    pub vram_bytes: usize,
+    pub host_bytes: usize,
+    pub host_expert_layers: usize,
+}
+
+impl Drop for Engine<'_> {
+    fn drop(&mut self) {
+        let _ = self.stream.synchronize();
+    }
+}
+
+impl<'m> Engine<'m> {
+    pub fn new(m: &'m Model, max_ctx: usize) -> Result<Self> {
+        let c = &m.cfg;
+        let ctx = CudaContext::new(0)?;
+        unsafe { ctx.disable_event_tracking() };
+        let stream = ctx.new_stream()?;
+        let module = ctx.load_module(compile()?)?;
+        let mut f = HashMap::new();
+        for &n in FUNCS {
+            f.insert(n, module.load_function(n).with_context(|| format!("kernel {n}"))?);
+        }
+        if c.head_dim != 256 || c.d_state != 128 || c.idx_dim > 128 || c.idx_heads > 4 || c.n_expert > 1024 || c.n_expert % 32 != 0 || c.n_rot > c.head_dim {
+            bail!("Qwen4 GPU path: unsupported shape (head_dim {}, d_state {}, indexer {}x{}, experts {})", c.head_dim, c.d_state, c.idx_heads, c.idx_dim, c.n_expert);
+        }
+        let (d, hc) = (c.n_embd, c.hc);
+        let hd = hc * d;
+        let mut mem = Mem { list: Vec::new(), vram: 0, host: 0 };
+        let mut state = Vec::new();
+        let hcg = |mem: &mut Mem, h: &Hc| -> Result<HcG> { Ok(HcG { norm: mem.up_f32(&h.norm)?, down: mem.w(&h.down_inject, false)?, up: mem.w(&h.up, false)? }) };
+        // everything but the experts first, then the experts layer by layer while VRAM lasts
+        let channels = 2 * c.k_heads * c.d_state + c.v_heads * c.d_state;
+        let kvd = c.n_head_kv * c.head_dim;
+        let ple_hist = (c.ple_kernel - 1) * c.ple_ngram;
+        let mut layers = Vec::with_capacity(c.n_layer);
+        for l in &m.layers {
+            let ple = match &l.ple {
+                Some(p) => {
+                    let ring = mem.dev(ple_hist * hd * 4)?;
+                    state.push((ring, ple_hist * hd * 4));
+                    Some(PleG {
+                        key: mem.w(&p.key, false)?,
+                        value: mem.w(&p.value, false)?,
+                        norm_key: mem.up_f32(&p.norm_key)?,
+                        norm_query: mem.up_f32(&p.norm_query)?,
+                        norm_conv: mem.up_f32(&p.norm_conv)?,
+                        conv: mem.up_f32(&p.conv)?,
+                        ring,
+                    })
+                }
+                None => None,
+            };
+            let mx = match &l.mixer {
+                Mixer::Linear { qkv_gate, beta_alpha, a, dt_bias, conv, norm, out } => {
+                    let s_bytes = c.v_heads * c.d_state * c.d_state * 4;
+                    let h_bytes = (c.n_conv - 1) * channels * 4;
+                    let (s, hist) = (mem.dev(s_bytes)?, mem.dev(h_bytes)?);
+                    state.push((s, s_bytes));
+                    state.push((hist, h_bytes));
+                    Mx::Lin {
+                        qkvz: mem.w(qkv_gate, false)?,
+                        ba: mem.w(beta_alpha, false)?,
+                        a: mem.up_f32(a)?,
+                        dt_bias: mem.up_f32(dt_bias)?,
+                        conv: mem.up_f32(conv)?,
+                        norm: mem.up_f32(norm)?,
+                        out: mem.w(out, false)?,
+                        s,
+                        hist,
+                    }
+                }
+                Mixer::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm } => Mx::Full {
+                    q: mem.w(q, false)?,
+                    k: mem.w(k, false)?,
+                    v: mem.w(v, false)?,
+                    q_norm: mem.up_f32(q_norm)?,
+                    k_norm: mem.up_f32(k_norm)?,
+                    o: mem.w(o, false)?,
+                    iq: mem.w(iq, false)?,
+                    ik: mem.w(ik, false)?,
+                    iq_norm: mem.up_f32(iq_norm)?,
+                    ik_norm: mem.up_f32(ik_norm)?,
+                    kc: mem.dev(max_ctx * kvd * 2)?,
+                    vc: mem.dev(max_ctx * kvd * 2)?,
+                    kraw: mem.dev(max_ctx * c.idx_dim * 4)?,
+                    pooled: mem.dev((max_ctx / c.qsa_block + 1) * c.idx_dim * 4)?,
+                },
+            };
+            let dummy = T { ptr: 0, ty: GgmlType::F32, rows: 0, cols: 0, row_bytes: 0, ms: 0 };
+            layers.push(LG {
+                hca: hcg(&mut mem, &l.hc_attn)?,
+                hcf: hcg(&mut mem, &l.hc_ffn)?,
+                ple,
+                mx,
+                router: mem.w(&l.router, false)?,
+                gate_exps: dummy,
+                up_exps: dummy,
+                down_exps: dummy,
+                shexp_gate: mem.row(&l.shexp_gate_inp)?,
+                gate_shexp: mem.w(&l.gate_shexp, false)?,
+                up_shexp: mem.w(&l.up_shexp, false)?,
+                down_shexp: mem.w(&l.down_shexp, false)?,
+            });
+        }
+        let embd = mem.w(&m.tok_embd, false)?;
+        let head = HcG { norm: mem.up_f32(&m.head_norm)?, down: mem.w(&m.head_down, false)?, up: mem.w(&m.head_up, false)? };
+        let output = mem.w(&m.output, false)?;
+        let ff = m.layers[0].gate_exps.rows;
+        let k = c.n_expert_used;
+        let n_blocks = max_ctx / c.qsa_block + 1;
+        let f4 = |n: usize| n * 4;
+        let b = Bufs {
+            res: mem.dev(f4(hd))?,
+            xn: mem.dev(f4(hd))?,
+            lo: mem.dev(f4(1024))?,
+            gate: mem.dev(f4(hd))?,
+            x: mem.dev(f4(d))?,
+            y: mem.dev(f4(d))?,
+            qkvz: mem.dev(f4(2 * channels))?,
+            ba: mem.dev(f4(2 * c.v_heads))?,
+            mixed: mem.dev(f4(channels))?,
+            o: mem.dev(f4(c.v_heads * c.d_state))?,
+            qg: mem.dev(f4(2 * c.n_head * c.head_dim))?,
+            kk: mem.dev(f4(kvd))?,
+            vv: mem.dev(f4(kvd))?,
+            q: mem.dev(f4(c.n_head * c.head_dim))?,
+            ag: mem.dev(f4(c.n_head * c.head_dim))?,
+            ao: mem.dev(f4(c.n_head * c.head_dim))?,
+            qv: mem.dev(f4(c.idx_heads * c.idx_dim))?,
+            score: mem.dev(f4(n_blocks))?,
+            cells: mem.dev(f4(max_ctx + 16))?,
+            rl: mem.dev(f4(c.n_expert))?,
+            ids: mem.dev(f4(k))?,
+            wts: mem.dev(f4(k))?,
+            eg: mem.dev(f4(k * ff))?,
+            eu: mem.dev(f4(k * ff))?,
+            eh: mem.dev(f4(k * ff))?,
+            ed: mem.dev(f4(k * d))?,
+            shg: mem.dev(f4(ff.max(4096)))?,
+            shu: mem.dev(f4(ff.max(4096)))?,
+            shh: mem.dev(f4(ff.max(4096)))?,
+            shy: mem.dev(f4(d))?,
+            sg: mem.dev(f4(16))?,
+            ple_emb: mem.dev(f4(4096))?,
+            pk: mem.dev(f4(hd))?,
+            pv: mem.dev(f4(d))?,
+            pq: mem.dev(f4(hd))?,
+            pg: mem.dev(f4(16))?,
+            pgated: mem.dev(f4(hd))?,
+            pn: mem.dev(f4(hd))?,
+            logits: mem.dev(f4(c.n_vocab))?,
+        };
+        // the experts: VRAM while it lasts (INKWELL_Q4_RESERVE_MB kept free, default 768), then pinned host memory;
+        // INKWELL_Q4_VRAM_EXPERT_LAYERS=N puts the experts of the first N layers in VRAM and the rest in RAM
+        let reserve = std::env::var("INKWELL_Q4_RESERVE_MB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(768) << 20;
+        let force: Option<usize> = std::env::var("INKWELL_Q4_VRAM_EXPERT_LAYERS").ok().and_then(|s| s.parse().ok());
+        let mut host_layers = 0;
+        for (il, l) in m.layers.iter().enumerate() {
+            let bytes = l.gate_exps.data.len() + l.up_exps.data.len() + l.down_exps.data.len();
+            let free = ctx.mem_get_info()?.0;
+            let host = match force {
+                Some(n) => il >= n,
+                None => free < bytes + reserve,
+            };
+            host_layers += host as usize;
+            let lg = &mut layers[il];
+            lg.gate_exps = mem.w(&l.gate_exps, host)?;
+            lg.up_exps = mem.w(&l.up_exps, host)?;
+            lg.down_exps = mem.w(&l.down_exps, host)?;
+        }
+        eprintln!(
+            "qwen4 gpu: {:.2} GiB in VRAM, {:.2} GiB of experts in RAM ({host_layers} of {} layers), context {max_ctx}",
+            mem.vram as f64 / 1073741824.0,
+            mem.host as f64 / 1073741824.0,
+            c.n_layer
+        );
+        let (vram_bytes, host_bytes) = (mem.vram, mem.host);
+        Ok(Self {
+            m,
+            mem,
+            _ctx: ctx,
+            stream,
+            f,
+            layers,
+            embd,
+            head,
+            output,
+            b,
+            max_ctx,
+            pos: 0,
+            toks: Vec::new(),
+            dense: std::env::var_os("INKWELL_QSA_DENSE").is_some(),
+            state,
+            vram_bytes,
+            host_bytes,
+            host_expert_layers: host_layers,
+        })
+    }
+
+    /// Forget the conversation: clear the recurrent states, the conv histories and the PLE ring.
+    pub fn reset(&mut self) -> Result<()> {
+        self.stream.synchronize()?;
+        for &(p, n) in &self.state {
+            unsafe { result::memset_d8_sync(p, 0, n) }?;
+        }
+        self.pos = 0;
+        self.toks.clear();
+        Ok(())
+    }
+
+    fn launch(&self, name: &str, grid: u32, block: u32, smem: u32, args: &[A]) -> Result<()> {
+        let f = self.f.get(name).with_context(|| format!("no kernel {name}"))?;
+        let mut lb = self.stream.launch_builder(f);
+        for a in args {
+            match a {
+                A::P(v) => lb.arg(v),
+                A::I(v) => lb.arg(v),
+                A::L(v) => lb.arg(v),
+                A::F(v) => lb.arg(v),
+            };
+        }
+        let cfg = LaunchConfig { grid_dim: (grid, 1, 1), block_dim: (block, 1, 1), shared_mem_bytes: smem };
+        unsafe { lb.launch(cfg) }?;
+        Ok(())
+    }
+
+    /// y[slot] = W[ids[slot]] . x[slot] for n_slots slots (ids = 0: a plain matrix), as gpu.rs
+    #[allow(clippy::too_many_arguments)]
+    fn gemv(&self, w: &T, ids: u64, x: u64, x_stride: usize, y: u64, y_stride: usize, n_slots: usize) -> Result<()> {
+        let name = match w.ty {
+            GgmlType::F32 => "gemv_f32",
+            GgmlType::F16 => "gemv_f16",
+            GgmlType::BF16 => "gemv_bf16",
+            GgmlType::Q8_0 => "gemv_q8_0",
+            GgmlType::Q4_K => "gemv_q4_k",
+            GgmlType::Q5_K => "gemv_q5_k",
+            GgmlType::Q6_K => "gemv_q6_k",
+            GgmlType::IQ4_NL => "gemv_iq4_nl",
+            GgmlType::IQ4_XS => "gemv_iq4_xs",
+            t => bail!("no gemv for {t:?}"),
+        };
+        let rpc = if w.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
+        let f = self.f.get(name).unwrap();
+        let mut lb = self.stream.launch_builder(f);
+        let (ms, rb, xs, ys, rows, cols, rpc_i) =
+            (w.ms, w.row_bytes as i32, x_stride as i32, y_stride as i32, w.rows as i32, w.cols as i32, rpc as i32);
+        lb.arg(&w.ptr).arg(&ms).arg(&rb).arg(&ids).arg(&x).arg(&xs).arg(&y).arg(&ys).arg(&rows).arg(&cols).arg(&rpc_i);
+        let cfg = LaunchConfig {
+            grid_dim: (w.rows.div_ceil(rpc) as u32, n_slots as u32, 1),
+            block_dim: (256, 1, 1),
+            shared_mem_bytes: (w.cols * 4) as u32,
+        };
+        unsafe { lb.launch(cfg) }?;
+        Ok(())
+    }
+
+    fn mv(&self, w: &T, x: u64, y: u64) -> Result<()> {
+        self.gemv(w, 0, x, 0, y, 0, 1)
+    }
+
+    fn gnorm(&self, x: u64, w: u64, y: u64, n: usize, count: usize) -> Result<()> {
+        self.launch("q4_gnorm", count as u32, 256, 0, &[A::P(x), A::P(w), A::P(y), A::I(n as i32), A::F(self.m.cfg.eps)])
+    }
+
+    /// hc_mix of the reference: writes the block input to b.x; the inject weights (with `inject`) are b.lo[n_lo..]
+    fn hc_mix(&self, h: &HcG, inject: bool) -> Result<usize> {
+        let c = &self.m.cfg;
+        let (d, hc) = (c.n_embd, c.hc);
+        let b = &self.b;
+        self.gnorm(b.res, h.norm, b.xn, d, hc)?;
+        self.mv(&h.down, b.xn, b.lo)?;
+        let n = h.down.rows;
+        let n_lo = if inject { n - hc } else { n };
+        if h.up.cols != n_lo {
+            bail!("hc up: {} columns, {n_lo} low-rank values", h.up.cols);
+        }
+        self.launch("q4_hc_lo", 1, 256, 0, &[A::P(b.lo), A::I(n_lo as i32), A::I(n as i32), A::F(1.0 / hc as f32)])?;
+        self.mv(&h.up, b.lo, b.gate)?;
+        self.launch("q4_hc_mixed", d.div_ceil(256) as u32, 256, 0, &[A::P(b.xn), A::P(b.gate), A::P(b.x), A::I(d as i32), A::I(hc as i32)])?;
+        Ok(n_lo)
+    }
+
+    fn hc_combine(&self, n_lo: usize) -> Result<()> {
+        let c = &self.m.cfg;
+        let b = &self.b;
+        self.launch(
+            "q4_hc_combine",
+            c.n_embd.div_ceil(256) as u32,
+            256,
+            0,
+            &[A::P(b.res), A::P(b.y), A::P(b.lo + 4 * n_lo as u64), A::I(c.n_embd as i32), A::I(c.hc as i32)],
+        )
+    }
+
+    fn ple(&self, p: &PleG) -> Result<()> {
+        let c = &self.m.cfg;
+        let (d, hc) = (c.n_embd, c.hc);
+        let hd = d * hc;
+        let b = &self.b;
+        self.mv(&p.key, b.ple_emb, b.pk)?;
+        self.gnorm(b.pk, p.norm_key, b.pk, d, hc)?;
+        self.mv(&p.value, b.ple_emb, b.pv)?;
+        self.gnorm(b.res, p.norm_query, b.pq, d, hc)?;
+        self.launch("q4_ple_gate", hc as u32, 256, 0, &[A::P(b.pk), A::P(b.pq), A::P(b.pg), A::I(d as i32)])?;
+        self.launch("q4_ple_gated", d.div_ceil(256) as u32, 256, 0, &[A::P(b.pv), A::P(b.pg), A::P(b.pgated), A::I(d as i32), A::I(hc as i32)])?;
+        self.gnorm(b.pgated, p.norm_conv, b.pn, d, hc)?;
+        let hist = (c.ple_kernel - 1) * c.ple_ngram;
+        self.launch(
+            "q4_ple_conv",
+            hd.div_ceil(256) as u32,
+            256,
+            0,
+            &[
+                A::P(b.res),
+                A::P(b.pgated),
+                A::P(b.pn),
+                A::P(p.conv),
+                A::P(p.ring),
+                A::I(self.pos as i32),
+                A::I(hd as i32),
+                A::I(c.ple_kernel as i32),
+                A::I(c.ple_ngram as i32),
+                A::I(hist as i32),
+            ],
+        )
+    }
+
+    /// The mixer of a layer: reads b.x, writes b.y. `keep` holds host buffers of async copies until the next sync.
+    fn mixer(&self, mx: &Mx, keep: &mut Vec<Vec<i32>>) -> Result<()> {
+        let c = &self.m.cfg;
+        let b = &self.b;
+        let pos = self.pos;
+        match mx {
+            Mx::Lin { qkvz, ba, a, dt_bias, conv, norm, out, s, hist } => {
+                let channels = 2 * c.k_heads * c.d_state + c.v_heads * c.d_state;
+                self.mv(qkvz, b.x, b.qkvz)?;
+                self.mv(ba, b.x, b.ba)?;
+                self.launch(
+                    "q4_gdn_conv",
+                    channels.div_ceil(256) as u32,
+                    256,
+                    0,
+                    &[A::P(b.qkvz), A::P(*conv), A::P(*hist), A::P(b.mixed), A::I(channels as i32), A::I(c.n_conv as i32)],
+                )?;
+                self.launch(
+                    "q4_gdn_step",
+                    c.v_heads as u32,
+                    c.d_state as u32,
+                    0,
+                    &[
+                        A::P(b.mixed),
+                        A::P(b.ba),
+                        A::P(b.qkvz + 4 * channels as u64),
+                        A::P(*a),
+                        A::P(*dt_bias),
+                        A::P(*norm),
+                        A::P(*s),
+                        A::P(b.o),
+                        A::I(c.k_heads as i32),
+                        A::I(c.v_heads as i32),
+                        A::F(c.eps),
+                    ],
+                )?;
+                self.mv(out, b.o, b.y)
+            }
+            Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled } => {
+                let (bs, id) = (c.qsa_block, c.idx_dim);
+                self.mv(q, b.x, b.qg)?;
+                self.mv(k, b.x, b.kk)?;
+                self.mv(v, b.x, b.vv)?;
+                self.mv(ik, b.x, kraw + (pos * id * 4) as u64)?;
+                self.launch(
+                    "q4_qk_post",
+                    (c.n_head + c.n_head_kv) as u32,
+                    256,
+                    0,
+                    &[
+                        A::P(b.qg),
+                        A::P(b.kk),
+                        A::P(b.vv),
+                        A::P(*q_norm),
+                        A::P(*k_norm),
+                        A::P(b.q),
+                        A::P(b.ag),
+                        A::P(*kc),
+                        A::P(*vc),
+                        A::I(pos as i32),
+                        A::I(c.n_head as i32),
+                        A::I(c.n_head_kv as i32),
+                        A::I(c.n_rot as i32),
+                        A::F(c.rope_base),
+                        A::F(c.eps),
+                    ],
+                )?;
+                if (pos + 1) % bs == 0 {
+                    let blk = (pos + 1) / bs - 1;
+                    self.launch(
+                        "q4_qsa_pool",
+                        1,
+                        128,
+                        0,
+                        &[A::P(*kraw), A::P(*ik_norm), A::P(*pooled), A::I(blk as i32), A::I(bs as i32), A::I(id as i32), A::I(c.n_rot as i32), A::F(c.rope_base), A::F(c.eps)],
+                    )?;
+                }
+                let n_blocks = (pos + 1) / bs;
+                let keep_blocks = c.qsa_budget / bs;
+                let (cells, ncells) = if n_blocks <= keep_blocks || self.dense {
+                    (0u64, pos + 1)
+                } else {
+                    // the selection on the CPU: scores to the host, the same sort as the reference, cells back
+                    self.mv(iq, b.x, b.qv)?;
+                    self.launch(
+                        "q4_qsa_score",
+                        n_blocks.div_ceil(8) as u32,
+                        256,
+                        0,
+                        &[
+                            A::P(b.qv),
+                            A::P(*iq_norm),
+                            A::P(*pooled),
+                            A::P(b.score),
+                            A::I(n_blocks as i32),
+                            A::I(c.idx_heads as i32),
+                            A::I(id as i32),
+                            A::I(pos as i32),
+                            A::I(c.n_rot as i32),
+                            A::F(c.rope_base),
+                            A::F(c.eps),
+                        ],
+                    )?;
+                    self.stream.synchronize()?;
+                    let mut score = vec![0f32; n_blocks];
+                    unsafe { result::memcpy_dtoh_sync(&mut score, b.score) }?;
+                    let mut order: Vec<usize> = (0..n_blocks).collect();
+                    order.sort_by(|&x, &y| score[y].partial_cmp(&score[x]).unwrap().then(x.cmp(&y)));
+                    let mut picked = order[..keep_blocks].to_vec();
+                    picked.sort_unstable();
+                    let list: Vec<i32> = picked.iter().flat_map(|&bk| bk * bs..(bk + 1) * bs).chain(n_blocks * bs..pos + 1).map(|t| t as i32).collect();
+                    unsafe { result::memcpy_htod_async(b.cells, &list, self.stream.cu_stream()) }?;
+                    let n = list.len();
+                    keep.push(list);
+                    (b.cells, n)
+                };
+                self.launch(
+                    "q4_attn",
+                    c.n_head as u32,
+                    256,
+                    0,
+                    &[
+                        A::P(b.q),
+                        A::P(b.ag),
+                        A::P(*kc),
+                        A::P(*vc),
+                        A::P(cells),
+                        A::I(ncells as i32),
+                        A::P(b.ao),
+                        A::I(c.n_head as i32),
+                        A::I(c.n_head_kv as i32),
+                        A::F(1.0 / (c.head_dim as f32).sqrt()),
+                    ],
+                )?;
+                self.mv(o, b.ao, b.y)
+            }
+        }
+    }
+
+    fn moe(&self, l: &LG) -> Result<()> {
+        let c = &self.m.cfg;
+        let b = &self.b;
+        let (d, k) = (c.n_embd, c.n_expert_used);
+        let ff = l.gate_exps.rows;
+        self.mv(&l.router, b.x, b.rl)?;
+        self.launch("q4_topk", 1, c.n_expert as u32, 0, &[A::P(b.rl), A::I(c.n_expert as i32), A::I(k as i32), A::P(b.ids), A::P(b.wts)])?;
+        self.gemv(&l.gate_exps, b.ids, b.x, 0, b.eg, ff, k)?;
+        self.gemv(&l.up_exps, b.ids, b.x, 0, b.eu, ff, k)?;
+        self.launch("q4_swiglu", (k * ff).div_ceil(256) as u32, 256, 0, &[A::P(b.eg), A::P(b.eu), A::P(b.eh), A::I((k * ff) as i32)])?;
+        self.gemv(&l.down_exps, b.ids, b.eh, ff, b.ed, d, k)?;
+        let fs = l.gate_shexp.rows;
+        self.mv(&l.gate_shexp, b.x, b.shg)?;
+        self.mv(&l.up_shexp, b.x, b.shu)?;
+        self.launch("q4_swiglu", fs.div_ceil(256) as u32, 256, 0, &[A::P(b.shg), A::P(b.shu), A::P(b.shh), A::I(fs as i32)])?;
+        self.mv(&l.down_shexp, b.shh, b.shy)?;
+        self.mv(&l.shexp_gate, b.x, b.sg)?;
+        self.launch("q4_moe_out", d.div_ceil(256) as u32, 256, 0, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])
+    }
+
+    /// One token in, the logits of the next one out (as Model::forward).
+    pub fn forward(&mut self, token: u32) -> Result<Vec<f32>> {
+        let c = &self.m.cfg;
+        if self.pos >= self.max_ctx {
+            bail!("context full ({} tokens)", self.max_ctx);
+        }
+        if token as usize >= c.n_vocab {
+            bail!("token {token} out of the vocabulary");
+        }
+        let b = &self.b;
+        let mut keep: Vec<Vec<i32>> = Vec::new();
+        let ple_emb: Option<Vec<f32>> = if self.layers.iter().any(|l| l.ple.is_some()) { Some(self.m.ple_emb(&self.toks, token)) } else { None };
+        if let Some(e) = &ple_emb {
+            unsafe { result::memcpy_htod_async(b.ple_emb, e, self.stream.cu_stream()) }?;
+        }
+        self.launch(
+            "q4_embed",
+            1,
+            256,
+            0,
+            &[A::P(self.embd.ptr), A::I(self.embd.row_bytes as i32), A::I(type_code(self.embd.ty)?), A::I(token as i32), A::P(b.res), A::I(c.n_embd as i32), A::I(c.hc as i32)],
+        )?;
+        for l in &self.layers {
+            if let Some(p) = &l.ple {
+                self.ple(p)?;
+            }
+            let n_lo = self.hc_mix(&l.hca, true)?;
+            self.mixer(&l.mx, &mut keep)?;
+            self.hc_combine(n_lo)?;
+            let n_lo = self.hc_mix(&l.hcf, true)?;
+            self.moe(l)?;
+            self.hc_combine(n_lo)?;
+        }
+        self.hc_mix(&self.head, false)?;
+        self.mv(&self.output, b.x, b.logits)?;
+        self.stream.synchronize()?;
+        drop(keep);
+        drop(ple_emb);
+        let mut logits = vec![0f32; c.n_vocab];
+        unsafe { result::memcpy_dtoh_sync(&mut logits, b.logits) }?;
+        self.toks.push(token);
+        self.pos += 1;
+        Ok(logits)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The kernels compile with NVRTC (no GPU needed). Skipped when libnvrtc cannot be loaded.
+    #[test]
+    fn qwen4_kernels_compile() {
+        match std::panic::catch_unwind(super::compile) {
+            Ok(r) => {
+                r.expect("NVRTC compile");
+            }
+            Err(_) => eprintln!("libnvrtc not found: skipped"),
+        }
+    }
+}

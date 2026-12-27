@@ -103,7 +103,7 @@ fn inject_pdl(src: &str) -> String {
     out
 }
 
-fn tables_cuda() -> String {
+pub(crate) fn tables_cuda() -> String {
     fn arr<T: std::fmt::Display>(name: &str, ty: &str, v: &[T], hex: bool) -> String {
         let body: Vec<String> = v
             .iter()

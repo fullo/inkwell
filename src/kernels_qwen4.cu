@@ -1,0 +1,356 @@
+// Qwen4 (GGUF arch qwen4exp) decode kernels, compiled after kernels.cu (they use its dequantizers deq8/deq8_any,
+// gemv_* and the helpers sigm, warp_sum, block_sum, h2f, f2h). One token per launch; every kernel mirrors one step
+// of the CPU reference in src/qwen4.rs, whose names are given in the comments.
+
+#define Q4_DS 128  // gated delta net: state size per head (ssm.state_size)
+#define Q4_HD 256  // full attention: head size (attention.key_length)
+
+__device__ __forceinline__ float q4_silu(float x) { return x / (1.0f + expf(-x)); }
+__device__ __forceinline__ float q4_sigm(float x) { return 1.0f / (1.0f + expf(-x)); }
+
+// token embedding: the row of `tok` copied into every one of the hc streams (forward: res = hc copies of emb)
+extern "C" __global__ void q4_embed(const u8* W, int row_bytes, int type, int tok, float* res, int d, int hc) {
+    const u8* row = W + (long long)tok * row_bytes;
+    for (int g = threadIdx.x; g < d / 8; g += blockDim.x) {
+        float v[8];
+        deq8_any(type, row, g, v);
+        for (int s = 0; s < hc; s++)
+            for (int j = 0; j < 8; j++) res[s * d + g * 8 + j] = v[j];
+    }
+}
+
+// grouped_norm: rms norm over each block of n (one CTA per block), times w (the full length; w = 0: no weight)
+extern "C" __global__ void q4_gnorm(const float* x, const float* w, float* y, int n, float eps) {
+    __shared__ float red[32];
+    const float* xb = x + (long long)blockIdx.x * n;
+    float ss = 0.0f;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) ss += xb[i] * xb[i];
+    ss = block_sum(ss, red);
+    float s = rsqrtf(ss / (float)n + eps);
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        long long k = (long long)blockIdx.x * n + i;
+        y[k] = xb[i] * s * (w ? w[k] : 1.0f);
+    }
+}
+
+// hc_mix, after lo = down_inject . xn: lo /= hc, then silu on the first n_lo values (the rest are the inject weights)
+extern "C" __global__ void q4_hc_lo(float* lo, int n_lo, int n, float inv_hc) {
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        float v = lo[i] * inv_hc;
+        lo[i] = i < n_lo ? q4_silu(v) : v;
+    }
+}
+
+// hc_mix: mixed = mean over the streams of xn_s * sigmoid(gate_s)
+extern "C" __global__ void q4_hc_mixed(const float* xn, const float* gate, float* out, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= d) return;
+    float acc = 0.0f;
+    for (int s = 0; s < hc; s++) acc += xn[s * d + i] * q4_sigm(gate[s * d + i]);
+    out[i] = acc / (float)hc;
+}
+
+// hc_combine: res_s += y * 2 sigmoid(w_s)
+extern "C" __global__ void q4_hc_combine(float* res, const float* y, const float* w, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= d) return;
+    float v = y[i];
+    for (int s = 0; s < hc; s++) res[s * d + i] += v * 2.0f * q4_sigm(w[s]);
+}
+
+// linear_attn, causal conv of width K over [history | this token], then silu; hist: [K-1][C], oldest first
+extern "C" __global__ void q4_gdn_conv(const float* qkv, const float* w, float* hist, float* mixed, int C, int K) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ch >= C) return;
+    float x = qkv[ch];
+    float acc = w[ch * K + K - 1] * x;
+    for (int k = 0; k < K - 1; k++) acc += w[ch * K + k] * hist[k * C + ch];
+    mixed[ch] = q4_silu(acc);
+    for (int k = 0; k < K - 2; k++) hist[k * C + ch] = hist[(k + 1) * C + ch];
+    hist[(K - 2) * C + ch] = x;
+}
+
+// linear_attn, one CTA of Q4_DS threads per value head: l2 norm of q and k, the delta rule on the state, the output
+// and its gated rms norm. S: [v_heads][i][j] = S[i][j] of the reference (thread j owns column j, reads coalesced).
+// mixed = [q (kh*DS) | k (kh*DS) | v (vh*DS)], ba = [beta (vh) | alpha (vh)], z: [vh*DS]
+extern "C" __global__ void __launch_bounds__(Q4_DS) q4_gdn_step(const float* mixed, const float* ba, const float* z,
+                                                               const float* A, const float* dt_bias, const float* norm_w,
+                                                               float* S, float* o, int kh, int vh, float eps) {
+    __shared__ float red[32];
+    __shared__ float qs[Q4_DS], ks[Q4_DS];
+    int hv = blockIdx.x, j = threadIdx.x, hk = hv % kh;
+    int nk = kh * Q4_DS;
+    float q = mixed[hk * Q4_DS + j], k = mixed[nk + hk * Q4_DS + j], v = mixed[2 * nk + hv * Q4_DS + j];
+    const float n = (float)Q4_DS;
+    // l2_norm: x / sqrt(mean(x^2) + eps/n) / sqrt(n)
+    float sq = block_sum(q * q, red);
+    float sk = block_sum(k * k, red);
+    q *= rsqrtf(sq / n + eps / n) * rsqrtf(n);
+    k *= rsqrtf(sk / n + eps / n) * rsqrtf(n);
+    qs[j] = q;
+    ks[j] = k;
+    __syncthreads();
+    float beta = q4_sigm(ba[hv]);
+    float a = ba[vh + hv] + dt_bias[hv];
+    float g = (a > 20.0f ? a : log1pf(expf(a))) * A[hv];
+    float decay = expf(g);
+    float* Sh = S + (long long)hv * Q4_DS * Q4_DS;
+    float kd = 0.0f;
+    for (int i = 0; i < Q4_DS; i++) {
+        float s = Sh[i * Q4_DS + j] * decay;
+        Sh[i * Q4_DS + j] = s;
+        kd += s * ks[i];
+    }
+    float delta = (v - kd) * beta;
+    float out = 0.0f;
+    for (int i = 0; i < Q4_DS; i++) {
+        float s = Sh[i * Q4_DS + j] + ks[i] * delta;
+        Sh[i * Q4_DS + j] = s;
+        out += s * qs[i];
+    }
+    out *= rsqrtf(n);
+    float so = block_sum(out * out, red);
+    out = out * rsqrtf(so / n + eps) * norm_w[j] * q4_sigm(z[hv * Q4_DS + j]);
+    o[hv * Q4_DS + j] = out;
+}
+
+// NEOX rotation of the first n_rot dims of xs (pairs i, i + n_rot/2) at position pos; thread t returns element t
+__device__ __forceinline__ float q4_rope(const float* xs, int t, int n_rot, float base, int pos) {
+    if (t >= n_rot) return xs[t];
+    int half = n_rot / 2, i = t < half ? t : t - half;
+    float theta = (float)pos * powf(base, -2.0f * (float)i / (float)n_rot);
+    float sn, cs;
+    sincosf(theta, &sn, &cs);
+    return t < half ? xs[t] * cs - xs[t + half] * sn : xs[t - half] * sn + xs[t] * cs;
+}
+
+// full_attn: CTAs [0, nh) the query heads (rms norm, q_norm, rope; the gate half copied out), CTAs [nh, nh+nkv) the
+// key heads (rms norm, k_norm, rope) written with V to the f16 cache at pos. qg: [nh][q | gate] of Q4_HD each.
+extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post(const float* qg, const float* kk, const float* vv,
+                                                              const float* qn, const float* kn, float* q, float* gate,
+                                                              u16* kc, u16* vc, int pos, int nh, int nkv, int n_rot,
+                                                              float base, float eps) {
+    __shared__ float red[32];
+    __shared__ float xs[Q4_HD];
+    int b = blockIdx.x, t = threadIdx.x;
+    bool isq = b < nh;
+    int h = isq ? b : b - nh;
+    float x = isq ? qg[h * 2 * Q4_HD + t] : kk[h * Q4_HD + t];
+    float ss = block_sum(x * x, red);
+    xs[t] = x * rsqrtf(ss / (float)Q4_HD + eps) * (isq ? qn[t] : kn[t]);
+    __syncthreads();
+    float r = q4_rope(xs, t, n_rot, base, pos);
+    if (isq) {
+        q[h * Q4_HD + t] = r;
+        gate[h * Q4_HD + t] = qg[h * 2 * Q4_HD + Q4_HD + t];
+    } else {
+        long long o = (long long)pos * nkv * Q4_HD + h * Q4_HD + t;
+        kc[o] = f2h(r);
+        vc[o] = f2h(vv[h * Q4_HD + t]);
+    }
+}
+
+// qsa_cells, pooled key of block b: mean of its bs raw keys, rms norm, k_norm, rope at the block's first member
+extern "C" __global__ void q4_qsa_pool(const float* kraw, const float* kn, float* pooled, int b, int bs, int id,
+                                       int n_rot, float base, float eps) {
+    __shared__ float red[32];
+    __shared__ float xs[1024];
+    int t = threadIdx.x;
+    float m = 0.0f;
+    if (t < id) {
+        for (int i = 0; i < bs; i++) m += kraw[(long long)(b * bs + i) * id + t];
+        m /= (float)bs;
+    }
+    float ss = block_sum(t < id ? m * m : 0.0f, red);
+    if (t < id) xs[t] = m * rsqrtf(ss / (float)id + eps) * kn[t];
+    __syncthreads();
+    if (t < id) pooled[(long long)b * id + t] = q4_rope(xs, t, n_rot, base, b * bs);
+}
+
+// qsa_cells, block scores: sum over the indexer heads of relu(q_h . k_b) / sqrt(id). Every CTA first normalizes and
+// rotates the query heads (qv: [nhi][id]) in shared memory; then one warp per block. blockDim = 256, id <= 128.
+extern "C" __global__ void __launch_bounds__(256) q4_qsa_score(const float* qv, const float* qn, const float* pooled,
+                                                              float* score, int nb, int nhi, int id, int pos, int n_rot,
+                                                              float base, float eps) {
+    __shared__ float qs[4 * 128];
+    __shared__ float raw[4 * 128];
+    __shared__ float ssq[4];
+    int t = threadIdx.x, lane = t & 31, w = t >> 5;
+    for (int i = t; i < nhi * id; i += blockDim.x) raw[i] = qv[i];
+    __syncthreads();
+    if (w < nhi) {
+        float s = 0.0f;
+        for (int i = lane; i < id; i += 32) s += raw[w * id + i] * raw[w * id + i];
+        s = warp_sum(s);
+        if (lane == 0) ssq[w] = rsqrtf(s / (float)id + eps);
+    }
+    __syncthreads();
+    for (int i = t; i < nhi * id; i += blockDim.x) raw[i] *= ssq[i / id] * qn[i % id];
+    __syncthreads();
+    for (int i = t; i < nhi * id; i += blockDim.x) qs[i] = q4_rope(raw + (i / id) * id, i % id, n_rot, base, pos);
+    __syncthreads();
+    int b = blockIdx.x * (blockDim.x >> 5) + w;
+    if (b >= nb) return;
+    const float* kb = pooled + (long long)b * id;
+    float tot = 0.0f;
+    for (int h = 0; h < nhi; h++) {
+        float s = 0.0f;
+        for (int i = lane; i < id; i += 32) s += qs[h * id + i] * kb[i];
+        s = warp_sum(s);
+        tot += fmaxf(s, 0.0f);
+    }
+    if (lane == 0) score[b] = tot * rsqrtf((float)id);
+}
+
+// full_attn over the cells (cells = 0: cells 0 .. ncells-1), one CTA of 8 warps per query head, online softmax per
+// warp, merged at the end; the output is gated by sigmoid(gate). Lane l holds dims [8l, 8l + 8).
+extern "C" __global__ void __launch_bounds__(256) q4_attn(const float* q, const float* gate, const u16* kc, const u16* vc,
+                                                         const int* cells, int ncells, float* out, int nh, int nkv,
+                                                         float scale) {
+    __shared__ float sm[8], sl[8];
+    __shared__ float sacc[8][Q4_HD];
+    int h = blockIdx.x, lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    int kh = h / (nh / nkv);
+    float qv[8], acc[8];
+    for (int i = 0; i < 8; i++) {
+        qv[i] = q[h * Q4_HD + lane * 8 + i];
+        acc[i] = 0.0f;
+    }
+    float m = -1e30f, l = 0.0f;
+    for (int j = w; j < ncells; j += 8) {
+        int t = cells ? cells[j] : j;
+        long long o = (long long)t * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+        float s = 0.0f;
+        for (int i = 0; i < 8; i++) s += qv[i] * h2f(kc[o + i]);
+        s = warp_sum(s) * scale;
+        float mn = fmaxf(m, s);
+        float c = expf(m - mn), e = expf(s - mn);
+        l = l * c + e;
+        for (int i = 0; i < 8; i++) acc[i] = acc[i] * c + e * h2f(vc[o + i]);
+        m = mn;
+    }
+    if (lane == 0) {
+        sm[w] = m;
+        sl[w] = l;
+    }
+    for (int i = 0; i < 8; i++) sacc[w][lane * 8 + i] = acc[i];
+    __syncthreads();
+    int d = threadIdx.x;  // 256 threads = Q4_HD dims
+    float M = -1e30f;
+    for (int i = 0; i < 8; i++) M = fmaxf(M, sm[i]);
+    float L = 0.0f, a = 0.0f;
+    for (int i = 0; i < 8; i++) {
+        float c = sl[i] > 0.0f ? expf(sm[i] - M) : 0.0f;
+        L += sl[i] * c;
+        a += sacc[i][d] * c;
+    }
+    out[h * Q4_HD + d] = a / L * q4_sigm(gate[h * Q4_HD + d]);
+}
+
+// moe: softmax over the n router logits, the top k (ties: lower index first), weights p / max(sum of top p, 2^-14).
+// One CTA of n threads (n <= 1024, a multiple of 32).
+extern "C" __global__ void q4_topk(const float* logits, int n, int k, int* ids, float* w) {
+    __shared__ float red[32];
+    __shared__ float bv[32];
+    __shared__ int bi[32];
+    __shared__ float tops[64];
+    int t = threadIdx.x, lane = t & 31, wid = t >> 5, nw = blockDim.x >> 5;
+    float x = t < n ? logits[t] : -1e30f;
+    float mx = x;
+    for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+    if (lane == 0) bv[wid] = mx;
+    __syncthreads();
+    mx = -1e30f;
+    for (int i = 0; i < nw; i++) mx = fmaxf(mx, bv[i]);
+    __syncthreads();
+    float e = t < n ? expf(x - mx) : 0.0f;
+    float z = block_sum(e, red);
+    float p = e / z;
+    float cur = t < n ? p : -1.0f;
+    float sum = 0.0f;
+    for (int r = 0; r < k; r++) {
+        float v = cur;
+        int ix = t;
+        for (int o = 16; o > 0; o >>= 1) {
+            float v2 = __shfl_xor_sync(0xffffffffu, v, o);
+            int i2 = __shfl_xor_sync(0xffffffffu, ix, o);
+            if (v2 > v || (v2 == v && i2 < ix)) {
+                v = v2;
+                ix = i2;
+            }
+        }
+        __syncthreads();
+        if (lane == 0) {
+            bv[wid] = v;
+            bi[wid] = ix;
+        }
+        __syncthreads();
+        float bvv = bv[0];
+        int bii = bi[0];
+        for (int i = 1; i < nw; i++)
+            if (bv[i] > bvv || (bv[i] == bvv && bi[i] < bii)) {
+                bvv = bv[i];
+                bii = bi[i];
+            }
+        if (t == 0) {
+            ids[r] = bii;
+            tops[r] = bvv;
+        }
+        sum += bvv;
+        if (t == bii) cur = -1.0f;
+    }
+    __syncthreads();
+    if (t < k) w[t] = tops[t] / fmaxf(sum, 6.103515625e-5f);
+}
+
+// h = silu(g) * u
+extern "C" __global__ void q4_swiglu(const float* g, const float* u, float* h, int n) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i < n) h[i] = q4_silu(g[i]) * u[i];
+}
+
+// moe output: the weighted experts plus the shared expert gated by sigmoid(sg)
+extern "C" __global__ void q4_moe_out(const float* yd, const float* w, const float* ys, const float* sg, float* out,
+                                      int d, int k) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= d) return;
+    float acc = 0.0f;
+    for (int e = 0; e < k; e++) acc += w[e] * yd[e * d + i];
+    out[i] = acc + q4_sigm(sg[0]) * ys[i];
+}
+
+// ple: per stream s, sc = key_s . query_s / sqrt(d), gate g_s = sigmoid(sign(sc) sqrt(max(|sc|, 1e-6)))
+extern "C" __global__ void q4_ple_gate(const float* key, const float* qry, float* g, int d) {
+    __shared__ float red[32];
+    int s = blockIdx.x;
+    float acc = 0.0f;
+    for (int i = threadIdx.x; i < d; i += blockDim.x) acc += key[s * d + i] * qry[s * d + i];
+    acc = block_sum(acc, red);
+    if (threadIdx.x == 0) {
+        float sc = acc / sqrtf((float)d);
+        g[s] = q4_sigm(copysignf(sqrtf(fmaxf(fabsf(sc), 1e-6f)), sc));
+    }
+}
+
+// ple: gated_s = value * g_s
+extern "C" __global__ void q4_ple_gated(const float* val, const float* g, float* gated, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= d) return;
+    for (int s = 0; s < hc; s++) gated[s * d + i] = val[i] * g[s];
+}
+
+// ple: depthwise causal conv dilated by the n-gram size over the normalized inputs, res += gated + silu(conv).
+// ring: [hist][C], the normalized input of token t at slot t % hist (zeros before the first token).
+extern "C" __global__ void q4_ple_conv(float* res, const float* gated, const float* nrm, const float* w, float* ring,
+                                       int pos, int C, int K, int dil, int hist) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ch >= C) return;
+    float x = nrm[ch];
+    float acc = w[ch * K + K - 1] * x;
+    for (int k = 0; k < K - 1; k++) {
+        int t = pos - (K - 1 - k) * dil;
+        if (t >= 0) acc += w[ch * K + k] * ring[(long long)(t % hist) * C + ch];
+    }
+    res[ch] += gated[ch] + q4_silu(acc);
+    ring[(long long)(pos % hist) * C + ch] = x;
+}

@@ -541,6 +541,87 @@ fn main() -> Result<()> {
             std::fs::write(&args[5], bytes)?;
             Ok(())
         }
+        #[cfg(not(target_os = "macos"))]
+        Some("qwen4-ptx") => {
+            // qwen4-ptx: compile the Qwen4 CUDA kernels with NVRTC (no GPU needed) and report their size
+            let t0 = std::time::Instant::now();
+            let ptx = qwen4::gpu::compile()?;
+            println!("qwen4 kernels: {} bytes of PTX in {:.2?}", ptx.to_src().len(), t0.elapsed());
+            Ok(())
+        }
+        #[cfg(not(target_os = "macos"))]
+        Some("qwen4-gpu") => {
+            // qwen4-gpu <first part.gguf> <comma-separated token ids> <n_gen>: the CUDA path of Qwen4, greedy.
+            // INKWELL_Q4_CHECK=N also runs the CPU reference on the first N prompt tokens and prints, per position,
+            // the KL divergence of the GPU logits from the CPU ones, whether the top token is the same and the
+            // largest logit difference. INKWELL_DUMP_LOGITS=FILE writes the prompt logits as qwen4-ref does.
+            let files = qwen4::Files::open(&path)?;
+            let m = qwen4::Model::load(&files)?;
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let ctx: usize = std::env::var("INKWELL_CTX").ok().map(|s| s.parse()).transpose()?.unwrap_or((toks.len() + n_gen + 16).max(4096));
+            let t0 = std::time::Instant::now();
+            let mut eng = qwen4::gpu::Engine::new(&m, ctx)?;
+            eprintln!("loaded in {:.2?}", t0.elapsed());
+            let check: usize = std::env::var("INKWELL_Q4_CHECK").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
+            let mut cpu = (check > 0).then(|| m.new_state());
+            let mut dump = match std::env::var("INKWELL_DUMP_LOGITS") {
+                Ok(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
+                Err(_) => None,
+            };
+            let (mut kl_sum, mut same, mut worst) = (0f64, 0usize, 0f32);
+            let mut logits = Vec::new();
+            let t0 = std::time::Instant::now();
+            for (i, &t) in toks.iter().enumerate() {
+                logits = eng.forward(t)?;
+                if let Some(w) = dump.as_mut() {
+                    use std::io::Write;
+                    w.write_all(&logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
+                }
+                if let Some(st) = cpu.as_mut().filter(|_| i < check) {
+                    let r = m.forward(st, t)?;
+                    let lsm = |x: &[f32]| -> Vec<f64> {
+                        let mx = x.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+                        let z = x.iter().map(|&v| (v as f64 - mx).exp()).sum::<f64>().ln();
+                        x.iter().map(|&v| v as f64 - mx - z).collect()
+                    };
+                    let (a, g) = (lsm(&r), lsm(&logits));
+                    let kl: f64 = a.iter().zip(&g).map(|(p, q)| p.exp() * (p - q)).sum();
+                    let am = |x: &[f32]| x.iter().enumerate().fold(0, |b, (j, &v)| if v > x[b] { j } else { b });
+                    let top = am(&r) == am(&logits);
+                    let md = r.iter().zip(&logits).map(|(p, q)| (p - q).abs()).fold(0f32, f32::max);
+                    println!("check pos {i}: KLD {kl:.6} same top {top} max |dlogit| {md:.4}");
+                    kl_sum += kl;
+                    same += top as usize;
+                    worst = worst.max(md);
+                }
+            }
+            if let Some(mut w) = dump {
+                use std::io::Write;
+                w.flush()?;
+            }
+            let dt = t0.elapsed();
+            if check > 0 {
+                let n = check.min(toks.len());
+                println!("check: {n} positions, mean KLD {:.6}, same top {same}/{n}, max |dlogit| {worst:.4}", kl_sum / n as f64);
+            }
+            eprintln!("prompt {} tok in {:.2?} ({:.1} tok/s, one token at a time)", toks.len(), dt, toks.len() as f64 / dt.as_secs_f64());
+            let mut out = Vec::new();
+            let t0 = std::time::Instant::now();
+            for step in 0..n_gen {
+                let next = logits.iter().enumerate().fold(0, |b, (j, &v)| if v > logits[b] { j } else { b }) as u32;
+                out.push(next);
+                if step + 1 < n_gen {
+                    logits = eng.forward(next)?;
+                }
+            }
+            if n_gen > 1 {
+                let dt = t0.elapsed();
+                eprintln!("generation {} tok in {:.2?} ({:.1} tok/s)", n_gen - 1, dt, (n_gen - 1) as f64 / dt.as_secs_f64());
+            }
+            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            Ok(())
+        }
         Some("qwen4-ref") => {
             // qwen4-ref <first part.gguf> <comma-separated token ids> <n_gen>: CPU reference of Qwen4, greedy
             let files = qwen4::Files::open(&path)?;
