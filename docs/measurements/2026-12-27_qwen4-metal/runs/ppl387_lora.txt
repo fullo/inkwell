@@ -1,0 +1,11 @@
+LoRA ../../../models/lora-uncensored-qwen4/adapter_model.safetensors: rank 2, layers 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33, id 06d3def6a8db4cb0
+qwen4 metal: Apple M5 Pro kernels compiled in 54.42ms
+qwen4 metal: 16.03 GiB of weights mapped without a copy, 0.25 GiB of own buffers (context 4096), 17.76 GiB recommended for the GPU
+loaded in 59.40ms
+metal memory: 16.03 GiB mapped weights + 0.25 GiB own buffers; Metal reports 16.67 GiB allocated
+nll: 386 predictions from position 0, mean NLL 1.4191, perplexity 4.133
+prompt 387 tok in 8.30s (46.6 tok/s, one token at a time)
+metal memory: 16.03 GiB mapped weights + 0.25 GiB own buffers; Metal reports 16.67 GiB allocated
+kernels per token: 1247
+generated: 760
+text: "The"
