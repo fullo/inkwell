@@ -550,18 +550,25 @@ fn main() -> Result<()> {
             let mut st = m.new_state();
             let mut logits = Vec::new();
             let t0 = std::time::Instant::now();
-            // INKWELL_DUMP_LOGITS=FILE: the f32 logits of every prompt position, row after row
-            let mut dump = Vec::new();
-            for &t in &toks {
+            // INKWELL_DUMP_LOGITS=FILE: the f32 logits of every prompt position from INKWELL_DUMP_FROM (default 0)
+            // on, row after row, written as they come
+            let mut dump = match std::env::var("INKWELL_DUMP_LOGITS") {
+                Ok(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
+                Err(_) => None,
+            };
+            let from: usize = std::env::var("INKWELL_DUMP_FROM").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
+            for (i, &t) in toks.iter().enumerate() {
                 logits = m.forward(&mut st, t)?;
-                if std::env::var_os("INKWELL_DUMP_LOGITS").is_some() {
-                    dump.extend(logits.iter().flat_map(|v| v.to_le_bytes()));
+                if let (Some(w), true) = (dump.as_mut(), i >= from) {
+                    use std::io::Write;
+                    w.write_all(&logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
                 }
             }
-            eprintln!("prefill {} tok in {:.2?}", toks.len(), t0.elapsed());
-            if let Ok(p) = std::env::var("INKWELL_DUMP_LOGITS") {
-                std::fs::write(&p, &dump)?;
+            if let Some(mut w) = dump {
+                use std::io::Write;
+                w.flush()?;
             }
+            eprintln!("prefill {} tok in {:.2?}", toks.len(), t0.elapsed());
             let mut out = Vec::new();
             for step in 0..n_gen {
                 let mut idx: Vec<usize> = (0..logits.len()).collect();

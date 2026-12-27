@@ -223,6 +223,13 @@ impl Model {
     pub fn load(g: &'static Gguf) -> Result<Self> {
         // "inkling2" (legacy layout, one block of hparams per layer visit) or "inkling2_loop" (physical layers)
         let arch = g.kv.get("general.architecture").and_then(|v| v.as_str()).unwrap_or("inkling2").to_string();
+        match arch.as_str() {
+            "inkling2" | "inkling2_loop" => {}
+            "qwen4exp" => bail!(
+                "{arch}: Qwen4 has no GPU engine yet; only its CPU reference runs (inkwell qwen4-ref <first part.gguf> <ids> <n_gen>)"
+            ),
+            _ => bail!("unsupported GGUF architecture {arch:?}: Inkwell runs inkling2 and inkling2_loop"),
+        }
         let legacy = arch == "inkling2";
         let pfx = arch.clone();
         let u = |k: &str| g.u(&format!("{pfx}.{k}")).map(|v| v as usize);

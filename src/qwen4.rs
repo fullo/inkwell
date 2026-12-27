@@ -70,7 +70,11 @@ pub struct Config {
     pub head_dim: usize,
     pub n_rot: usize,
     pub rope_base: f32,
+    /// QSA: tokens kept by the top blocks (indexer top_k), block size, indexer heads and head size
     pub qsa_budget: usize,
+    pub qsa_block: usize,
+    pub idx_heads: usize,
+    pub idx_dim: usize,
     // gated delta net
     pub k_heads: usize,
     pub v_heads: usize,
@@ -122,6 +126,11 @@ enum Mixer {
         q_norm: Vec<f32>,
         k_norm: Vec<f32>,
         o: W,
+        // the QSA indexer: one pooled key per block of qsa_block tokens, scored by idx_heads query heads
+        iq: W,
+        ik: W,
+        iq_norm: Vec<f32>,
+        ik_norm: Vec<f32>,
     },
 }
 
@@ -154,7 +163,8 @@ pub struct Model {
 /// Per-layer recurrent state.
 enum LState {
     Linear { conv: Vec<f32>, s: Vec<f32> }, // conv: [n_conv-1][channels]; s: [v_heads][d][d], s[j*d+i] = S[i][j]
-    Full { k: Vec<f32>, v: Vec<f32> },     // [pos][n_head_kv*head_dim]
+    // k, v: [pos][n_head_kv*head_dim]; kraw: [pos][idx_dim] raw indexer keys; pooled: [block][idx_dim]
+    Full { k: Vec<f32>, v: Vec<f32>, kraw: Vec<f32>, pooled: Vec<f32> },     // [pos][n_head_kv*head_dim]
 }
 
 pub struct State {
@@ -351,6 +361,16 @@ impl Model {
             n_rot: u("rope.dimension_count")?,
             rope_base: g.f("qwen4exp.rope.freq_base")? as f32,
             qsa_budget: u("attention.indexer.top_k")?,
+            qsa_block: {
+                // one block size for every QSA layer (0 marks the linear layers)
+                let r: Vec<u64> = arr("attention.compress_ratios")?.into_iter().filter(|&v| v > 0).collect();
+                match r.first() {
+                    Some(&b) if r.iter().all(|&v| v == b) => b as usize,
+                    _ => bail!("qwen4exp.attention.compress_ratios: expected one block size, got {r:?}"),
+                }
+            },
+            idx_heads: u("attention.indexer.head_count")?,
+            idx_dim: u("attention.indexer.key_length")?,
             k_heads: u("ssm.group_count")?,
             v_heads: u("ssm.time_step_rank")?,
             d_state: u("ssm.state_size")?,
@@ -406,6 +426,10 @@ impl Model {
                     q_norm: f.v32(&p("attn_q_norm.weight"))?,
                     k_norm: f.v32(&p("attn_k_norm.weight"))?,
                     o: f.w(&p("attn_output.weight"))?,
+                    iq: f.w(&p("indexer.q_proj.weight"))?,
+                    ik: f.w(&p("indexer.k_proj.weight"))?,
+                    iq_norm: f.v32(&p("indexer.q_norm.weight"))?,
+                    ik_norm: f.v32(&p("indexer.k_norm.weight"))?,
                 }
             };
             layers.push(Layer {
@@ -446,7 +470,7 @@ impl Model {
                     conv: vec![0.0; (c.n_conv - 1) * channels],
                     s: vec![0.0; c.v_heads * c.d_state * c.d_state],
                 },
-                Mixer::Full { .. } => LState::Full { k: Vec::new(), v: Vec::new() },
+                Mixer::Full { .. } => LState::Full { k: Vec::new(), v: Vec::new(), kraw: Vec::new(), pooled: Vec::new() },
             })
             .collect();
         let hist = (c.ple_kernel - 1) * c.ple_ngram;
@@ -630,7 +654,9 @@ impl Model {
 
     fn full_attn(&self, l: &Mixer, ls: &mut LState, x: &[f32], pos: usize) -> Vec<f32> {
         let c = &self.cfg;
-        let (Mixer::Full { q, k, v, q_norm, k_norm, o }, LState::Full { k: kc, v: vc }) = (l, ls) else { unreachable!() };
+        let (Mixer::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm }, LState::Full { k: kc, v: vc, kraw, pooled }) = (l, ls) else {
+            unreachable!()
+        };
         let hd = c.head_dim;
         let qg = q.mv(x);
         let mut kk = k.mv(x);
@@ -661,7 +687,7 @@ impl Model {
         }
         kc.extend_from_slice(&kk);
         vc.extend_from_slice(&vv);
-        let n = pos + 1;
+        let cells = self.qsa_cells(x, pos, iq, ik, iq_norm, ik_norm, kraw, pooled);
         let kvd = c.n_head_kv * hd;
         let scale = 1.0 / (hd as f32).sqrt();
         let group = c.n_head / c.n_head_kv;
@@ -669,13 +695,13 @@ impl Model {
         for h in 0..c.n_head {
             let kh = h / group;
             let qh = &qs[h * hd..(h + 1) * hd];
-            let sc: Vec<f32> = (0..n).map(|t| dot(qh, &kc[t * kvd + kh * hd..t * kvd + (kh + 1) * hd]) * scale).collect();
+            let sc: Vec<f32> = cells.iter().map(|&t| dot(qh, &kc[t * kvd + kh * hd..t * kvd + (kh + 1) * hd]) * scale).collect();
             let mx = sc.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
             let e: Vec<f32> = sc.iter().map(|s| (s - mx).exp()).collect();
             let z: f32 = e.iter().sum();
             let oh = &mut out[h * hd..(h + 1) * hd];
-            for t in 0..n {
-                let w = e[t] / z;
+            for (j, &t) in cells.iter().enumerate() {
+                let w = e[j] / z;
                 let vt = &vc[t * kvd + kh * hd..t * kvd + (kh + 1) * hd];
                 oh.iter_mut().zip(vt).for_each(|(a, b)| *a += w * b);
             }
@@ -685,6 +711,67 @@ impl Model {
         }
         dbg("attn_gated", &out);
         o.mv(&out)
+    }
+
+    /// The cells a QSA layer attends to at `pos`, in ascending order: the members of the top-scoring
+    /// complete blocks (at most qsa_budget/qsa_block of them) plus the incomplete block the token is in.
+    /// A block is visible from its last member on. With fewer visible blocks than the budget every block
+    /// is kept, so up to qsa_budget tokens this is dense causal attention.
+    #[allow(clippy::too_many_arguments)]
+    fn qsa_cells(
+        &self,
+        x: &[f32],
+        pos: usize,
+        iq: &W,
+        ik: &W,
+        iq_norm: &[f32],
+        ik_norm: &[f32],
+        kraw: &mut Vec<f32>,
+        pooled: &mut Vec<f32>,
+    ) -> Vec<usize> {
+        let c = &self.cfg;
+        let (bs, id) = (c.qsa_block, c.idx_dim);
+        kraw.extend_from_slice(&ik.mv(x));
+        if (pos + 1) % bs == 0 {
+            // pooled key: mean of the block's raw keys, rms-normed, rotated to the block's first member
+            let b0 = pos + 1 - bs;
+            let mut m = vec![0f32; id];
+            for t in b0..=pos {
+                m.iter_mut().zip(&kraw[t * id..(t + 1) * id]).for_each(|(a, v)| *a += v);
+            }
+            m.iter_mut().for_each(|v| *v /= bs as f32);
+            let mut m = rms_norm(&m, c.eps);
+            mul(&mut m, ik_norm);
+            self.rope(&mut m, b0);
+            pooled.extend_from_slice(&m);
+        }
+        let n_blocks = pooled.len() / id;
+        let tail = n_blocks * bs..pos + 1;
+        let keep = c.qsa_budget / bs;
+        // INKWELL_QSA_DENSE=1: attend to every cell, to measure what the selection changes
+        if n_blocks <= keep || std::env::var_os("INKWELL_QSA_DENSE").is_some() {
+            return (0..=pos).collect();
+        }
+        let qv = iq.mv(x);
+        let mut qh: Vec<Vec<f32>> = Vec::with_capacity(c.idx_heads);
+        for h in 0..c.idx_heads {
+            let mut v = rms_norm(&qv[h * id..(h + 1) * id], c.eps);
+            mul(&mut v, iq_norm);
+            self.rope(&mut v, pos);
+            qh.push(v);
+        }
+        let w = 1.0 / (id as f32).sqrt();
+        let score: Vec<f32> = (0..n_blocks)
+            .map(|b| {
+                let kb = &pooled[b * id..(b + 1) * id];
+                qh.iter().map(|q| w * dot(q, kb).max(0.0)).sum()
+            })
+            .collect();
+        let mut order: Vec<usize> = (0..n_blocks).collect();
+        order.sort_by(|&a, &b| score[b].partial_cmp(&score[a]).unwrap().then(a.cmp(&b)));
+        let mut picked = order[..keep].to_vec();
+        picked.sort_unstable();
+        picked.iter().flat_map(|&b| b * bs..(b + 1) * bs).chain(tail).collect()
     }
 
     fn moe(&self, l: &Layer, x: &[f32], il: usize) -> Vec<f32> {
@@ -733,9 +820,6 @@ impl Model {
     pub fn forward(&self, st: &mut State, token: u32) -> Result<Vec<f32>> {
         let c = &self.cfg;
         let d = c.n_embd;
-        if st.pos >= c.qsa_budget {
-            bail!("the CPU reference computes dense attention, which equals QSA only up to {} tokens", c.qsa_budget);
-        }
         let mut emb = vec![0f32; d];
         let t = &self.tok_embd;
         let o = token as usize * t.row_bytes;
