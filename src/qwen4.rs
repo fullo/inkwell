@@ -21,6 +21,8 @@ use std::path::Path;
 #[cfg(not(target_os = "macos"))]
 #[path = "qwen4_gpu.rs"]
 pub mod gpu;
+#[path = "qwen4_lora.rs"]
+pub mod lora;
 
 /// The weights of one model split over several GGUF files (`-00001-of-0000N.gguf`).
 pub struct Files {
@@ -162,6 +164,9 @@ pub struct Model {
     head_down: W,
     head_up: W,
     output: W,
+    /// the adapter (INKWELL_Q4_LORA) and whether it acts
+    pub lora: Option<lora::Lora>,
+    pub lora_on: bool,
 }
 
 /// Per-layer recurrent state.
@@ -460,7 +465,40 @@ impl Model {
             output: f.w("output.weight")?,
             tok_embd,
             cfg,
+            lora: None,
+            lora_on: false,
         })
+    }
+
+    /// Load a LoRA (see qwen4_lora.rs) and turn it on.
+    pub fn set_lora(&mut self, path: &Path) -> Result<()> {
+        let c = &self.cfg;
+        let sh = lora::Shape {
+            n_embd: c.n_embd,
+            n_expert: c.n_expert,
+            ff: self.layers[0].gate_exps.rows,
+            mix_in: c.v_heads * c.d_state,
+            k_heads: c.k_heads,
+            v_per_k: c.v_heads / c.k_heads,
+            head_v: c.d_state,
+        };
+        if c.n_head * c.head_dim != sh.mix_in {
+            bail!("LoRA: attention output input {} differs from the linear one {}", c.n_head * c.head_dim, sh.mix_in);
+        }
+        let recurrent: Vec<bool> = self.layers.iter().map(|l| matches!(l.mixer, Mixer::Linear { .. })).collect();
+        let l = lora::Lora::load(path, &sh, &recurrent)?;
+        eprintln!("LoRA {}: rank {}, layers {}, id {}", l.path, l.rank, l.layers.keys().map(|k| k.to_string()).collect::<Vec<_>>().join(","), l.id);
+        self.lora = Some(l);
+        self.lora_on = true;
+        Ok(())
+    }
+
+    fn lora_layer(&self, il: usize) -> Option<(&lora::LayerLora, usize)> {
+        if !self.lora_on {
+            return None;
+        }
+        let l = self.lora.as_ref()?;
+        l.layers.get(&il).map(|x| (x, l.rank))
     }
 
     pub fn new_state(&self) -> State {
@@ -661,10 +699,14 @@ impl Model {
             }
         }
         dbg(&format!("final_output-{il}"), &o);
-        out.mv(&o)
+        let mut y = out.mv(&o);
+        if let Some((lora::LayerLora { mix: Some((a, b)), .. }, r)) = self.lora_layer(il) {
+            lora::apply(a, b, r, &o, &mut y);
+        }
+        y
     }
 
-    fn full_attn(&self, l: &Mixer, ls: &mut LState, x: &[f32], pos: usize) -> Vec<f32> {
+    fn full_attn(&self, l: &Mixer, ls: &mut LState, x: &[f32], pos: usize, il: usize) -> Vec<f32> {
         let c = &self.cfg;
         let (Mixer::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm }, LState::Full { k: kc, v: vc, kraw, pooled }) = (l, ls) else {
             unreachable!()
@@ -722,7 +764,11 @@ impl Model {
             }
         }
         dbg("attn_gated", &out);
-        o.mv(&out)
+        let mut y = o.mv(&out);
+        if let Some((lora::LayerLora { mix: Some((a, b)), .. }, r)) = self.lora_layer(il) {
+            lora::apply(a, b, r, &out, &mut y);
+        }
+        y
     }
 
     /// The cells a QSA layer attends to at `pos`, in ascending order: the members of the top-scoring
@@ -803,6 +849,9 @@ impl Model {
         let mut gbuf = vec![0f32; ff];
         let mut ubuf = vec![0f32; ff];
         let mut dbuf = vec![0f32; d];
+        // LoRA on the down projections: t = sum_e w_e A_e h_e + g A_sh h_sh, then out += B t
+        let lo = self.lora_layer(il).and_then(|(x, r)| x.ffn.as_ref().map(|f| (f, r)));
+        let mut lt = vec![0f32; lo.map_or(0, |x| x.1)];
         for &ex in top {
             l.gate_exps.mvm(ex, x, &mut gbuf);
             l.up_exps.mvm(ex, x, &mut ubuf);
@@ -810,6 +859,12 @@ impl Model {
             l.down_exps.mvm(ex, &h, &mut dbuf);
             let w = probs[ex] / sum;
             out.iter_mut().zip(&dbuf).for_each(|(o, v)| *o += w * v);
+            if let Some(((_, a_ex, _), r)) = lo {
+                for k in 0..r {
+                    let row = &a_ex[(ex * r + k) * ff..(ex * r + k + 1) * ff];
+                    lt[k] += w * dot(row, &h);
+                }
+            }
         }
         dbg(&format!("ffn_moe_out-{il}"), &out);
         dbg(&format!("ffn_moe_topk-{il}"), &top.iter().map(|&i| i as f32).collect::<Vec<_>>());
@@ -825,6 +880,14 @@ impl Model {
         dbg(&format!("ffn_shexp-{il}"), &sh);
         dbg(&format!("shared_expert_gate-{il}"), &[sg, sg, sg]);
         out.iter_mut().zip(&sh).for_each(|(o, v)| *o += sg * v);
+        if let Some(((a_sh, _, b), r)) = lo {
+            for k in 0..r {
+                lt[k] += sg * dot(&a_sh[k * h.len()..(k + 1) * h.len()], &h);
+            }
+            for (i, o) in out.iter_mut().enumerate() {
+                *o += (0..r).map(|k| b[i * r + k] * lt[k]).sum::<f32>();
+            }
+        }
         out
     }
 
@@ -846,7 +909,7 @@ impl Model {
             dbg(&format!("hc_mixed-{i}"), &x);
             let y = match l.mixer {
                 Mixer::Linear { .. } => self.linear_attn(&l.mixer, &mut st.layers[i], &x, i),
-                Mixer::Full { .. } => self.full_attn(&l.mixer, &mut st.layers[i], &x, pos),
+                Mixer::Full { .. } => self.full_attn(&l.mixer, &mut st.layers[i], &x, pos, i),
             };
             dbg(&format!("attn_out-{i}"), &y);
             self.hc_combine(&mut res, &y, &w);

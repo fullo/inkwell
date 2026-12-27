@@ -354,3 +354,55 @@ extern "C" __global__ void q4_ple_conv(float* res, const float* gated, const flo
     res[ch] += gated[ch] + q4_silu(acc);
     ring[(long long)(pos % hist) * C + ch] = x;
 }
+
+// LoRA (qwen4_lora.rs): y += B (A x), A [r][n_in], B [n_out][r]; every CTA computes the r dot products (r <= 16).
+// on[0] == 0: nothing (the adapter is switched per request without other changes).
+extern "C" __global__ void q4_lora(const float* x, int n_in, const float* A, const float* B, int r, int n_out, float* y,
+                                   const int* on) {
+    __shared__ float red[32];
+    __shared__ float t[16];
+    if (on[0] == 0) return;
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int i = threadIdx.x; i < n_in; i += blockDim.x) acc += A[(long long)j * n_in + i] * x[i];
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) t[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * t[j];
+    y[o] += d;
+}
+
+// LoRA on the FFN down projections of a layer: t = sum_e w_e A_{ids[e]} h_e + sigmoid(sg) A_sh h_sh, y += B t.
+// eh: [k][ff] the routed experts' swiglu, Aex: [n_expert][r][ff], shh: [ff] the shared expert's swiglu.
+extern "C" __global__ void q4_lora_moe(const float* eh, const int* ids, const float* w, int k, const float* Aex,
+                                       const float* shh, const float* sg, const float* Ash, int ff, const float* B, int r,
+                                       int n_out, float* y, const int* on) {
+    __shared__ float red[32];
+    __shared__ float t[16];
+    if (on[0] == 0) return;
+    float g = q4_sigm(sg[0]);
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int e = 0; e < k; e++) {
+            const float* a = Aex + ((long long)ids[e] * r + j) * ff;
+            float s = 0.0f;
+            for (int i = threadIdx.x; i < ff; i += blockDim.x) s += a[i] * eh[e * ff + i];
+            acc += w[e] * s;
+        }
+        float s = 0.0f;
+        for (int i = threadIdx.x; i < ff; i += blockDim.x) s += Ash[j * ff + i] * shh[i];
+        acc += g * s;
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) t[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * t[j];
+    y[o] += d;
+}
