@@ -60,7 +60,7 @@ pub fn gemv_name(t: crate::gguf::GgmlType) -> Option<&'static str> {
         IQ1_S => "gemv_iq1_s",
         IQ4_XS => "gemv_iq4_xs",
         // IQ3_S: only the Qwen4 path has a GEMV for it (metal/qwen4.rs)
-        IQ3_S | Other(_) => return None,
+        IQ3_S | MXFP4 | Other(_) => return None,
     })
 }
 

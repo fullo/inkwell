@@ -228,6 +228,9 @@ impl Model {
             "qwen4exp" => bail!(
                 "{arch}: Qwen4 has no GPU engine yet; only its CPU reference runs (inkwell qwen4-ref <first part.gguf> <ids> <n_gen>)"
             ),
+            "nemochonk" => bail!(
+                "{arch}: Mistral 5 Nano has no GPU engine yet; only its CPU reference runs (inkwell mistral5-ref <gguf> <ids> <n_gen>)"
+            ),
             _ => bail!("unsupported GGUF architecture {arch:?}: Inkwell runs inkling2 and inkling2_loop"),
         }
         let legacy = arch == "inkling2";

@@ -47,6 +47,13 @@ fn hf(b: &[u8], o: usize) -> f32 {
     f16_to_f32(rd16(b, o))
 }
 
+/// E8M0 scale as ggml_e8m0_to_fp32_half: 2^(x-128), subnormal for x < 2.
+#[inline]
+pub fn e8m0_to_f32_half(x: u8) -> f32 {
+    let bits = if x < 2 { 0x0020_0000u32 << x } else { ((x - 1) as u32) << 23 };
+    f32::from_bits(bits)
+}
+
 /// Unsigned E4M3 scale as in ggml_ue4m3_to_fp32 (includes the 0.5 that undoes the doubled FP4 table).
 #[inline]
 pub fn ue4m3_to_f32(x: u8) -> f32 {
@@ -144,6 +151,17 @@ pub fn dequant(ty: GgmlType, src: &[u8], y: &mut [f32]) {
                 for j in 0..16 {
                     yb[j] = d * KVALUES_IQ4NL[(b[2 + j] & 0xf) as usize] as f32;
                     yb[j + 16] = d * KVALUES_IQ4NL[(b[2 + j] >> 4) as usize] as f32;
+                }
+            }
+        }
+        GgmlType::MXFP4 => {
+            // E8M0 scale (2^(e-128), the half that undoes the doubled FP4 table), then 16 bytes of packed E2M1:
+            // low nibbles are the first 16 values, high nibbles the last 16 (dequantize_row_mxfp4)
+            for (b, yb) in src.chunks_exact(17).zip(y.chunks_exact_mut(32)) {
+                let d = e8m0_to_f32_half(b[0]);
+                for j in 0..16 {
+                    yb[j] = KVALUES_FP4[(b[1 + j] & 0xf) as usize] as f32 * d;
+                    yb[j + 16] = KVALUES_FP4[(b[1 + j] >> 4) as usize] as f32 * d;
                 }
             }
         }
@@ -432,6 +450,22 @@ mod tests {
         dequant(GgmlType::IQ3_S, &src, &mut y);
         for (i, (a, b)) in y.iter().zip(&want).enumerate() {
             assert_eq!(a, b, "IQ3_S value {i}");
+        }
+    }
+
+    /// MXFP4 (the routed experts of Mistral 5 Nano): 6 blocks with random codes and scales 0, 1, 2, 100, 127 and
+    /// 200 (subnormal, normal, large), the values from llama.cpp's gguf-py at b13759 (MXFP4.dequantize_blocks).
+    #[test]
+    fn dequant_mxfp4_matches_gguf_py() {
+        let g: serde_json::Value = serde_json::from_str(include_str!("testdata/dequant_mxfp4_golden.json")).unwrap();
+        let hex = g["bytes"].as_str().unwrap();
+        let src: Vec<u8> = (0..hex.len() / 2).map(|i| u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).unwrap()).collect();
+        let want: Vec<f32> = g["values"].as_array().unwrap().iter().map(|v| v.as_f64().unwrap() as f32).collect();
+        assert_eq!(row_bytes(GgmlType::MXFP4, want.len()), src.len());
+        let mut y = vec![0f32; want.len()];
+        dequant(GgmlType::MXFP4, &src, &mut y);
+        for (i, (a, b)) in y.iter().zip(&want).enumerate() {
+            assert_eq!(a.to_bits(), b.to_bits(), "MXFP4 value {i}: {a} here, {b} in gguf-py");
         }
     }
 

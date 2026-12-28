@@ -12,6 +12,7 @@ mod gpu;
 mod kvfile;
 mod loopguard;
 mod lora;
+mod mistral5;
 mod model;
 mod modelhash;
 mod quant;
@@ -786,6 +787,64 @@ fn main() -> Result<()> {
             if let Some(mut w) = dump {
                 use std::io::Write;
                 w.flush()?;
+            }
+            eprintln!("prefill {} tok in {:.2?}", toks.len(), t0.elapsed());
+            let mut out = Vec::new();
+            for step in 0..n_gen {
+                let mut idx: Vec<usize> = (0..logits.len()).collect();
+                idx.sort_by(|&a, &b| logits[b].partial_cmp(&logits[a]).unwrap());
+                let mx = logits[idx[0]];
+                let z: f32 = logits.iter().map(|v| (v - mx).exp()).sum();
+                let top: Vec<String> = idx[..5].iter().map(|&i| format!("{i}:{:.4}", (logits[i] - mx).exp() / z)).collect();
+                println!("step {step}: {}", top.join(" "));
+                let next = idx[0] as u32;
+                out.push(next);
+                if step + 1 < n_gen {
+                    logits = m.forward(&mut st, next)?;
+                }
+            }
+            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            Ok(())
+        }
+        Some("mistral5-tok") => {
+            // mistral5-tok <first part.gguf> <text file>: the token ids of the text, comma-separated, after the BOS
+            // (tekken adds it, as llama-tokenize does). INKWELL_NANO_CHAT=<low|high|max> wraps the text as one user
+            // message of the chat template instead (tokenizer::mistral5_chat_prompt, which writes the BOS itself).
+            let files = qwen4::Files::open(&path)?;
+            let tk = tokenizer::Tokenizer::load(files.meta())?;
+            let text = std::fs::read_to_string(&args[3])?;
+            let text = match std::env::var("INKWELL_NANO_CHAT") {
+                Ok(e) => tokenizer::mistral5_chat_prompt(&[("user".to_string(), text)], &e),
+                Err(_) => format!("<s>{text}"),
+            };
+            println!("{}", tk.encode(&text).iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            Ok(())
+        }
+        Some("mistral5-ref") => {
+            // mistral5-ref <first part.gguf> <comma-separated token ids> <n_gen>: CPU reference of Mistral 5 Nano,
+            // greedy. INKWELL_DUMP_LOGITS / INKWELL_DUMP_FROM as qwen4-ref.
+            let files = qwen4::Files::open(&path)?;
+            let m = mistral5::Model::load(&files)?;
+            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let mut st = m.new_state();
+            let mut logits = Vec::new();
+            let t0 = std::time::Instant::now();
+            let mut dump = match std::env::var("INKWELL_DUMP_LOGITS") {
+                Ok(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
+                Err(_) => None,
+            };
+            let from: usize = std::env::var("INKWELL_DUMP_FROM").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
+            for (i, &t) in toks.iter().enumerate() {
+                logits = m.forward(&mut st, t)?;
+                if let (Some(w), true) = (dump.as_mut(), i >= from) {
+                    use std::io::Write;
+                    w.write_all(&logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
+                    w.flush()?;
+                }
+                if std::env::var_os("INKWELL_PROGRESS").is_some() {
+                    eprintln!("token {} of {} at {:.1?}", i + 1, toks.len(), t0.elapsed());
+                }
             }
             eprintln!("prefill {} tok in {:.2?}", toks.len(), t0.elapsed());
             let mut out = Vec::new();

@@ -507,7 +507,7 @@ fn type_code(t: GgmlType) -> i32 {
         GgmlType::Q2_0 => 13,
         GgmlType::IQ1_S => 14,
         GgmlType::IQ4_XS => 15,
-        GgmlType::IQ3_S | GgmlType::Other(_) => -1,
+        GgmlType::IQ3_S | GgmlType::MXFP4 | GgmlType::Other(_) => -1,
     }
 }
 
@@ -2320,6 +2320,7 @@ impl Engine {
             GgmlType::IQ1_S => "gemv_iq1_s",
             GgmlType::IQ4_XS => "gemv_iq4_xs",
             GgmlType::IQ3_S => bail!("no gemv for type IQ3_S"),
+            GgmlType::MXFP4 => bail!("no gemv for type MXFP4"),
             GgmlType::Other(t) => bail!("no gemv for type {t}"),
         };
         // enough CTAs to fill the 36 SMs: small matrices get fewer rows per CTA

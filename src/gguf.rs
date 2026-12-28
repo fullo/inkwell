@@ -27,6 +27,7 @@ pub enum GgmlType {
     Q2_0,
     IQ1_S,
     IQ4_XS,
+    MXFP4,
     Other(u32),
 }
 
@@ -53,6 +54,8 @@ impl GgmlType {
             42 => Self::Q2_0,
             19 => Self::IQ1_S,
             23 => Self::IQ4_XS,
+            // 32 e2m1 values sharing one E8M0 (power of two) scale: 1 + 16 bytes
+            39 => Self::MXFP4,
             o => Self::Other(o),
         }
     }
@@ -76,6 +79,7 @@ impl GgmlType {
             Self::Q2_0 => (64, 18),
             Self::IQ1_S => (256, 50),
             Self::IQ4_XS => (256, 136),
+            Self::MXFP4 => (32, 17),
             Self::Other(_) => return None,
         })
     }
