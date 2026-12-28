@@ -1,0 +1,3 @@
+nng-1 exit 0 919cd4d0d3968581 generation 7 tok in 1.11s (6.32 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 90.8 ms/token
+nng-2 exit 0 919cd4d0d3968581 generation 7 tok in 1.19s (5.90 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 102.9 ms/token
+nng-3 exit 0 919cd4d0d3968581 generation 7 tok in 1.83s (3.82 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 193.7 ms/token
