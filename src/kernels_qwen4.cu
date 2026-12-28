@@ -102,6 +102,148 @@ extern "C" __global__ void q4_hc_mixed(const float* xn, const float* gate, float
     out[i] = acc / (float)hc;
 }
 
+// hc_mix before the up projection, in one launch (decode): the grouped rms norm of res, the down/inject projection
+// (Q8_0 rows), /hc and silu. lo[r] = silu(sum_s scale_s * sum_{i in s} W[r][i] res[i] nw[i] / hc), the same sum as
+// gnorm + gemv + hc_lo in another order. CTAs below nrc: Q4_HC_R rows each, a partial dot per stream; the hc CTAs
+// after them: the sum of squares of one stream; the last CTA to finish (done counter, reset by it) combines them.
+// buf: [part n*hc | ss hc | scale hc]; scale is kept for q4_hc_mixed_n.
+#define Q4_HC_R 4
+#define Q4_HC_S 8
+extern "C" __global__ void q4_hc_down(const float* res, const float* nw, const u8* W, int rb, float* buf, unsigned* done,
+                                      float* lo, int d, int hc, int n, int n_lo, float inv_hc, float eps) {
+    __shared__ float red[32];
+    __shared__ float acc[Q4_HC_R * Q4_HC_S];
+    __shared__ int last;
+    const int nrc = (n + Q4_HC_R - 1) / Q4_HC_R;
+    float* part = buf;
+    float* ss = buf + n * hc;
+    float* scale = ss + hc;
+    const int lane = threadIdx.x & 31;
+    if ((int)blockIdx.x < nrc) {
+        if (threadIdx.x < Q4_HC_R * Q4_HC_S) acc[threadIdx.x] = 0.0f;
+        __syncthreads();
+        const int r0 = blockIdx.x * Q4_HC_R;
+        const int ng = d * hc / 8;
+        // ng is a multiple of blockDim and d/8 of 32: one stream per warp and iteration
+        for (int g = threadIdx.x; g < ng; g += blockDim.x) {
+            const int st = g * 8 / d;
+            float xv[8];
+            const float4* rp = (const float4*)(res + g * 8);
+            const float4* wp = (const float4*)(nw + g * 8);
+            float4 a0 = rp[0], a1 = rp[1], b0 = wp[0], b1 = wp[1];
+            xv[0] = a0.x * b0.x; xv[1] = a0.y * b0.y; xv[2] = a0.z * b0.z; xv[3] = a0.w * b0.w;
+            xv[4] = a1.x * b1.x; xv[5] = a1.y * b1.y; xv[6] = a1.z * b1.z; xv[7] = a1.w * b1.w;
+            #pragma unroll
+            for (int r = 0; r < Q4_HC_R; r++) {
+                const int row = r0 + r;
+                float v = 0.0f;
+                if (row < n) {
+                    float wv[8];
+                    deq8<T_Q8_0>(W + (long long)row * rb, g, wv);
+                    #pragma unroll
+                    for (int k = 0; k < 8; k++) v += wv[k] * xv[k];
+                }
+                v = warp_sum(v);
+                if (lane == 0) atomicAdd(&acc[r * Q4_HC_S + st], v);
+            }
+        }
+        __syncthreads();
+        if ((int)threadIdx.x < Q4_HC_R * hc) {
+            const int r = threadIdx.x / hc, st = threadIdx.x % hc, row = r0 + r;
+            if (row < n) part[row * hc + st] = acc[r * Q4_HC_S + st];
+        }
+    } else {
+        const int st = blockIdx.x - nrc;
+        float q = 0.0f;
+        for (int i = threadIdx.x; i < d; i += blockDim.x) {
+            float v = res[st * d + i];
+            q += v * v;
+        }
+        q = block_sum(q, red);
+        if (threadIdx.x == 0) ss[st] = q;
+    }
+    __threadfence();
+    __syncthreads();
+    if (threadIdx.x == 0) last = atomicAdd(done, 1u) == gridDim.x - 1;
+    __syncthreads();
+    if (!last) return;
+    __threadfence();
+    __shared__ float sc[Q4_HC_S];
+    if ((int)threadIdx.x < hc) {
+        float v = rsqrtf(__ldcg(ss + threadIdx.x) / (float)d + eps);
+        sc[threadIdx.x] = v;
+        scale[threadIdx.x] = v;
+    }
+    __syncthreads();
+    for (int row = threadIdx.x; row < n; row += blockDim.x) {
+        float v = 0.0f;
+        for (int st = 0; st < hc; st++) v += __ldcg(part + row * hc + st) * sc[st];
+        v *= inv_hc;
+        lo[row] = row < n_lo ? q4_silu(v) : v;
+    }
+    if (threadIdx.x == 0) *done = 0u;
+}
+
+// hc_mix after the up projection, with the norm of q4_hc_down: mixed = mean over the streams of
+// res_s * scale_s * nw_s * sigmoid(gate_s)
+extern "C" __global__ void q4_hc_mixed_n(const float* res, const float* nw, const float* scale, const float* gate, float* out,
+                                         int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= d) return;
+    float acc = 0.0f;
+    for (int s = 0; s < hc; s++) acc += res[s * d + i] * scale[s] * nw[s * d + i] * q4_sigm(gate[s * d + i]);
+    out[i] = acc / (float)hc;
+}
+
+// moe: the gate and up projections of a slot and swiglu in one launch, as two gemv_* plus q4_swiglu: one warp per
+// row of both matrices (same type and row size), x staged once; h = silu(gate . x) * (up . x)
+template <int T>
+__device__ void q4_gemv2_impl(const u8* __restrict__ Wg, long long msg, const u8* __restrict__ Wu, long long msu, int row_bytes,
+                              const int* __restrict__ ids, const float* __restrict__ x, int x_stride, float* __restrict__ h,
+                              int h_stride, int rows, int cols, int rpc) {
+    extern __shared__ float xs[];
+    int slot = blockIdx.y;
+    int mat = ids ? ids[slot] : 0;
+    const float* xin = x + (long long)slot * x_stride;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) xs[i] = xin[i];
+    __syncthreads();
+    int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
+    int G = cols >> 3;
+    int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
+    const u8* gb = expert_w(Wg, msg, mat);
+    const u8* ub = expert_w(Wu, msu, mat);
+    for (int r = blockIdx.x * rpc + warp; r < r_end; r += nw) {
+        const u8* gp = gb + (long long)r * row_bytes;
+        const u8* up = ub + (long long)r * row_bytes;
+        float ag = 0.0f, au = 0.0f;
+        #pragma unroll 2
+        for (int g = lane; g < G; g += 32) {
+            float v[8], w[8];
+            deq8<T>(gp, g, v);
+            deq8<T>(up, g, w);
+            const float4* xp = (const float4*)(xs + g * 8);
+            float4 a = xp[0], c = xp[1];
+            ag += v[0] * a.x + v[1] * a.y + v[2] * a.z + v[3] * a.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
+            au += w[0] * a.x + w[1] * a.y + w[2] * a.z + w[3] * a.w + w[4] * c.x + w[5] * c.y + w[6] * c.z + w[7] * c.w;
+        }
+        ag = warp_sum(ag);
+        au = warp_sum(au);
+        if (lane == 0) h[(long long)slot * h_stride + r] = q4_silu(ag) * au;
+    }
+}
+#define Q4_GEMV2(NAME, T)                                                                                          \
+    extern "C" __global__ void NAME(const u8* Wg, long long msg, const u8* Wu, long long msu, int row_bytes,         \
+                                    const int* ids, const float* x, int x_stride, float* h, int h_stride, int rows, \
+                                    int cols, int rpc) {                                                            \
+        q4_gemv2_impl<T>(Wg, msg, Wu, msu, row_bytes, ids, x, x_stride, h, h_stride, rows, cols, rpc);              \
+    }
+Q4_GEMV2(q4_gemv2_q8_0, T_Q8_0)
+Q4_GEMV2(q4_gemv2_q4_k, T_Q4_K)
+Q4_GEMV2(q4_gemv2_q5_k, T_Q5_K)
+Q4_GEMV2(q4_gemv2_q6_k, T_Q6_K)
+Q4_GEMV2(q4_gemv2_iq4_nl, T_IQ4_NL)
+Q4_GEMV2(q4_gemv2_iq4_xs, T_IQ4_XS)
+
 // hc_combine: res_s += y * 2 sigmoid(w_s)
 extern "C" __global__ void q4_hc_combine(float* res, const float* y, const float* w, int d, int hc) {
     int i = blockIdx.x * blockDim.x + threadIdx.x;

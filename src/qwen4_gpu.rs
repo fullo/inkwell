@@ -41,7 +41,8 @@ pub fn compile() -> Result<cudarc::nvrtc::Ptx> {
 
 const FUNCS: &[&str] = &[
     "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
-    "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
+    "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_down", "q4_hc_mixed_n", "q4_gemv2_q8_0", "q4_gemv2_q4_k", "q4_gemv2_q5_k",
+    "q4_gemv2_q6_k", "q4_gemv2_iq4_nl", "q4_gemv2_iq4_xs", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
     "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
     "q4_ple_conv", "q4_lora", "q4_lora_moe", "q4_lru", "q4_swap", "q4_count", "q4_qsa_select",
     // prompt reading in chunks
@@ -194,6 +195,9 @@ struct LG {
 
 /// Work buffers (device addresses), sized for the largest use.
 struct Bufs {
+    /// q4_hc_down: partial dots, sums of squares, scales; and its done counter
+    hcp: u64,
+    hc_done: u64,
     res: u64,
     xn: u64,
     lo: u64,
@@ -324,6 +328,13 @@ pub struct Engine<'m> {
     /// the step as one CUDA graph, captured at the first step (INKWELL_NO_GRAPH=1: launched kernel by kernel)
     graph: Option<CudaGraph>,
     no_graph: bool,
+    /// hc_mix in fewer launches (INKWELL_Q4_HC_FUSED=0: kernel by kernel)
+    hc_fused: bool,
+    /// gate, up and swiglu of the experts in one launch (INKWELL_Q4_FFN_FUSED=0: three)
+    ffn_fused: bool,
+    /// INKWELL_Q4_PROF=1 with INKWELL_NO_GRAPH=1: seconds of each part of the decode steps (embed, hc, delta net,
+    /// attention, moe, head, PLE), with a synchronization after each
+    dprof: std::cell::RefCell<Option<(std::time::Instant, [f64; 7])>>,
 }
 
 /// The quantized KV of one full-attention layer: buffers and the Q4KV struct the kernels read (kernels_qwen4.cu).
@@ -731,6 +742,8 @@ impl<'m> Engine<'m> {
         let n_blocks = max_ctx / c.qsa_block + 1;
         let f4 = |n: usize| n * 4;
         let mut b = Bufs {
+            hcp: mem.dev(f4(4096))?,
+            hc_done: mem.dev(16)?,
             res: mem.dev(f4(hd))?,
             xn: mem.dev(f4(hd))?,
             lo: mem.dev(f4(1024))?,
@@ -922,6 +935,11 @@ impl<'m> Engine<'m> {
             hp,
             graph: None,
             no_graph: std::env::var_os("INKWELL_NO_GRAPH").is_some(),
+            hc_fused: std::env::var("INKWELL_Q4_HC_FUSED").map_or(true, |v| v != "0"),
+            ffn_fused: std::env::var("INKWELL_Q4_FFN_FUSED").map_or(true, |v| v != "0"),
+            dprof: std::cell::RefCell::new(
+                (std::env::var_os("INKWELL_NO_GRAPH").is_some() && std::env::var_os("INKWELL_Q4_PROF").is_some()).then(|| (std::time::Instant::now(), [0f64; 7])),
+            ),
         })
     }
 
@@ -1023,6 +1041,32 @@ impl<'m> Engine<'m> {
         Ok(())
     }
 
+    /// h = silu(g . x) * (u . x) for n_slots slots in one launch (q4_gemv2_*); false when the two matrices differ in
+    /// type or shape, or the type has no such kernel (then nothing is launched)
+    fn gemv2_swiglu(&self, g: &T, u: &T, ids: u64, x: u64, h: u64, n_slots: usize) -> Result<bool> {
+        if !self.ffn_fused || g.ty != u.ty || g.rows != u.rows || g.cols != u.cols || g.row_bytes != u.row_bytes {
+            return Ok(false);
+        }
+        let name = match g.ty {
+            GgmlType::Q8_0 => "q4_gemv2_q8_0",
+            GgmlType::Q4_K => "q4_gemv2_q4_k",
+            GgmlType::Q5_K => "q4_gemv2_q5_k",
+            GgmlType::Q6_K => "q4_gemv2_q6_k",
+            GgmlType::IQ4_NL => "q4_gemv2_iq4_nl",
+            GgmlType::IQ4_XS => "q4_gemv2_iq4_xs",
+            _ => return Ok(false),
+        };
+        let rpc = if g.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
+        let f = self.f.get(name).unwrap();
+        let mut lb = self.stream.launch_builder(f);
+        let (msg, msu, rb, rows, cols, rpc_i, st) = (g.ms, u.ms, g.row_bytes as i32, g.rows as i32, g.cols as i32, rpc as i32, 0i32);
+        let hs = g.rows as i32;
+        lb.arg(&g.ptr).arg(&msg).arg(&u.ptr).arg(&msu).arg(&rb).arg(&ids).arg(&x).arg(&st).arg(&h).arg(&hs).arg(&rows).arg(&cols).arg(&rpc_i);
+        let cfg = LaunchConfig { grid_dim: (g.rows.div_ceil(rpc) as u32, n_slots as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: (g.cols * 4) as u32 };
+        unsafe { lb.launch(cfg) }?;
+        Ok(true)
+    }
+
     fn mv(&self, w: &T, x: u64, y: u64) -> Result<()> {
         self.gemv(w, 0, x, 0, y, 0, 1)
     }
@@ -1036,13 +1080,44 @@ impl<'m> Engine<'m> {
         let c = &self.m.cfg;
         let (d, hc) = (c.n_embd, c.hc);
         let b = &self.b;
-        self.gnorm(b.res, h.norm, b.xn, d, hc)?;
-        self.mv(&h.down, b.xn, b.lo)?;
         let n = h.down.rows;
         let n_lo = if inject { n - hc } else { n };
         if h.up.cols != n_lo {
             bail!("hc up: {} columns, {n_lo} low-rank values", h.up.cols);
         }
+        // one launch for norm, down projection and silu (Q8_0 rows, the shapes of Qwen4); else kernel by kernel
+        let fused = self.hc_fused && h.down.ty == GgmlType::Q8_0 && (d * hc / 8) % 256 == 0 && d % 256 == 0 && hc <= 8 && n * hc + 2 * hc <= 4096;
+        if fused {
+            let ctas = n.div_ceil(4) + hc;
+            self.launch(
+                "q4_hc_down",
+                ctas as u32,
+                256,
+                0,
+                &[
+                    A::P(b.res),
+                    A::P(h.norm),
+                    A::P(h.down.ptr),
+                    A::I(h.down.row_bytes as i32),
+                    A::P(b.hcp),
+                    A::P(b.hc_done),
+                    A::P(b.lo),
+                    A::I(d as i32),
+                    A::I(hc as i32),
+                    A::I(n as i32),
+                    A::I(n_lo as i32),
+                    A::F(1.0 / hc as f32),
+                    A::F(c.eps),
+                ],
+            )?;
+            self.mv(&h.up, b.lo, b.gate)?;
+            let scale = b.hcp + 4 * (n * hc + hc) as u64;
+            return self
+                .launch("q4_hc_mixed_n", d.div_ceil(256) as u32, 256, 0, &[A::P(b.res), A::P(h.norm), A::P(scale), A::P(b.gate), A::P(b.x), A::I(d as i32), A::I(hc as i32)])
+                .map(|_| n_lo);
+        }
+        self.gnorm(b.res, h.norm, b.xn, d, hc)?;
+        self.mv(&h.down, b.xn, b.lo)?;
         self.launch("q4_hc_lo", 1, 256, 0, &[A::P(b.lo), A::I(n_lo as i32), A::I(n as i32), A::F(1.0 / hc as f32)])?;
         self.mv(&h.up, b.lo, b.gate)?;
         self.launch("q4_hc_mixed", d.div_ceil(256) as u32, 256, 0, &[A::P(b.xn), A::P(b.gate), A::P(b.x), A::I(d as i32), A::I(hc as i32)])?;
@@ -1296,14 +1371,18 @@ impl<'m> Engine<'m> {
             lb.arg(&lr.swaps);
             unsafe { lb.launch(LaunchConfig { grid_dim: (g, k as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 }) }?;
         }
-        self.gemv(&l.gate_exps, b.ids, b.x, 0, b.eg, ff, k)?;
-        self.gemv(&l.up_exps, b.ids, b.x, 0, b.eu, ff, k)?;
-        self.launch("q4_swiglu", (k * ff).div_ceil(256) as u32, 256, 0, &[A::P(b.eg), A::P(b.eu), A::P(b.eh), A::I((k * ff) as i32)])?;
+        if !self.gemv2_swiglu(&l.gate_exps, &l.up_exps, b.ids, b.x, b.eh, k)? {
+            self.gemv(&l.gate_exps, b.ids, b.x, 0, b.eg, ff, k)?;
+            self.gemv(&l.up_exps, b.ids, b.x, 0, b.eu, ff, k)?;
+            self.launch("q4_swiglu", (k * ff).div_ceil(256) as u32, 256, 0, &[A::P(b.eg), A::P(b.eu), A::P(b.eh), A::I((k * ff) as i32)])?;
+        }
         self.gemv(&l.down_exps, b.ids, b.eh, ff, b.ed, d, k)?;
         let fs = l.gate_shexp.rows;
-        self.mv(&l.gate_shexp, b.x, b.shg)?;
-        self.mv(&l.up_shexp, b.x, b.shu)?;
-        self.launch("q4_swiglu", fs.div_ceil(256) as u32, 256, 0, &[A::P(b.shg), A::P(b.shu), A::P(b.shh), A::I(fs as i32)])?;
+        if !self.gemv2_swiglu(&l.gate_shexp, &l.up_shexp, 0, b.x, b.shh, 1)? {
+            self.mv(&l.gate_shexp, b.x, b.shg)?;
+            self.mv(&l.up_shexp, b.x, b.shu)?;
+            self.launch("q4_swiglu", fs.div_ceil(256) as u32, 256, 0, &[A::P(b.shg), A::P(b.shu), A::P(b.shh), A::I(fs as i32)])?;
+        }
         self.mv(&l.down_shexp, b.shh, b.shy)?;
         self.mv(&l.shexp_gate, b.x, b.sg)?;
         self.launch("q4_moe_out", d.div_ceil(256) as u32, 256, 0, &[A::P(b.ed), A::P(b.wts), A::P(b.shy), A::P(b.sg), A::P(b.y), A::I(d as i32), A::I(k as i32)])?;
@@ -1345,19 +1424,48 @@ impl<'m> Engine<'m> {
             0,
             &[A::P(self.embd.ptr), A::I(self.embd.row_bytes as i32), A::I(type_code(self.embd.ty)?), A::P(b.par), A::P(b.res), A::I(c.n_embd as i32), A::I(c.hc as i32)],
         )?;
+        let tick = |k: usize| -> Result<()> {
+            if let Some(pr) = self.dprof.borrow_mut().as_mut() {
+                self.stream.synchronize()?;
+                let now = std::time::Instant::now();
+                pr.1[k] += now.duration_since(pr.0).as_secs_f64();
+                pr.0 = now;
+            }
+            Ok(())
+        };
+        tick(0)?;
         for (il, l) in self.layers.iter().enumerate() {
             if let Some(p) = &l.ple {
                 self.ple(p)?;
+                tick(6)?;
             }
             let n_lo = self.hc_mix(&l.hca, true)?;
+            tick(1)?;
             self.mixer(&l.mx, &l.lora)?;
+            tick(if matches!(l.mx, Mx::Lin { .. }) { 2 } else { 3 })?;
             self.hc_combine(n_lo)?;
             let n_lo = self.hc_mix(&l.hcf, true)?;
+            tick(1)?;
             self.moe(il, l)?;
+            tick(4)?;
             self.hc_combine(n_lo)?;
+            tick(1)?;
         }
         self.hc_mix(&self.head, false)?;
-        self.mv(&self.output, b.x, b.logits)
+        self.mv(&self.output, b.x, b.logits)?;
+        tick(5)
+    }
+
+    /// The decode profile (INKWELL_Q4_PROF with INKWELL_NO_GRAPH): seconds per part, see `dprof`.
+    pub fn decode_profile(&self) -> Option<[f64; 7]> {
+        self.dprof.borrow().map(|p| p.1)
+    }
+
+    /// Start the decode profile again (the prompt's steps are left out).
+    pub fn reset_decode_profile(&self) {
+        if let Some(p) = self.dprof.borrow_mut().as_mut() {
+            *p = (std::time::Instant::now(), [0f64; 7]);
+        }
     }
 
     /// One token in, the logits of the next one out (as Model::forward).

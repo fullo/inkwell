@@ -698,6 +698,8 @@ fn main() -> Result<()> {
             }
             eprintln!("prompt {} tok in {:.2?} ({:.1} tok/s, {})", toks.len(), dt, toks.len() as f64 / dt.as_secs_f64(), if pre.is_some() { "in chunks" } else { "one token at a time" });
             let mut out = Vec::new();
+            #[cfg(not(target_os = "macos"))]
+            eng.reset_decode_profile();
             let t0 = std::time::Instant::now();
             for step in 0..n_gen {
                 let next = logits.iter().enumerate().fold(0, |b, (j, &v)| if v > logits[b] { j } else { b }) as u32;
@@ -709,6 +711,14 @@ fn main() -> Result<()> {
             if n_gen > 1 {
                 let dt = t0.elapsed();
                 eprintln!("generation {} tok in {:.2?} ({:.1} tok/s)", n_gen - 1, dt, (n_gen - 1) as f64 / dt.as_secs_f64());
+                #[cfg(not(target_os = "macos"))]
+                if let Some(p) = eng.decode_profile() {
+                    let ms = |x: f64| x * 1e3 / (n_gen - 1) as f64;
+                    eprintln!(
+                        "decode ms/token: embed {:.3} hc {:.3} delta net {:.3} attention {:.3} moe {:.3} head {:.3} ple {:.3}",
+                        ms(p[0]), ms(p[1]), ms(p[2]), ms(p[3]), ms(p[4]), ms(p[5]), ms(p[6])
+                    );
+                }
             }
             #[cfg(target_os = "macos")]
             {
