@@ -631,15 +631,12 @@ fn main() -> Result<()> {
             let mut logits = Vec::new();
             let t0 = std::time::Instant::now();
             // INKWELL_Q4_PREFILL=1: the prompt in chunks (all positions' logits when they are checked or scored)
-            #[cfg(not(target_os = "macos"))]
             let pre: Option<Vec<Vec<f32>>> = if std::env::var_os("INKWELL_Q4_PREFILL").is_some() {
                 let all = check > 0 || nll_from.is_some() || dump.is_some();
                 Some(eng.prefill(&toks, all)?)
             } else {
                 None
             };
-            #[cfg(target_os = "macos")]
-            let pre: Option<Vec<Vec<f32>>> = None;
             let pre_n = pre.as_ref().map(|p| p.len());
             let mut pre = pre.map(|p| p.into_iter());
             if pre_n == Some(1) && toks.len() > 1 {

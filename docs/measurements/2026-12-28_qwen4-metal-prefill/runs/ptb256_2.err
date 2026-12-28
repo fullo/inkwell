@@ -1,0 +1,8 @@
+qwen4 metal: Apple M5 Pro kernels compiled in 94.05ms
+qwen4 metal: 16.03 GiB of weights mapped without a copy, 0.50 GiB of own buffers (context 4096), 17.76 GiB recommended for the GPU
+loaded in 104.38ms
+metal memory: 16.03 GiB mapped weights + 0.50 GiB own buffers; Metal reports 16.92 GiB allocated
+prompt 2300 tok in 8.40s (273.9 tok/s, in chunks)
+metal memory: 16.03 GiB mapped weights + 0.50 GiB own buffers; Metal reports 16.92 GiB allocated
+kernels per token: 11307
+exit 0
