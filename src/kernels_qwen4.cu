@@ -112,7 +112,9 @@ extern "C" __global__ void q4_hc_mixed(const float* xn, const float* gate, float
 extern "C" __global__ void q4_hc_down(const float* res, const float* nw, const u8* W, int rb, float* buf, unsigned* done,
                                       float* lo, int d, int hc, int n, int n_lo, float inv_hc, float eps) {
     __shared__ float red[32];
-    __shared__ float acc[Q4_HC_R * Q4_HC_S];
+    // one partial per warp, summed in warp order at the end: the same bits at every run (a shared atomicAdd would
+    // add the warps in the order they arrive)
+    __shared__ float acc[32][Q4_HC_R * Q4_HC_S];
     __shared__ int last;
     const int nrc = (n + Q4_HC_R - 1) / Q4_HC_R;
     float* part = buf;
@@ -120,7 +122,8 @@ extern "C" __global__ void q4_hc_down(const float* res, const float* nw, const u
     float* scale = ss + hc;
     const int lane = threadIdx.x & 31;
     if ((int)blockIdx.x < nrc) {
-        if (threadIdx.x < Q4_HC_R * Q4_HC_S) acc[threadIdx.x] = 0.0f;
+        const int warp = threadIdx.x >> 5;
+        for (int i = threadIdx.x; i < 32 * Q4_HC_R * Q4_HC_S; i += blockDim.x) (&acc[0][0])[i] = 0.0f;
         __syncthreads();
         const int r0 = blockIdx.x * Q4_HC_R;
         const int ng = d * hc / 8;
@@ -144,13 +147,15 @@ extern "C" __global__ void q4_hc_down(const float* res, const float* nw, const u
                     for (int k = 0; k < 8; k++) v += wv[k] * xv[k];
                 }
                 v = warp_sum(v);
-                if (lane == 0) atomicAdd(&acc[r * Q4_HC_S + st], v);
+                if (lane == 0) acc[warp][r * Q4_HC_S + st] += v;
             }
         }
         __syncthreads();
         if ((int)threadIdx.x < Q4_HC_R * hc) {
             const int r = threadIdx.x / hc, st = threadIdx.x % hc, row = r0 + r;
-            if (row < n) part[row * hc + st] = acc[r * Q4_HC_S + st];
+            float v = 0.0f;
+            for (int w = 0; w < (int)(blockDim.x >> 5); w++) v += acc[w][r * Q4_HC_S + st];
+            if (row < n) part[row * hc + st] = v;
         }
     } else {
         const int st = blockIdx.x - nrc;
@@ -744,11 +749,19 @@ extern "C" __global__ void q4_lru(int il, const int* ids, int k, int n_exp, int 
         nmiss = 0;
     }
     __syncthreads();
-    if (threadIdx.x < k) {
-        int g = il * n_exp + ids[threadIdx.x];
-        int l = loc[g];
-        if (l >= 0) age[l] = tick;
-        else miss[atomicAdd(&nmiss, 1)] = g;
+    if (threadIdx.x < 32) {
+        // the misses in pick order (k <= 16, warp 0): the same swaps at every run
+        bool m = false;
+        int g = 0;
+        if ((int)threadIdx.x < k) {
+            g = il * n_exp + ids[threadIdx.x];
+            int l = loc[g];
+            if (l >= 0) age[l] = tick;
+            else m = true;
+        }
+        unsigned bal = __ballot_sync(0xffffffffu, m);
+        if (m) miss[__popc(bal & ((1u << threadIdx.x) - 1))] = g;
+        if (threadIdx.x == 0) nmiss = __popc(bal);
     }
     __syncthreads();
     int nm = nmiss;
