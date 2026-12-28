@@ -11,7 +11,7 @@ use super::{Hc, Mixer, Model};
 use crate::gguf::GgmlType;
 use crate::model::W;
 use anyhow::{Context, Result, bail};
-use cudarc::driver::{CudaContext, CudaFunction, CudaStream, LaunchConfig, PushKernelArg, result, sys};
+use cudarc::driver::{CudaContext, CudaFunction, CudaGraph, CudaStream, LaunchConfig, PushKernelArg, result, sys};
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -33,7 +33,7 @@ const FUNCS: &[&str] = &[
     "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
     "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
     "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
-    "q4_ple_conv", "q4_lora", "q4_lora_moe", "q4_lru", "q4_swap", "q4_count",
+    "q4_ple_conv", "q4_lora", "q4_lora_moe", "q4_lru", "q4_swap", "q4_count", "q4_qsa_select",
 ];
 
 fn type_code(t: GgmlType) -> Result<i32> {
@@ -210,7 +210,12 @@ struct Bufs {
     shh: u64,
     shy: u64,
     sg: u64,
+    /// the step's parameters [pos, token, -, -] then the PLE rows, filled from `hp` before each step
+    par: u64,
     ple_emb: u64,
+    /// QSA: this token's raw indexer key, [cells used, number of cells]
+    kr: u64,
+    meta: u64,
     pk: u64,
     pv: u64,
     pq: u64,
@@ -247,7 +252,15 @@ pub struct Engine<'m> {
     lru: Option<Lru>,
     /// device counters of the picks (INKWELL_Q4_COUNT), 0 when off
     counts: u64,
+    /// pinned host copy of the step's parameters (Bufs::par)
+    hp: *mut u8,
+    /// the step as one CUDA graph, captured at the first step (INKWELL_NO_GRAPH=1: launched kernel by kernel)
+    graph: Option<CudaGraph>,
+    no_graph: bool,
 }
+
+/// floats of PLE rows per token at most
+const PLE_MAX: usize = 4096;
 
 /// The expert cache (kernels_qwen4.cu q4_lru): device state and sizes.
 struct Lru {
@@ -547,7 +560,7 @@ impl<'m> Engine<'m> {
         let k = c.n_expert_used;
         let n_blocks = max_ctx / c.qsa_block + 1;
         let f4 = |n: usize| n * 4;
-        let b = Bufs {
+        let mut b = Bufs {
             res: mem.dev(f4(hd))?,
             xn: mem.dev(f4(hd))?,
             lo: mem.dev(f4(1024))?,
@@ -579,7 +592,10 @@ impl<'m> Engine<'m> {
             shh: mem.dev(f4(ff.max(4096)))?,
             shy: mem.dev(f4(d))?,
             sg: mem.dev(f4(16))?,
-            ple_emb: mem.dev(f4(4096))?,
+            par: 0,
+            ple_emb: 0,
+            kr: mem.dev(f4(c.idx_dim))?,
+            meta: mem.dev(f4(4))?,
             pk: mem.dev(f4(hd))?,
             pv: mem.dev(f4(d))?,
             pq: mem.dev(f4(hd))?,
@@ -588,6 +604,10 @@ impl<'m> Engine<'m> {
             pn: mem.dev(f4(hd))?,
             logits: mem.dev(f4(c.n_vocab))?,
         };
+        b.par = mem.dev(16 + f4(PLE_MAX))?;
+        b.ple_emb = b.par + 16;
+        let hp = unsafe { result::malloc_host(16 + f4(PLE_MAX), 0) }? as *mut u8;
+        mem.list.push((hp as u64, true));
         // the LoRA, a few MB
         let lora_on = mem.dev(16)?;
         let mut lora_rank = 0;
@@ -672,6 +692,9 @@ impl<'m> Engine<'m> {
             host_expert_layers: host_layers,
             lru,
             counts,
+            hp,
+            graph: None,
+            no_graph: std::env::var_os("INKWELL_NO_GRAPH").is_some(),
         })
     }
 
@@ -835,7 +858,7 @@ impl<'m> Engine<'m> {
                 A::P(b.pn),
                 A::P(p.conv),
                 A::P(p.ring),
-                A::I(self.pos as i32),
+                A::P(b.par),
                 A::I(hd as i32),
                 A::I(c.ple_kernel as i32),
                 A::I(c.ple_ngram as i32),
@@ -844,11 +867,10 @@ impl<'m> Engine<'m> {
         )
     }
 
-    /// The mixer of a layer: reads b.x, writes b.y. `keep` holds host buffers of async copies until the next sync.
-    fn mixer(&self, mx: &Mx, lo: &LoraG, keep: &mut Vec<Vec<i32>>) -> Result<()> {
+    /// The mixer of a layer: reads b.x, writes b.y.
+    fn mixer(&self, mx: &Mx, lo: &LoraG) -> Result<()> {
         let c = &self.m.cfg;
         let b = &self.b;
-        let pos = self.pos;
         match mx {
             Mx::Lin { qkvz, ba, a, dt_bias, conv, norm, out, s, hist } => {
                 let channels = 2 * c.k_heads * c.d_state + c.v_heads * c.d_state;
@@ -888,7 +910,7 @@ impl<'m> Engine<'m> {
                 self.mv(q, b.x, b.qg)?;
                 self.mv(k, b.x, b.kk)?;
                 self.mv(v, b.x, b.vv)?;
-                self.mv(ik, b.x, kraw + (pos * id * 4) as u64)?;
+                self.mv(ik, b.x, b.kr)?;
                 self.launch(
                     "q4_qk_post",
                     (c.n_head + c.n_head_kv) as u32,
@@ -904,63 +926,81 @@ impl<'m> Engine<'m> {
                         A::P(b.ag),
                         A::P(*kc),
                         A::P(*vc),
-                        A::I(pos as i32),
+                        A::P(b.par),
                         A::I(c.n_head as i32),
                         A::I(c.n_head_kv as i32),
                         A::I(c.n_rot as i32),
                         A::F(c.rope_base),
                         A::F(c.eps),
+                        A::P(b.kr),
+                        A::P(*kraw),
+                        A::I(id as i32),
                     ],
                 )?;
-                if (pos + 1) % bs == 0 {
-                    let blk = (pos + 1) / bs - 1;
-                    self.launch(
-                        "q4_qsa_pool",
-                        1,
-                        128,
-                        0,
-                        &[A::P(*kraw), A::P(*ik_norm), A::P(*pooled), A::I(blk as i32), A::I(bs as i32), A::I(id as i32), A::I(c.n_rot as i32), A::F(c.rope_base), A::F(c.eps)],
-                    )?;
-                }
-                let n_blocks = (pos + 1) / bs;
+                self.launch(
+                    "q4_qsa_pool",
+                    1,
+                    128,
+                    0,
+                    &[A::P(*kraw), A::P(*ik_norm), A::P(*pooled), A::P(b.par), A::I(bs as i32), A::I(id as i32), A::I(c.n_rot as i32), A::F(c.rope_base), A::F(c.eps)],
+                )?;
+                // the selection on the GPU (q4_qsa_score, q4_qsa_select): nothing while every block is kept
                 let keep_blocks = c.qsa_budget / bs;
-                let (cells, ncells) = if n_blocks <= keep_blocks || self.dense {
-                    (0u64, pos + 1)
-                } else {
-                    // the selection on the CPU: scores to the host, the same sort as the reference, cells back
+                let dense = self.dense as i32;
+                if !self.dense {
                     self.mv(iq, b.x, b.qv)?;
-                    self.launch(
-                        "q4_qsa_score",
-                        n_blocks.div_ceil(8) as u32,
-                        256,
-                        0,
-                        &[
-                            A::P(b.qv),
-                            A::P(*iq_norm),
-                            A::P(*pooled),
-                            A::P(b.score),
-                            A::I(n_blocks as i32),
-                            A::I(c.idx_heads as i32),
-                            A::I(id as i32),
-                            A::I(pos as i32),
-                            A::I(c.n_rot as i32),
-                            A::F(c.rope_base),
-                            A::F(c.eps),
-                        ],
-                    )?;
+                }
+                self.launch(
+                    "q4_qsa_score",
+                    64,
+                    256,
+                    0,
+                    &[
+                        A::P(b.qv),
+                        A::P(*iq_norm),
+                        A::P(*pooled),
+                        A::P(b.score),
+                        A::P(b.par),
+                        A::I(keep_blocks as i32),
+                        A::I(bs as i32),
+                        A::I(dense),
+                        A::I(c.idx_heads as i32),
+                        A::I(id as i32),
+                        A::I(c.n_rot as i32),
+                        A::F(c.rope_base),
+                        A::F(c.eps),
+                    ],
+                )?;
+                self.launch("q4_qsa_select", 1, 1024, 0, &[A::P(b.score), A::P(b.par), A::I(keep_blocks as i32), A::I(bs as i32), A::I(dense), A::P(b.cells), A::P(b.meta)])?;
+                // INKWELL_Q4_SELCHECK=1 (with INKWELL_NO_GRAPH=1): the GPU selection against the reference's sort
+                if self.no_graph && std::env::var_os("INKWELL_Q4_SELCHECK").is_some() {
                     self.stream.synchronize()?;
-                    let mut score = vec![0f32; n_blocks];
-                    unsafe { result::memcpy_dtoh_sync(&mut score, b.score) }?;
-                    let mut order: Vec<usize> = (0..n_blocks).collect();
-                    order.sort_by(|&x, &y| score[y].partial_cmp(&score[x]).unwrap().then(x.cmp(&y)));
-                    let mut picked = order[..keep_blocks].to_vec();
-                    picked.sort_unstable();
-                    let list: Vec<i32> = picked.iter().flat_map(|&bk| bk * bs..(bk + 1) * bs).chain(n_blocks * bs..pos + 1).map(|t| t as i32).collect();
-                    unsafe { result::memcpy_htod_async(b.cells, &list, self.stream.cu_stream()) }?;
-                    let n = list.len();
-                    keep.push(list);
-                    (b.cells, n)
-                };
+                    let pos = self.pos;
+                    let nb = (pos + 1) / bs;
+                    let mut meta = [0i32; 2];
+                    unsafe { result::memcpy_dtoh_sync(&mut meta, b.meta) }?;
+                    let want: Vec<i32> = if nb <= keep_blocks || self.dense {
+                        (0..=pos as i32).collect()
+                    } else {
+                        let mut score = vec![0f32; nb];
+                        unsafe { result::memcpy_dtoh_sync(&mut score, b.score) }?;
+                        let mut order: Vec<usize> = (0..nb).collect();
+                        order.sort_by(|&x, &y| score[y].partial_cmp(&score[x]).unwrap().then(x.cmp(&y)));
+                        let mut picked = order[..keep_blocks].to_vec();
+                        picked.sort_unstable();
+                        picked.iter().flat_map(|&bk| bk * bs..(bk + 1) * bs).chain(nb * bs..pos + 1).map(|t| t as i32).collect()
+                    };
+                    let got: Vec<i32> = if meta[1] == 0 {
+                        (0..meta[0]).collect()
+                    } else {
+                        let mut v = vec![0i32; meta[0] as usize];
+                        unsafe { result::memcpy_dtoh_sync(&mut v, b.cells) }?;
+                        v
+                    };
+                    if got != want {
+                        eprintln!("selcheck pos {pos}: GPU {} cells, reference {} cells, differ", got.len(), want.len());
+                    }
+                }
                 self.launch(
                     "q4_attn",
                     c.n_head as u32,
@@ -971,8 +1011,8 @@ impl<'m> Engine<'m> {
                         A::P(b.ag),
                         A::P(*kc),
                         A::P(*vc),
-                        A::P(cells),
-                        A::I(ncells as i32),
+                        A::P(b.cells),
+                        A::P(b.meta),
                         A::P(b.ao),
                         A::I(c.n_head as i32),
                         A::I(c.n_head_kv as i32),
@@ -1065,6 +1105,32 @@ impl<'m> Engine<'m> {
         Ok(())
     }
 
+    /// The kernels of one step, on the parameters in Bufs::par (captured once as a graph).
+    fn record(&self) -> Result<()> {
+        let c = &self.m.cfg;
+        let b = &self.b;
+        self.launch(
+            "q4_embed",
+            1,
+            256,
+            0,
+            &[A::P(self.embd.ptr), A::I(self.embd.row_bytes as i32), A::I(type_code(self.embd.ty)?), A::P(b.par), A::P(b.res), A::I(c.n_embd as i32), A::I(c.hc as i32)],
+        )?;
+        for (il, l) in self.layers.iter().enumerate() {
+            if let Some(p) = &l.ple {
+                self.ple(p)?;
+            }
+            let n_lo = self.hc_mix(&l.hca, true)?;
+            self.mixer(&l.mx, &l.lora)?;
+            self.hc_combine(n_lo)?;
+            let n_lo = self.hc_mix(&l.hcf, true)?;
+            self.moe(il, l)?;
+            self.hc_combine(n_lo)?;
+        }
+        self.hc_mix(&self.head, false)?;
+        self.mv(&self.output, b.x, b.logits)
+    }
+
     /// One token in, the logits of the next one out (as Model::forward).
     pub fn forward(&mut self, token: u32) -> Result<Vec<f32>> {
         let c = &self.m.cfg;
@@ -1074,37 +1140,37 @@ impl<'m> Engine<'m> {
         if token as usize >= c.n_vocab {
             bail!("token {token} out of the vocabulary");
         }
-        let b = &self.b;
-        let mut keep: Vec<Vec<i32>> = Vec::new();
-        let ple_emb: Option<Vec<f32>> = if self.layers.iter().any(|l| l.ple.is_some()) { Some(self.m.ple_emb(&self.toks, token)) } else { None };
-        if let Some(e) = &ple_emb {
-            unsafe { result::memcpy_htod_async(b.ple_emb, e, self.stream.cu_stream()) }?;
+        // the parameters, through the pinned buffer (the previous step is over: its logits were read)
+        let mut n = 16;
+        unsafe {
+            let h = self.hp as *mut i32;
+            *h = self.pos as i32;
+            *h.add(1) = token as i32;
         }
-        self.launch(
-            "q4_embed",
-            1,
-            256,
-            0,
-            &[A::P(self.embd.ptr), A::I(self.embd.row_bytes as i32), A::I(type_code(self.embd.ty)?), A::I(token as i32), A::P(b.res), A::I(c.n_embd as i32), A::I(c.hc as i32)],
-        )?;
-        for (il, l) in self.layers.iter().enumerate() {
-            if let Some(p) = &l.ple {
-                self.ple(p)?;
+        if self.layers.iter().any(|l| l.ple.is_some()) {
+            let e = self.m.ple_emb(&self.toks, token);
+            if e.len() > PLE_MAX {
+                bail!("PLE rows: {} floats, at most {PLE_MAX}", e.len());
             }
-            let n_lo = self.hc_mix(&l.hca, true)?;
-            self.mixer(&l.mx, &l.lora, &mut keep)?;
-            self.hc_combine(n_lo)?;
-            let n_lo = self.hc_mix(&l.hcf, true)?;
-            self.moe(il, l)?;
-            self.hc_combine(n_lo)?;
+            unsafe { std::ptr::copy_nonoverlapping(e.as_ptr() as *const u8, self.hp.add(16), e.len() * 4) };
+            n += e.len() * 4;
         }
-        self.hc_mix(&self.head, false)?;
-        self.mv(&self.output, b.x, b.logits)?;
-        self.stream.synchronize()?;
-        drop(keep);
-        drop(ple_emb);
+        unsafe { sys::cuMemcpyHtoDAsync_v2(self.b.par, self.hp as *const std::ffi::c_void, n, self.stream.cu_stream()) }.result()?;
+        if self.no_graph {
+            self.record()?;
+        } else {
+            if self.graph.is_none() {
+                self.stream.begin_capture(sys::CUstreamCaptureMode::CU_STREAM_CAPTURE_MODE_THREAD_LOCAL)?;
+                let r = self.record();
+                let g = self.stream.end_capture(sys::CUgraphInstantiate_flags::CUDA_GRAPH_INSTANTIATE_FLAG_AUTO_FREE_ON_LAUNCH)?;
+                r?;
+                self.graph = g;
+            }
+            self.graph.as_ref().context("graph capture")?.launch()?;
+        }
         let mut logits = vec![0f32; c.n_vocab];
-        unsafe { result::memcpy_dtoh_sync(&mut logits, b.logits) }?;
+        unsafe { result::memcpy_dtoh_async(&mut logits, self.b.logits, self.stream.cu_stream()) }?;
+        self.stream.synchronize()?;
         self.toks.push(token);
         self.pos += 1;
         Ok(logits)

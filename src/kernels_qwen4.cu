@@ -9,8 +9,9 @@ __device__ __forceinline__ float q4_silu(float x) { return x / (1.0f + expf(-x))
 __device__ __forceinline__ float q4_sigm(float x) { return 1.0f / (1.0f + expf(-x)); }
 
 // token embedding: the row of `tok` copied into every one of the hc streams (forward: res = hc copies of emb)
-extern "C" __global__ void q4_embed(const u8* W, int row_bytes, int type, int tok, float* res, int d, int hc) {
-    const u8* row = W + (long long)tok * row_bytes;
+// p: the step's parameters in device memory, [pos, token] (written before each step, so that the graph is fixed)
+extern "C" __global__ void q4_embed(const u8* W, int row_bytes, int type, const int* p, float* res, int d, int hc) {
+    const u8* row = W + (long long)p[1] * row_bytes;
     for (int g = threadIdx.x; g < d / 8; g += blockDim.x) {
         float v[8];
         deq8_any(type, row, g, v);
@@ -128,11 +129,13 @@ __device__ __forceinline__ float q4_rope(const float* xs, int t, int n_rot, floa
 // key heads (rms norm, k_norm, rope) written with V to the f16 cache at pos. qg: [nh][q | gate] of Q4_HD each.
 extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post(const float* qg, const float* kk, const float* vv,
                                                               const float* qn, const float* kn, float* q, float* gate,
-                                                              u16* kc, u16* vc, int pos, int nh, int nkv, int n_rot,
-                                                              float base, float eps) {
+                                                              u16* kc, u16* vc, const int* p, int nh, int nkv, int n_rot,
+                                                              float base, float eps, const float* kr, float* kraw, int id) {
     __shared__ float red[32];
     __shared__ float xs[Q4_HD];
-    int b = blockIdx.x, t = threadIdx.x;
+    int b = blockIdx.x, t = threadIdx.x, pos = p[0];
+    // the raw indexer key of this token to its row
+    if (b == 0 && t < id) kraw[(long long)pos * id + t] = kr[t];
     bool isq = b < nh;
     int h = isq ? b : b - nh;
     float x = isq ? qg[h * 2 * Q4_HD + t] : kk[h * Q4_HD + t];
@@ -151,11 +154,14 @@ extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post(const float* qg, 
 }
 
 // qsa_cells, pooled key of block b: mean of its bs raw keys, rms norm, k_norm, rope at the block's first member
-extern "C" __global__ void q4_qsa_pool(const float* kraw, const float* kn, float* pooled, int b, int bs, int id,
+// (only when the token completes a block)
+extern "C" __global__ void q4_qsa_pool(const float* kraw, const float* kn, float* pooled, const int* p, int bs, int id,
                                        int n_rot, float base, float eps) {
     __shared__ float red[32];
     __shared__ float xs[1024];
-    int t = threadIdx.x;
+    int t = threadIdx.x, pos = p[0];
+    if ((pos + 1) % bs != 0) return;
+    int b = (pos + 1) / bs - 1;
     float m = 0.0f;
     if (t < id) {
         for (int i = 0; i < bs; i++) m += kraw[(long long)(b * bs + i) * id + t];
@@ -169,13 +175,16 @@ extern "C" __global__ void q4_qsa_pool(const float* kraw, const float* kn, float
 
 // qsa_cells, block scores: sum over the indexer heads of relu(q_h . k_b) / sqrt(id). Every CTA first normalizes and
 // rotates the query heads (qv: [nhi][id]) in shared memory; then one warp per block. blockDim = 256, id <= 128.
+// Nothing while every block is kept (nb <= keep, or dense); the CTAs stride over the blocks.
 extern "C" __global__ void __launch_bounds__(256) q4_qsa_score(const float* qv, const float* qn, const float* pooled,
-                                                              float* score, int nb, int nhi, int id, int pos, int n_rot,
-                                                              float base, float eps) {
+                                                              float* score, const int* p, int keep, int bs, int dense,
+                                                              int nhi, int id, int n_rot, float base, float eps) {
     __shared__ float qs[4 * 128];
     __shared__ float raw[4 * 128];
     __shared__ float ssq[4];
-    int t = threadIdx.x, lane = t & 31, w = t >> 5;
+    int t = threadIdx.x, lane = t & 31, w = t >> 5, pos = p[0];
+    int nb = (pos + 1) / bs;
+    if (dense || nb <= keep) return;
     for (int i = t; i < nhi * id; i += blockDim.x) raw[i] = qv[i];
     __syncthreads();
     if (w < nhi) {
@@ -189,26 +198,112 @@ extern "C" __global__ void __launch_bounds__(256) q4_qsa_score(const float* qv, 
     __syncthreads();
     for (int i = t; i < nhi * id; i += blockDim.x) qs[i] = q4_rope(raw + (i / id) * id, i % id, n_rot, base, pos);
     __syncthreads();
-    int b = blockIdx.x * (blockDim.x >> 5) + w;
-    if (b >= nb) return;
-    const float* kb = pooled + (long long)b * id;
-    float tot = 0.0f;
-    for (int h = 0; h < nhi; h++) {
-        float s = 0.0f;
-        for (int i = lane; i < id; i += 32) s += qs[h * id + i] * kb[i];
-        s = warp_sum(s);
-        tot += fmaxf(s, 0.0f);
+    for (int b = blockIdx.x * (blockDim.x >> 5) + w; b < nb; b += gridDim.x * (blockDim.x >> 5)) {
+        const float* kb = pooled + (long long)b * id;
+        float tot = 0.0f;
+        for (int h = 0; h < nhi; h++) {
+            float s = 0.0f;
+            for (int i = lane; i < id; i += 32) s += qs[h * id + i] * kb[i];
+            s = warp_sum(s);
+            tot += fmaxf(s, 0.0f);
+        }
+        if (lane == 0) score[b] = tot * rsqrtf((float)id);
     }
-    if (lane == 0) score[b] = tot * rsqrtf((float)id);
+}
+
+// count of x >= v (as order-preserving bits of non-negative floats) over n, reduced over the CTA
+__device__ int q4_count_ge(const unsigned* x, int n, unsigned v, int* red) {
+    int c = 0;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) c += x[i] >= v;
+    for (int o = 16; o > 0; o >>= 1) c += __shfl_xor_sync(0xffffffffu, c, o);
+    __syncthreads();
+    if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = c;
+    __syncthreads();
+    int tot = 0;
+    for (int w = 0; w < (int)(blockDim.x >> 5); w++) tot += red[w];
+    return tot;
+}
+
+// qsa_cells, the selection: the keep highest-scoring complete blocks (ties: lower block first, as the reference's
+// sort), in ascending order, then the tail; meta = [number of cells, cells used (0: every cell 0..pos)].
+// One CTA of 1024 threads. The scores are sums of relus, so their bits order as unsigned integers: the threshold
+// (the keep-th largest score) is found bit by bit, then the blocks are listed with a CTA-wide scan.
+extern "C" __global__ void __launch_bounds__(1024) q4_qsa_select(const float* score, const int* p, int keep, int bs,
+                                                                 int dense, int* cells, int* meta) {
+    __shared__ int red[32];
+    __shared__ int scan[1024];
+    __shared__ int base_sel, base_eq;
+    int pos = p[0], nb = (pos + 1) / bs, t = threadIdx.x;
+    if (dense || nb <= keep) {
+        if (t == 0) {
+            meta[0] = pos + 1;
+            meta[1] = 0;
+        }
+        return;
+    }
+    const unsigned* x = (const unsigned*)score;
+    unsigned thr = 0;
+    for (int bit = 31; bit >= 0; bit--) {
+        unsigned cand = thr | (1u << bit);
+        if (q4_count_ge(x, nb, cand, red) >= keep) thr = cand;
+    }
+    int greater = thr == 0xffffffffu ? 0 : q4_count_ge(x, nb, thr + 1, red);
+    int need_eq = keep - greater;  // blocks equal to the threshold to take, the lowest first
+    if (t == 0) {
+        base_sel = 0;
+        base_eq = 0;
+    }
+    __syncthreads();
+    for (int c0 = 0; c0 < nb; c0 += 1024) {
+        int b = c0 + t;
+        unsigned v = b < nb ? x[b] : 0u;
+        int eq = b < nb && v == thr;
+        // rank of this block among the equal ones: inclusive scan of eq
+        scan[t] = eq;
+        __syncthreads();
+        for (int o = 1; o < 1024; o <<= 1) {
+            int a = t >= o ? scan[t - o] : 0;
+            __syncthreads();
+            scan[t] += a;
+            __syncthreads();
+        }
+        int eq_rank = base_eq + scan[t] - eq;
+        int sel = b < nb && (v > thr || (eq && eq_rank < need_eq));
+        __syncthreads();
+        if (t == 1023) base_eq += scan[1023];
+        scan[t] = sel;
+        __syncthreads();
+        for (int o = 1; o < 1024; o <<= 1) {
+            int a = t >= o ? scan[t - o] : 0;
+            __syncthreads();
+            scan[t] += a;
+            __syncthreads();
+        }
+        if (sel) {
+            int r = base_sel + scan[t] - 1;
+            for (int j = 0; j < bs; j++) cells[r * bs + j] = b * bs + j;
+        }
+        __syncthreads();
+        if (t == 1023) base_sel += scan[1023];
+        __syncthreads();
+    }
+    int tail0 = nb * bs, n = keep * bs;
+    for (int i = t; tail0 + i <= pos; i += blockDim.x) cells[n + i] = tail0 + i;
+    if (t == 0) {
+        meta[0] = n + (pos + 1 - tail0);
+        meta[1] = 1;
+    }
 }
 
 // full_attn over the cells (cells = 0: cells 0 .. ncells-1), one CTA of 8 warps per query head, online softmax per
 // warp, merged at the end; the output is gated by sigmoid(gate). Lane l holds dims [8l, 8l + 8).
 extern "C" __global__ void __launch_bounds__(256) q4_attn(const float* q, const float* gate, const u16* kc, const u16* vc,
-                                                         const int* cells, int ncells, float* out, int nh, int nkv,
+                                                         const int* cells_p, const int* meta, float* out, int nh, int nkv,
                                                          float scale) {
     __shared__ float sm[8], sl[8];
     __shared__ float sacc[8][Q4_HD];
+    int ncells = meta[0];
+    const int* cells = meta[1] ? cells_p : 0;
     int h = blockIdx.x, lane = threadIdx.x & 31, w = threadIdx.x >> 5;
     int kh = h / (nh / nkv);
     float qv[8], acc[8];
@@ -342,8 +437,8 @@ extern "C" __global__ void q4_ple_gated(const float* val, const float* g, float*
 // ple: depthwise causal conv dilated by the n-gram size over the normalized inputs, res += gated + silu(conv).
 // ring: [hist][C], the normalized input of token t at slot t % hist (zeros before the first token).
 extern "C" __global__ void q4_ple_conv(float* res, const float* gated, const float* nrm, const float* w, float* ring,
-                                       int pos, int C, int K, int dil, int hist) {
-    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+                                       const int* p, int C, int K, int dil, int hist) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x, pos = p[0];
     if (ch >= C) return;
     float x = nrm[ch];
     float acc = w[ch * K + K - 1] * x;

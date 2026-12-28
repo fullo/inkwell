@@ -375,7 +375,11 @@ impl Model {
             head_dim: u("attention.key_length")?,
             n_rot: u("rope.dimension_count")?,
             rope_base: g.f("qwen4exp.rope.freq_base")? as f32,
-            qsa_budget: u("attention.indexer.top_k")?,
+            // INKWELL_QSA_TOPK=N: a smaller budget, to check the selection on a short text (CPU and GPU alike)
+            qsa_budget: match std::env::var("INKWELL_QSA_TOPK").ok().and_then(|v| v.parse().ok()) {
+                Some(n) => n,
+                None => u("attention.indexer.top_k")?,
+            },
             qsa_block: {
                 // one block size for every QSA layer (0 marks the linear layers)
                 let r: Vec<u64> = arr("attention.compress_ratios")?.into_iter().filter(|&v| v > 0).collect();
