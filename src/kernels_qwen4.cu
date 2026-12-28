@@ -628,3 +628,500 @@ extern "C" __global__ void q4_swap(const Q4Swaps* sw) {
 extern "C" __global__ void q4_count(const int* ids, int k, int il, int n_exp, unsigned* counts) {
     if (threadIdx.x < k) atomicAdd(&counts[il * n_exp + ids[threadIdx.x]], 1u);
 }
+
+// =============================================================================================
+// Prompt reading in chunks: the same steps over T tokens at once (blockIdx.y = token where it applies). Positions
+// p0 .. p0+T-1; the matrix products are the tiled GEMMs of kernels5.cu (gemm_impl, f32 activations, so the sums
+// are those of the GEMVs up to their order).
+// =============================================================================================
+
+GEMM_KERNEL(gemm_f16, T_F16, 64)
+
+extern "C" __global__ void q4_embed_b(const u8* W, int row_bytes, int type, const int* toks, float* res, int d, int hc) {
+    int t = blockIdx.x;
+    const u8* row = W + (long long)toks[t] * row_bytes;
+    float* r = res + (long long)t * hc * d;
+    for (int g = threadIdx.x; g < d / 8; g += blockDim.x) {
+        float v[8];
+        deq8_any(type, row, g, v);
+        for (int s = 0; s < hc; s++)
+            for (int j = 0; j < 8; j++) r[s * d + g * 8 + j] = v[j];
+    }
+}
+
+// lo [T][n] -> lo2 [T][n_lo] = silu(lo / hc) of the first n_lo; lo keeps the inject weights (divided by hc)
+extern "C" __global__ void q4_hc_lo_b(float* lo, float* lo2, int n_lo, int n, float inv_hc) {
+    int t = blockIdx.x;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        float v = lo[(long long)t * n + i] * inv_hc;
+        if (i < n_lo) lo2[(long long)t * n_lo + i] = q4_silu(v);
+        else lo[(long long)t * n + i] = v;
+    }
+}
+
+extern "C" __global__ void q4_hc_mixed_b(const float* xn, const float* gate, float* out, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+    if (i >= d) return;
+    long long o = (long long)t * hc * d;
+    float acc = 0.0f;
+    for (int s = 0; s < hc; s++) acc += xn[o + s * d + i] * q4_sigm(gate[o + s * d + i]);
+    out[(long long)t * d + i] = acc / (float)hc;
+}
+
+// res_s += y * 2 sigmoid(w_s), w = lo[t][n_lo ..]
+extern "C" __global__ void q4_hc_combine_b(float* res, const float* y, const float* lo, int n, int n_lo, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+    if (i >= d) return;
+    float v = y[(long long)t * d + i];
+    const float* w = lo + (long long)t * n + n_lo;
+    for (int s = 0; s < hc; s++) res[(long long)t * hc * d + s * d + i] += v * 2.0f * q4_sigm(w[s]);
+}
+
+// causal conv over the chunk: x [T][x_stride] (the first C channels), hist [K-1][C] updated, mixed [T][C]
+extern "C" __global__ void q4_gdn_conv_b(const float* x, int x_stride, const float* w, float* hist, float* mixed, int C, int K, int T) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ch >= C) return;
+    float h[8];
+    for (int k = 0; k < K - 1; k++) h[k] = hist[k * C + ch];
+    for (int t = 0; t < T; t++) {
+        float xv = x[(long long)t * x_stride + ch];
+        float acc = w[ch * K + K - 1] * xv;
+        for (int k = 0; k < K - 1; k++) acc += w[ch * K + k] * h[k];
+        mixed[(long long)t * C + ch] = q4_silu(acc);
+        for (int k = 0; k < K - 2; k++) h[k] = h[k + 1];
+        h[K - 2] = xv;
+    }
+    for (int k = 0; k < K - 1; k++) hist[k * C + ch] = h[k];
+}
+
+// the delta rule over the chunk, one CTA per value head, the state column of thread j in registers
+// mixed [T][C], ba [T][2vh], qkvz [T][qs] with z at z_off, o [T][vh*DS]
+extern "C" __global__ void __launch_bounds__(Q4_DS) q4_gdn_scan(const float* mixed, int C, const float* ba, const float* qkvz,
+                                                               int qs, int z_off, const float* A, const float* dt_bias,
+                                                               const float* norm_w, float* S, float* o, int kh, int vh,
+                                                               float eps, int T) {
+    __shared__ float red[32];
+    __shared__ float qs_[Q4_DS], ks_[Q4_DS];
+    int hv = blockIdx.x, j = threadIdx.x, hk = hv % kh;
+    int nk = kh * Q4_DS;
+    const float n = (float)Q4_DS;
+    float* Sh = S + (long long)hv * Q4_DS * Q4_DS;
+    float s[Q4_DS];
+    #pragma unroll
+    for (int i = 0; i < Q4_DS; i++) s[i] = Sh[i * Q4_DS + j];
+    float Ah = A[hv], dtb = dt_bias[hv], nw = norm_w[j];
+    for (int t = 0; t < T; t++) {
+        const float* m = mixed + (long long)t * C;
+        float q = m[hk * Q4_DS + j], k = m[nk + hk * Q4_DS + j], v = m[2 * nk + hv * Q4_DS + j];
+        float sq = block_sum(q * q, red);
+        float sk = block_sum(k * k, red);
+        q *= rsqrtf(sq / n + eps / n) * rsqrtf(n);
+        k *= rsqrtf(sk / n + eps / n) * rsqrtf(n);
+        __syncthreads();
+        qs_[j] = q;
+        ks_[j] = k;
+        __syncthreads();
+        const float* bat = ba + (long long)t * 2 * vh;
+        float beta = q4_sigm(bat[hv]);
+        float a = bat[vh + hv] + dtb;
+        float decay = expf((a > 20.0f ? a : log1pf(expf(a))) * Ah);
+        float kd = 0.0f;
+        #pragma unroll
+        for (int i = 0; i < Q4_DS; i++) {
+            s[i] *= decay;
+            kd += s[i] * ks_[i];
+        }
+        float delta = (v - kd) * beta;
+        float out = 0.0f;
+        #pragma unroll
+        for (int i = 0; i < Q4_DS; i++) {
+            s[i] += ks_[i] * delta;
+            out += s[i] * qs_[i];
+        }
+        out *= rsqrtf(n);
+        float so = block_sum(out * out, red);
+        out = out * rsqrtf(so / n + eps) * nw * q4_sigm(qkvz[(long long)t * qs + z_off + hv * Q4_DS + j]);
+        o[(long long)t * vh * Q4_DS + hv * Q4_DS + j] = out;
+    }
+    #pragma unroll
+    for (int i = 0; i < Q4_DS; i++) Sh[i * Q4_DS + j] = s[i];
+}
+
+// q4_qk_post over the chunk: grid (nh + nkv, T); also the raw indexer key of each token to its row
+extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post_b(const float* qg, const float* kk, const float* vv,
+                                                                const float* qn, const float* kn, float* q, float* gate,
+                                                                u16* kc, u16* vc, int p0, int nh, int nkv, int n_rot,
+                                                                float base, float eps, const float* kr, float* kraw, int id) {
+    __shared__ float red[32];
+    __shared__ float xs[Q4_HD];
+    int b = blockIdx.x, t = threadIdx.x, tk = blockIdx.y, pos = p0 + tk;
+    if (b == 0 && t < id) kraw[(long long)pos * id + t] = kr[(long long)tk * id + t];
+    bool isq = b < nh;
+    int h = isq ? b : b - nh;
+    float x = isq ? qg[(long long)tk * nh * 2 * Q4_HD + h * 2 * Q4_HD + t] : kk[(long long)tk * nkv * Q4_HD + h * Q4_HD + t];
+    float ss = block_sum(x * x, red);
+    xs[t] = x * rsqrtf(ss / (float)Q4_HD + eps) * (isq ? qn[t] : kn[t]);
+    __syncthreads();
+    float r = q4_rope(xs, t, n_rot, base, pos);
+    if (isq) {
+        q[(long long)tk * nh * Q4_HD + h * Q4_HD + t] = r;
+        gate[(long long)tk * nh * Q4_HD + h * Q4_HD + t] = qg[(long long)tk * nh * 2 * Q4_HD + h * 2 * Q4_HD + Q4_HD + t];
+    } else {
+        long long o = (long long)pos * nkv * Q4_HD + h * Q4_HD + t;
+        kc[o] = f2h(r);
+        vc[o] = f2h(vv[(long long)tk * nkv * Q4_HD + h * Q4_HD + t]);
+    }
+}
+
+// pooled keys of the blocks the chunk completes: grid T, CTA t when position p0+t ends a block
+extern "C" __global__ void q4_qsa_pool_b(const float* kraw, const float* kn, float* pooled, int p0, int bs, int id,
+                                         int n_rot, float base, float eps) {
+    __shared__ float red[32];
+    __shared__ float xs[1024];
+    int t = threadIdx.x, pos = p0 + blockIdx.x;
+    if ((pos + 1) % bs != 0) return;
+    int b = (pos + 1) / bs - 1;
+    float m = 0.0f;
+    if (t < id) {
+        for (int i = 0; i < bs; i++) m += kraw[(long long)(b * bs + i) * id + t];
+        m /= (float)bs;
+    }
+    float ss = block_sum(t < id ? m * m : 0.0f, red);
+    if (t < id) xs[t] = m * rsqrtf(ss / (float)id + eps) * kn[t];
+    __syncthreads();
+    if (t < id) pooled[(long long)b * id + t] = q4_rope(xs, t, n_rot, base, b * bs);
+}
+
+// block scores of every query of the chunk: grid (G, T), score [T][nbmax]
+extern "C" __global__ void __launch_bounds__(256) q4_qsa_score_b(const float* qv, const float* qn, const float* pooled,
+                                                                float* score, int nbmax, int p0, int keep, int bs,
+                                                                int nhi, int id, int n_rot, float base, float eps) {
+    __shared__ float qs[4 * 128];
+    __shared__ float raw[4 * 128];
+    __shared__ float ssq[4];
+    int t = threadIdx.x, lane = t & 31, w = t >> 5, tk = blockIdx.y, pos = p0 + tk;
+    int nb = (pos + 1) / bs;
+    if (nb <= keep) return;
+    const float* qvt = qv + (long long)tk * nhi * id;
+    float* sc = score + (long long)tk * nbmax;
+    for (int i = t; i < nhi * id; i += blockDim.x) raw[i] = qvt[i];
+    __syncthreads();
+    if (w < nhi) {
+        float s = 0.0f;
+        for (int i = lane; i < id; i += 32) s += raw[w * id + i] * raw[w * id + i];
+        s = warp_sum(s);
+        if (lane == 0) ssq[w] = rsqrtf(s / (float)id + eps);
+    }
+    __syncthreads();
+    for (int i = t; i < nhi * id; i += blockDim.x) raw[i] *= ssq[i / id] * qn[i % id];
+    __syncthreads();
+    for (int i = t; i < nhi * id; i += blockDim.x) qs[i] = q4_rope(raw + (i / id) * id, i % id, n_rot, base, pos);
+    __syncthreads();
+    for (int b = blockIdx.x * (blockDim.x >> 5) + w; b < nb; b += gridDim.x * (blockDim.x >> 5)) {
+        const float* kb = pooled + (long long)b * id;
+        float tot = 0.0f;
+        for (int h = 0; h < nhi; h++) {
+            float s = 0.0f;
+            for (int i = lane; i < id; i += 32) s += qs[h * id + i] * kb[i];
+            s = warp_sum(s);
+            tot += fmaxf(s, 0.0f);
+        }
+        if (lane == 0) sc[b] = tot * rsqrtf((float)id);
+    }
+}
+
+// the selection of every query of the chunk: grid T, as q4_qsa_select; cells [T][cstride], meta [T][2]
+extern "C" __global__ void __launch_bounds__(1024) q4_qsa_select_b(const float* score, int nbmax, int p0, int keep, int bs,
+                                                                   int dense, int* cells_all, int cstride, int* meta_all) {
+    __shared__ int red[32];
+    __shared__ int scan[1024];
+    __shared__ int base_sel, base_eq;
+    int tk = blockIdx.x, pos = p0 + tk, nb = (pos + 1) / bs, t = threadIdx.x;
+    int* cells = cells_all + (long long)tk * cstride;
+    int* meta = meta_all + 2 * tk;
+    if (dense || nb <= keep) {
+        if (t == 0) {
+            meta[0] = pos + 1;
+            meta[1] = 0;
+        }
+        return;
+    }
+    const unsigned* x = (const unsigned*)(score + (long long)tk * nbmax);
+    unsigned thr = 0;
+    for (int bit = 31; bit >= 0; bit--) {
+        unsigned cand = thr | (1u << bit);
+        if (q4_count_ge(x, nb, cand, red) >= keep) thr = cand;
+    }
+    int greater = thr == 0xffffffffu ? 0 : q4_count_ge(x, nb, thr + 1, red);
+    int need_eq = keep - greater;
+    if (t == 0) {
+        base_sel = 0;
+        base_eq = 0;
+    }
+    __syncthreads();
+    for (int c0 = 0; c0 < nb; c0 += 1024) {
+        int b = c0 + t;
+        unsigned v = b < nb ? x[b] : 0u;
+        int eq = b < nb && v == thr;
+        scan[t] = eq;
+        __syncthreads();
+        for (int o = 1; o < 1024; o <<= 1) {
+            int a = t >= o ? scan[t - o] : 0;
+            __syncthreads();
+            scan[t] += a;
+            __syncthreads();
+        }
+        int eq_rank = base_eq + scan[t] - eq;
+        int sel = b < nb && (v > thr || (eq && eq_rank < need_eq));
+        __syncthreads();
+        if (t == 1023) base_eq += scan[1023];
+        scan[t] = sel;
+        __syncthreads();
+        for (int o = 1; o < 1024; o <<= 1) {
+            int a = t >= o ? scan[t - o] : 0;
+            __syncthreads();
+            scan[t] += a;
+            __syncthreads();
+        }
+        if (sel) {
+            int r = base_sel + scan[t] - 1;
+            for (int j = 0; j < bs; j++) cells[r * bs + j] = b * bs + j;
+        }
+        __syncthreads();
+        if (t == 1023) base_sel += scan[1023];
+        __syncthreads();
+    }
+    int tail0 = nb * bs, n = keep * bs;
+    for (int i = t; tail0 + i <= pos; i += blockDim.x) cells[n + i] = tail0 + i;
+    if (t == 0) {
+        meta[0] = n + (pos + 1 - tail0);
+        meta[1] = 1;
+    }
+}
+
+// attention of every query of the chunk: grid (nh, T), as q4_attn
+extern "C" __global__ void __launch_bounds__(256) q4_attn_b(const float* q, const float* gate, const u16* kc, const u16* vc,
+                                                           const int* cells_all, int cstride, const int* meta_all, float* out,
+                                                           int nh, int nkv, float scale) {
+    __shared__ float sm[8], sl[8];
+    __shared__ float sacc[8][Q4_HD];
+    int h = blockIdx.x, tk = blockIdx.y, lane = threadIdx.x & 31, w = threadIdx.x >> 5;
+    int ncells = meta_all[2 * tk];
+    const int* cells = meta_all[2 * tk + 1] ? cells_all + (long long)tk * cstride : 0;
+    int kh = h / (nh / nkv);
+    const float* qt = q + (long long)tk * nh * Q4_HD;
+    float qv[8], acc[8];
+    for (int i = 0; i < 8; i++) {
+        qv[i] = qt[h * Q4_HD + lane * 8 + i];
+        acc[i] = 0.0f;
+    }
+    float m = -1e30f, l = 0.0f;
+    for (int j = w; j < ncells; j += 8) {
+        int c = cells ? cells[j] : j;
+        long long o = (long long)c * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+        float s = 0.0f;
+        for (int i = 0; i < 8; i++) s += qv[i] * h2f(kc[o + i]);
+        s = warp_sum(s) * scale;
+        float mn = fmaxf(m, s);
+        float cc = expf(m - mn), e = expf(s - mn);
+        l = l * cc + e;
+        for (int i = 0; i < 8; i++) acc[i] = acc[i] * cc + e * h2f(vc[o + i]);
+        m = mn;
+    }
+    if (lane == 0) {
+        sm[w] = m;
+        sl[w] = l;
+    }
+    for (int i = 0; i < 8; i++) sacc[w][lane * 8 + i] = acc[i];
+    __syncthreads();
+    int d = threadIdx.x;
+    float M = -1e30f;
+    for (int i = 0; i < 8; i++) M = fmaxf(M, sm[i]);
+    float L = 0.0f, a = 0.0f;
+    for (int i = 0; i < 8; i++) {
+        float c = sl[i] > 0.0f ? expf(sm[i] - M) : 0.0f;
+        L += sl[i] * c;
+        a += sacc[i][d] * c;
+    }
+    out[(long long)tk * nh * Q4_HD + h * Q4_HD + d] = a / L * q4_sigm(gate[(long long)tk * nh * Q4_HD + h * Q4_HD + d]);
+}
+
+// q4_topk per token: grid T, ids/w [T][k]
+extern "C" __global__ void q4_topk_b(const float* logits, int n, int k, int* ids, float* w) {
+    // the same as q4_topk on row blockIdx.x
+    __shared__ float red[32];
+    __shared__ float bv[32];
+    __shared__ int bi[32];
+    __shared__ float tops[64];
+    int row = blockIdx.x;
+    logits += (long long)row * n;
+    ids += row * k;
+    w += row * k;
+    int t = threadIdx.x, lane = t & 31, wid = t >> 5, nw = blockDim.x >> 5;
+    float x = t < n ? logits[t] : -1e30f;
+    float mx = x;
+    for (int o = 16; o > 0; o >>= 1) mx = fmaxf(mx, __shfl_xor_sync(0xffffffffu, mx, o));
+    if (lane == 0) bv[wid] = mx;
+    __syncthreads();
+    mx = -1e30f;
+    for (int i = 0; i < nw; i++) mx = fmaxf(mx, bv[i]);
+    __syncthreads();
+    float e = t < n ? expf(x - mx) : 0.0f;
+    float z = block_sum(e, red);
+    float p = e / z;
+    float cur = t < n ? p : -1.0f;
+    float sum = 0.0f;
+    for (int r = 0; r < k; r++) {
+        float v = cur;
+        int ix = t;
+        for (int o = 16; o > 0; o >>= 1) {
+            float v2 = __shfl_xor_sync(0xffffffffu, v, o);
+            int i2 = __shfl_xor_sync(0xffffffffu, ix, o);
+            if (v2 > v || (v2 == v && i2 < ix)) {
+                v = v2;
+                ix = i2;
+            }
+        }
+        __syncthreads();
+        if (lane == 0) {
+            bv[wid] = v;
+            bi[wid] = ix;
+        }
+        __syncthreads();
+        float bvv = bv[0];
+        int bii = bi[0];
+        for (int i = 1; i < nw; i++)
+            if (bv[i] > bvv || (bv[i] == bvv && bi[i] < bii)) {
+                bvv = bv[i];
+                bii = bi[i];
+            }
+        if (t == 0) {
+            ids[r] = bii;
+            tops[r] = bvv;
+        }
+        sum += bvv;
+        if (t == bii) cur = -1.0f;
+    }
+    __syncthreads();
+    if (t < k) w[t] = tops[t] / fmaxf(sum, 6.103515625e-5f);
+}
+
+// moe output over the chunk: grid (d/256, T); yd [T*k][d], w [T][k], ys [T][d], sg [T]
+extern "C" __global__ void q4_moe_out_b(const float* yd, const float* w, const float* ys, const float* sg, float* out, int d, int k) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+    if (i >= d) return;
+    float acc = 0.0f;
+    for (int e = 0; e < k; e++) acc += w[t * k + e] * yd[((long long)t * k + e) * d + i];
+    out[(long long)t * d + i] = acc + q4_sigm(sg[t]) * ys[(long long)t * d + i];
+}
+
+// ple over the chunk
+extern "C" __global__ void q4_ple_gate_b(const float* key, const float* qry, float* g, int d, int hc) {
+    __shared__ float red[32];
+    int s = blockIdx.x, t = blockIdx.y;
+    long long o = (long long)t * hc * d + (long long)s * d;
+    float acc = 0.0f;
+    for (int i = threadIdx.x; i < d; i += blockDim.x) acc += key[o + i] * qry[o + i];
+    acc = block_sum(acc, red);
+    if (threadIdx.x == 0) {
+        float sc = acc / sqrtf((float)d);
+        g[t * hc + s] = q4_sigm(copysignf(sqrtf(fmaxf(fabsf(sc), 1e-6f)), sc));
+    }
+}
+
+extern "C" __global__ void q4_ple_gated_b(const float* val, const float* g, float* gated, int d, int hc) {
+    int i = blockIdx.x * blockDim.x + threadIdx.x, t = blockIdx.y;
+    if (i >= d) return;
+    for (int s = 0; s < hc; s++) gated[(long long)t * hc * d + s * d + i] = val[(long long)t * d + i] * g[t * hc + s];
+}
+
+// the dilated causal conv over the chunk: inputs before the chunk from the ring, inside it from nrm; ring updated
+extern "C" __global__ void q4_ple_conv_b(float* res, const float* gated, const float* nrm, const float* w, float* ring,
+                                         int p0, int C, int K, int dil, int hist, int T) {
+    int ch = blockIdx.x * blockDim.x + threadIdx.x;
+    if (ch >= C) return;
+    for (int tk = 0; tk < T; tk++) {
+        int pos = p0 + tk;
+        float acc = w[ch * K + K - 1] * nrm[(long long)tk * C + ch];
+        for (int k = 0; k < K - 1; k++) {
+            int tp = pos - (K - 1 - k) * dil;
+            if (tp < 0) continue;
+            float v = tp >= p0 ? nrm[(long long)(tp - p0) * C + ch] : ring[(long long)(tp % hist) * C + ch];
+            acc += w[ch * K + k] * v;
+        }
+        res[(long long)tk * C + ch] += gated[(long long)tk * C + ch] + q4_silu(acc);
+    }
+    int from = max(p0, p0 + T - hist);
+    for (int tp = from; tp < p0 + T; tp++) ring[(long long)(tp % hist) * C + ch] = nrm[(long long)(tp - p0) * C + ch];
+}
+
+// LoRA over the chunk: grid (n_out/256, T); x [T][n_in], y [T][n_out]
+extern "C" __global__ void q4_lora_b(const float* x, int n_in, const float* A, const float* B, int r, int n_out, float* y,
+                                     const int* on) {
+    __shared__ float red[32];
+    __shared__ float tt[16];
+    if (on[0] == 0) return;
+    int tk = blockIdx.y;
+    x += (long long)tk * n_in;
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int i = threadIdx.x; i < n_in; i += blockDim.x) acc += A[(long long)j * n_in + i] * x[i];
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) tt[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * tt[j];
+    y[(long long)tk * n_out + o] += d;
+}
+
+extern "C" __global__ void q4_lora_moe_b(const float* eh, const int* ids, const float* w, int k, const float* Aex,
+                                         const float* shh, const float* sg, const float* Ash, int ff, const float* B, int r,
+                                         int n_out, float* y, const int* on) {
+    __shared__ float red[32];
+    __shared__ float tt[16];
+    if (on[0] == 0) return;
+    int tk = blockIdx.y;
+    eh += (long long)tk * k * ff;
+    ids += tk * k;
+    w += tk * k;
+    shh += (long long)tk * ff;
+    float g = q4_sigm(sg[tk]);
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int e = 0; e < k; e++) {
+            const float* a = Aex + ((long long)ids[e] * r + j) * ff;
+            float s = 0.0f;
+            for (int i = threadIdx.x; i < ff; i += blockDim.x) s += a[i] * eh[e * ff + i];
+            acc += w[e] * s;
+        }
+        float s = 0.0f;
+        for (int i = threadIdx.x; i < ff; i += blockDim.x) s += Ash[j * ff + i] * shh[i];
+        acc += g * s;
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) tt[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * tt[j];
+    y[(long long)tk * n_out + o] += d;
+}
+
+// q4_gnorm over T copies: the weight repeats every wblocks blocks
+extern "C" __global__ void q4_gnorm_b(const float* x, const float* w, float* y, int n, float eps, int wblocks) {
+    __shared__ float red[32];
+    const float* xb = x + (long long)blockIdx.x * n;
+    float ss = 0.0f;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) ss += xb[i] * xb[i];
+    ss = block_sum(ss, red);
+    float s = rsqrtf(ss / (float)n + eps);
+    int wb = blockIdx.x % wblocks;
+    for (int i = threadIdx.x; i < n; i += blockDim.x) {
+        long long k = (long long)blockIdx.x * n + i;
+        y[k] = xb[i] * s * (w ? w[wb * n + i] : 1.0f);
+    }
+}

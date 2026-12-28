@@ -599,7 +599,26 @@ fn main() -> Result<()> {
             let (mut nll_sum, mut nll_n) = (0f64, 0usize);
             let mut logits = Vec::new();
             let t0 = std::time::Instant::now();
+            // INKWELL_Q4_PREFILL=1: the prompt in chunks (all positions' logits when they are checked or scored)
+            #[cfg(not(target_os = "macos"))]
+            let pre: Option<Vec<Vec<f32>>> = if std::env::var_os("INKWELL_Q4_PREFILL").is_some() {
+                let all = check > 0 || nll_from.is_some() || dump.is_some();
+                Some(eng.prefill(&toks, all)?)
+            } else {
+                None
+            };
+            #[cfg(target_os = "macos")]
+            let pre: Option<Vec<Vec<f32>>> = None;
+            let pre_n = pre.as_ref().map(|p| p.len());
+            let mut pre = pre.map(|p| p.into_iter());
+            if pre_n == Some(1) && toks.len() > 1 {
+                // only the last row came back
+                logits = pre.as_mut().unwrap().next().unwrap();
+            }
             for (i, &t) in toks.iter().enumerate() {
+                if pre_n == Some(1) && toks.len() > 1 {
+                    break;
+                }
                 if let (Some(from), true) = (nll_from, i > 0) {
                     if i - 1 >= from {
                         let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
@@ -608,7 +627,10 @@ fn main() -> Result<()> {
                         nll_n += 1;
                     }
                 }
-                logits = eng.forward(t)?;
+                logits = match pre.as_mut() {
+                    Some(p) => p.next().ok_or_else(|| anyhow::anyhow!("prefill rows"))?,
+                    None => eng.forward(t)?,
+                };
                 if let Some(w) = dump.as_mut() {
                     use std::io::Write;
                     w.write_all(&logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
@@ -643,7 +665,7 @@ fn main() -> Result<()> {
                 let n = check.min(toks.len());
                 println!("check: {n} positions, mean KLD {:.6}, same top {same}/{n}, max |dlogit| {worst:.4}", kl_sum / n as f64);
             }
-            eprintln!("prompt {} tok in {:.2?} ({:.1} tok/s, one token at a time)", toks.len(), dt, toks.len() as f64 / dt.as_secs_f64());
+            eprintln!("prompt {} tok in {:.2?} ({:.1} tok/s, {})", toks.len(), dt, toks.len() as f64 / dt.as_secs_f64(), if pre.is_some() { "in chunks" } else { "one token at a time" });
             let mut out = Vec::new();
             let t0 = std::time::Instant::now();
             for step in 0..n_gen {
