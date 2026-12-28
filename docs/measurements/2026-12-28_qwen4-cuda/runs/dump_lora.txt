@@ -1,0 +1,6 @@
+LoRA F:\GitHub\Inference\models\lora-uncensored-qwen4\adapter_model.safetensors: rank 2, layers 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33, id 06d3def6a8db4cb0
+qwen4 gpu: 13.05 GiB in VRAM, 5.69 GiB of experts in RAM (14 of 40 layers), context 4096
+loaded in 9.30s
+prompt 93 tok in 4.32s (21.5 tok/s, one token at a time)
+generated: 220
+text: " "

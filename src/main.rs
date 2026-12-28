@@ -544,6 +544,7 @@ fn main() -> Result<()> {
         #[cfg(not(target_os = "macos"))]
         Some("qwen4-ptx") => {
             // qwen4-ptx: compile the Qwen4 CUDA kernels with NVRTC (no GPU needed) and report their size
+            gpu::setup_cuda_path();
             let t0 = std::time::Instant::now();
             let ptx = qwen4::gpu::compile()?;
             println!("qwen4 kernels: {} bytes of PTX in {:.2?}", ptx.to_src().len(), t0.elapsed());
@@ -555,6 +556,8 @@ fn main() -> Result<()> {
             // INKWELL_Q4_CHECK=N also runs the CPU reference on the first N prompt tokens and prints, per position,
             // the KL divergence of the GPU logits from the CPU ones, whether the top token is the same and the
             // largest logit difference. INKWELL_DUMP_LOGITS=FILE writes the prompt logits as qwen4-ref does.
+            #[cfg(not(target_os = "macos"))]
+            gpu::setup_cuda_path();
             let files = qwen4::Files::open(&path)?;
             let mut m = qwen4::Model::load(&files)?;
             // INKWELL_Q4_LORA=adapter_model.safetensors: the Qwen4 LoRA, on (qwen4_lora.rs)
