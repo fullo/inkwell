@@ -1,0 +1,13 @@
+{
+  "providers": {
+    "qwen4": {
+      "api": "openai-completions",
+      "apiKey": "qwen4",
+      "baseUrl": "http://127.0.0.1:8091/v1",
+      "compat": { "supportsDeveloperRole": false, "maxTokensField": "max_tokens" },
+      "models": [
+        { "id": "qwen4-35b-a3b", "name": "Qwen4 35B-A3B (inkwell)", "input": ["text"], "reasoning": true, "contextWindow": 32768, "maxTokens": 8192 }
+      ]
+    }
+  }
+}

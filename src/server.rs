@@ -2575,7 +2575,7 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 v["hints"] = if ctx.family == Family::Qwen4 { q4::hints() } else { harness_hints() };
                 v["side_branches"] = json!(true);
                 v["checkpoints"] = json!({"request": "cache_control on a message, content block or tool", "max_per_request": MAX_MARKS,
-                                          "kept_in_memory": MAX_MEM_CKPTS, "reported_in": "usage.inkwell_checkpoints"});
+                                          "kept_in_memory": if ctx.family == Family::Qwen4 { q4::MAX_SNAPS } else { MAX_MEM_CKPTS }, "reported_in": "usage.inkwell_checkpoints"});
                 v["models"] = if ctx.family == Family::Qwen4 { json!({"auto": q4::NAME}) } else { json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise"),
                                      "ultra_fast": format!("{MODEL_NAME}-ultra-fast")}) };
                 boxed(json_response(200, &v))

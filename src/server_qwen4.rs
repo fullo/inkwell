@@ -19,7 +19,7 @@ pub(super) const NAME: &str = "qwen4-35b-a3b";
 const MARKERS: [&[u8]; 4] = [b"<think>", b"</think>", b"<tool_call>", b"</tool_call>"];
 
 /// Snapshots kept in host memory, and their bytes at most (66 MB of recurrent state each, plus the KV rows).
-const MAX_SNAPS: usize = 8;
+pub(super) const MAX_SNAPS: usize = 8;
 const MAX_SNAP_BYTES: usize = 6 << 30;
 
 /// The template's reasoning effort for the server's 0..1 scale (none 0, minimal 0.1, low 0.2, medium 0.7, high 0.9,
@@ -345,14 +345,15 @@ fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
     if temp <= 0.0 {
         return best as u32;
     }
-    // tokens within e^-30 of the best one
-    let floor = mx - 30.0 * temp;
+    // tokens within e^-16 of the best one (the rest weigh less than 1e-7 each)
+    let floor = mx - 16.0 * temp;
     let mut c: Vec<(u32, f32)> = logits.iter().enumerate().filter(|&(_, &l)| l >= floor).map(|(i, &l)| (i as u32, ((l - mx) / temp).exp())).collect();
-    c.sort_by(|a, b| b.1.total_cmp(&a.1));
-    let total: f32 = c.iter().map(|x| x.1).sum();
-    let mut keep = c.len();
     if top_p < 1.0 {
+        // the most likely first, cut where they reach top_p
+        c.sort_unstable_by(|a, b| b.1.total_cmp(&a.1).then(a.0.cmp(&b.0)));
+        let total: f32 = c.iter().map(|x| x.1).sum();
         let mut acc = 0.0;
+        let mut keep = c.len();
         for (i, x) in c.iter().enumerate() {
             acc += x.1 / total;
             if acc >= top_p {
@@ -360,16 +361,17 @@ fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
                 break;
             }
         }
+        c.truncate(keep);
     }
-    let total: f32 = c[..keep].iter().map(|x| x.1).sum();
+    let total: f32 = c.iter().map(|x| x.1).sum();
     let mut r = rng.next_f32() * total;
-    for x in &c[..keep] {
+    for x in &c {
         r -= x.1;
         if r <= 0.0 {
             return x.0;
         }
     }
-    c[keep - 1].0
+    c[c.len() - 1].0
 }
 
 /// Guidance for agent harnesses, served with the profile.
