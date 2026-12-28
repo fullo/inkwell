@@ -310,6 +310,8 @@ pub struct Engine<'m> {
     lora_rank: usize,
     /// bytes of state to clear on reset: (address, bytes)
     state: Vec<(u64, usize)>,
+    /// the KV rows of the full-attention layers, for the snapshots that carry them
+    kv_rows: Vec<KvRows>,
     pub vram_bytes: usize,
     pub host_bytes: usize,
     pub host_expert_layers: usize,
@@ -325,7 +327,7 @@ pub struct Engine<'m> {
 }
 
 /// The quantized KV of one full-attention layer: buffers and the Q4KV struct the kernels read (kernels_qwen4.cu).
-fn kv_quant(mem: &mut Mem, r8: usize, c4: usize, nkv: usize, hd: usize) -> Result<u64> {
+fn kv_quant(mem: &mut Mem, r8: usize, c4: usize, nkv: usize, hd: usize) -> Result<(u64, [u64; 9])> {
     let g = hd / 32;
     let mut d = [0u64; 9];
     for isv in 0..2 {
@@ -347,7 +349,16 @@ fn kv_quant(mem: &mut Mem, r8: usize, c4: usize, nkv: usize, hd: usize) -> Resul
     for v in [r8 as i32, c4 as i32, nkv as i32, 0] {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
-    mem.up(&bytes)
+    Ok((mem.up(&bytes)?, d))
+}
+
+/// Where the rows of one full-attention layer live, for the snapshots that carry the KV: regions indexed by
+/// position (bytes per row), the 8-bit ring (rows by slot), the pooled QSA keys (bytes per block).
+struct KvRows {
+    by_pos: Vec<(u64, usize)>,
+    ring: Vec<(u64, usize)>,
+    r8: usize,
+    pooled: (u64, usize),
 }
 
 /// floats of PLE rows per token at most
@@ -609,6 +620,7 @@ impl<'m> Engine<'m> {
             crate::gpu::KvMode::Mix(n) => Some((n, max_ctx)),
         };
         let ple_hist = (c.ple_kernel - 1) * c.ple_ngram;
+        let mut kv_rows: Vec<KvRows> = Vec::new();
         let mut layers = Vec::with_capacity(c.n_layer);
         for l in &m.layers {
             let ple = match &l.ple {
@@ -660,7 +672,26 @@ impl<'m> Engine<'m> {
                     kc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * kvd * 2 })?,
                     vc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * kvd * 2 })?,
                     kq: match kvq {
-                        Some((r8, c4)) => kv_quant(&mut mem, r8, c4, c.n_head_kv, c.head_dim)?,
+                        Some((r8, c4)) => {
+                            let (p, d) = kv_quant(&mut mem, r8, c4, c.n_head_kv, c.head_dim)?;
+                            let g = c.head_dim / 32;
+                            let mut rows = KvRows { by_pos: Vec::new(), ring: Vec::new(), r8, pooled: (0, 0) };
+                            if c4 > 0 {
+                                for isv in 0..2 {
+                                    rows.by_pos.push((d[4 + isv], kvd / 2));
+                                    rows.by_pos.push((d[6 + isv], c.n_head_kv * g * 2));
+                                }
+                            }
+                            if r8 > 0 {
+                                for isv in 0..2 {
+                                    rows.ring.push((d[isv], kvd));
+                                    rows.ring.push((d[2 + isv], c.n_head_kv * g * 2));
+                                }
+                                rows.ring.push((d[8], 4));
+                            }
+                            kv_rows.push(rows);
+                            p
+                        }
                         None => 0,
                     },
                     kraw: mem.dev(max_ctx * c.idx_dim * 4)?,
@@ -683,6 +714,14 @@ impl<'m> Engine<'m> {
                 up_shexp: mem.w(&l.up_shexp, false)?,
                 down_shexp: mem.w(&l.down_shexp, false)?,
             });
+            if let Some(LG { mx: Mx::Full { kc, vc, kq, kraw, pooled, .. }, .. }) = layers.last() {
+                if *kq == 0 {
+                    kv_rows.push(KvRows { by_pos: vec![(*kc, kvd * 2), (*vc, kvd * 2)], ring: Vec::new(), r8: 0, pooled: (0, 0) });
+                }
+                let r = kv_rows.last_mut().context("kv rows")?;
+                r.by_pos.push((*kraw, c.idx_dim * 4));
+                r.pooled = (*pooled, c.idx_dim * 4);
+            }
         }
         let embd = mem.w(&m.tok_embd, false)?;
         let head = HcG { norm: mem.up_f32(&m.head_norm)?, down: mem.w(&m.head_down, false)?, up: mem.w(&m.head_up, false)? };
@@ -868,6 +907,7 @@ impl<'m> Engine<'m> {
             b,
             max_ctx,
             pos: 0,
+            kv_rows,
             toks: Vec::new(),
             dense: std::env::var_os("INKWELL_QSA_DENSE").is_some(),
             lora_on,
@@ -1837,22 +1877,84 @@ impl Engine<'_> {
     }
 }
 
-/// The recurrent part of the state at a position (delta-net states, convolution histories, PLE ring), copied to
-/// host memory. The KV rows, the indexer keys and the pooled blocks before the position are written once per
-/// position and stay valid while the engine keeps the same tokens there, so a snapshot holds only this.
+/// The state at a position, in host memory: the recurrent part (delta-net states, convolution histories, PLE ring)
+/// and, when taken with `kv`, the KV rows, indexer keys and pooled blocks before the position. Without the KV a
+/// snapshot can be restored only while the engine still holds its tokens in those rows.
 pub struct Snap {
     pub pos: usize,
     toks: Vec<u32>,
     data: Vec<u8>,
+    kv: Vec<u8>,
 }
+
+const SNAP_MAGIC: &[u8; 8] = b"Q4SNAP01";
 
 impl Snap {
     pub fn bytes(&self) -> usize {
-        self.data.len()
+        self.data.len() + self.kv.len()
     }
 
     pub fn tokens(&self) -> &[u32] {
         &self.toks
+    }
+
+    pub fn has_kv(&self) -> bool {
+        !self.kv.is_empty()
+    }
+
+    /// The snapshot as a file: magic, the signature (model, LoRA, KV layout), the tokens, the state.
+    pub fn write_to(&self, w: &mut impl std::io::Write, sig: &str) -> Result<()> {
+        if !self.has_kv() {
+            bail!("a snapshot without its KV rows cannot be saved");
+        }
+        w.write_all(SNAP_MAGIC)?;
+        for n in [sig.len(), self.pos, self.data.len(), self.kv.len()] {
+            w.write_all(&(n as u64).to_le_bytes())?;
+        }
+        w.write_all(sig.as_bytes())?;
+        w.write_all(&self.toks.iter().flat_map(|t| t.to_le_bytes()).collect::<Vec<u8>>())?;
+        w.write_all(&self.data)?;
+        w.write_all(&self.kv)?;
+        Ok(())
+    }
+
+    /// The signature and the tokens of a snapshot file (without reading its state).
+    pub fn read_head(r: &mut impl std::io::Read) -> Result<(String, Vec<u32>)> {
+        let (sig, toks, _, _) = Self::head(r)?;
+        Ok((sig, toks))
+    }
+
+    fn head(r: &mut impl std::io::Read) -> Result<(String, Vec<u32>, usize, usize)> {
+        let mut m = [0u8; 8];
+        r.read_exact(&mut m)?;
+        if &m != SNAP_MAGIC {
+            bail!("not a Qwen4 snapshot");
+        }
+        let mut n = [0usize; 4];
+        for x in n.iter_mut() {
+            let mut b = [0u8; 8];
+            r.read_exact(&mut b)?;
+            *x = u64::from_le_bytes(b) as usize;
+        }
+        let mut sig = vec![0u8; n[0]];
+        r.read_exact(&mut sig)?;
+        let mut tb = vec![0u8; n[1] * 4];
+        r.read_exact(&mut tb)?;
+        let toks = tb.chunks_exact(4).map(|c| u32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+        Ok((String::from_utf8_lossy(&sig).into_owned(), toks, n[2], n[3]))
+    }
+
+    /// Read a snapshot file written with the signature `sig`.
+    pub fn read_from(r: &mut impl std::io::Read, sig: &str) -> Result<Snap> {
+        let (s, toks, nd, nk) = Self::head(r)?;
+        if s != sig {
+            bail!("snapshot of another model, LoRA or KV layout");
+        }
+        let mut data = vec![0u8; nd];
+        r.read_exact(&mut data)?;
+        let mut kv = vec![0u8; nk];
+        r.read_exact(&mut kv)?;
+        Ok(Snap { pos: toks.len(), toks, data, kv })
     }
 }
 
@@ -1866,33 +1968,74 @@ impl Engine<'_> {
         self.max_ctx
     }
 
-    /// Copy the recurrent state to host memory.
-    pub fn snapshot(&self) -> Result<Snap> {
-        self.stream.synchronize()?;
-        let n: usize = self.state.iter().map(|s| s.1).sum();
-        let mut data = vec![0u8; n];
-        let mut o = 0;
-        for &(p, b) in &self.state {
-            unsafe { result::memcpy_dtoh_sync(&mut data[o..o + b], p) }?;
-            o += b;
+    /// The device regions of the KV rows before `pos`, in a fixed order: (address, bytes).
+    fn kv_regions(&self, pos: usize) -> Vec<(u64, usize)> {
+        let bs = self.m.cfg.qsa_block;
+        let mut v = Vec::new();
+        for r in &self.kv_rows {
+            for &(a, b) in &r.by_pos {
+                v.push((a, pos * b));
+            }
+            for &(a, b) in &r.ring {
+                v.push((a, pos.min(r.r8) * b));
+            }
+            v.push((r.pooled.0, (pos / bs) * r.pooled.1));
         }
-        Ok(Snap { pos: self.pos, toks: self.toks.clone(), data })
+        v
     }
 
-    /// Go back to a snapshot. The engine must still hold the snapshot's tokens before its position (`tokens()`):
-    /// the KV rows are not part of it.
+    /// Bytes of a snapshot with its KV at `pos`.
+    pub fn snapshot_bytes(&self, pos: usize) -> usize {
+        self.state.iter().map(|s| s.1).sum::<usize>() + self.kv_regions(pos).iter().map(|r| r.1).sum::<usize>()
+    }
+
+    /// Copy the state to host memory; `kv`: with the KV rows before the position.
+    pub fn snapshot(&self, kv: bool) -> Result<Snap> {
+        self.stream.synchronize()?;
+        let read = |regions: &[(u64, usize)]| -> Result<Vec<u8>> {
+            let n: usize = regions.iter().map(|s| s.1).sum();
+            let mut data = vec![0u8; n];
+            let mut o = 0;
+            for &(p, b) in regions {
+                if b > 0 {
+                    unsafe { result::memcpy_dtoh_sync(&mut data[o..o + b], p) }?;
+                }
+                o += b;
+            }
+            Ok(data)
+        };
+        let data = read(&self.state)?;
+        let kv = if kv { read(&self.kv_regions(self.pos))? } else { Vec::new() };
+        Ok(Snap { pos: self.pos, toks: self.toks.clone(), data, kv })
+    }
+
+    /// Go back to a snapshot. Without its KV the engine must still hold the snapshot's tokens in its rows.
     pub fn restore(&mut self, s: &Snap) -> Result<()> {
-        if s.toks.len() != s.pos || self.toks.len() < s.pos || self.toks[..s.pos] != s.toks[..] {
-            bail!("snapshot at {} does not match the tokens in the engine", s.pos);
+        let holds = self.toks.len() >= s.pos && self.toks[..s.pos] == s.toks[..];
+        if s.toks.len() != s.pos || s.pos > self.max_ctx || (!holds && !s.has_kv()) {
+            bail!("snapshot at {} does not match the engine", s.pos);
         }
         self.stream.synchronize()?;
-        let mut o = 0;
-        for &(p, b) in &self.state {
-            unsafe { result::memcpy_htod_sync(p, &s.data[o..o + b]) }?;
-            o += b;
+        let write = |regions: &[(u64, usize)], data: &[u8]| -> Result<()> {
+            let n: usize = regions.iter().map(|s| s.1).sum();
+            if n != data.len() {
+                bail!("snapshot of another layout ({} bytes, {n} expected)", data.len());
+            }
+            let mut o = 0;
+            for &(p, b) in regions {
+                if b > 0 {
+                    unsafe { result::memcpy_htod_sync(p, &data[o..o + b]) }?;
+                }
+                o += b;
+            }
+            Ok(())
+        };
+        write(&self.state, &s.data)?;
+        if !holds {
+            write(&self.kv_regions(s.pos), &s.kv)?;
         }
         self.pos = s.pos;
-        self.toks.truncate(s.pos);
+        self.toks = s.toks.clone();
         Ok(())
     }
 }

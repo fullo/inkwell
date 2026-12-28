@@ -343,7 +343,14 @@ fn main() -> Result<()> {
         if serve_q4 {
             // Qwen4: one engine, the LoRA per request (a model name with "uncensored")
             let files: &'static qwen4::Files = Box::leak(Box::new(qwen4::Files::open(&PathBuf::from(get("model", "")))?));
-            let models = server::Q4Models { files, lora: lora_path.map(PathBuf::from), ctx: get("ctx", "32768").parse()? };
+            let gb: f64 = get("kv-cache-gb", "40").parse()?;
+            let disk = (gb > 0.0).then(|| server::DiskConf {
+                dir: PathBuf::from(get("kv-cache-dir", "kvcache")),
+                max_bytes: (gb * 1073741824.0) as u64,
+                min_tokens: get("kv-cache-min", "8192").parse().unwrap_or(8192),
+                keep: 0,
+            });
+            let models = server::Q4Models { files, lora: lora_path.map(PathBuf::from), ctx: get("ctx", "32768").parse()?, disk };
             return server::serve_q4(
                 models,
                 &get("host", "127.0.0.1"),

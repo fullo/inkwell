@@ -1,0 +1,6 @@
+total 222752
+drwxr-xr-x 1 fullo 197609        0 Dec 28 13:12 .
+drwxr-xr-x 1 fullo 197609        0 Dec 28 13:14 ..
+-rw-r--r-- 1 fullo 197609 76196402 Dec 28 13:12 q4-1da7f7ff1e21892b-435.q4snap
+-rw-r--r-- 1 fullo 197609 76130990 Dec 28 13:12 q4-b047a3ed08fed616-432.q4snap
+-rw-r--r-- 1 fullo 197609 75761646 Dec 28 13:12 q4-e95ada0383d92fee-416.q4snap

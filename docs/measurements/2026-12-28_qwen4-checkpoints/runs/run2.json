@@ -1,0 +1,86 @@
+{
+ "tag": "restart",
+ "res": [
+  {
+   "q": "Di cosa parla il testo?",
+   "text": "Il testo è un insieme di frammenti non collegati tra loro: il primo paragrafo tratta la storia della stampa di Gutenberg e le sue conseguenze culturali, il secondo spiega come scegliere indicatori di prestazione (KPI) orientati al risultato, e il terzo presenta una funzione Python per unire due liste ordinate evidenziandone l'efficienza lineare.",
+   "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 416,
+    "inkwell_checkpoints": [
+     416
+    ],
+    "inkwell_loop": {
+     "fragment": null,
+     "last_coherent": null,
+     "part": "answer",
+     "repeats": 1,
+     "settings": {
+      "loop_guard": {
+       "answer": 40,
+       "ngram": 30,
+       "thinking": 20
+      },
+      "mode": "qwen4",
+      "reasoning_effort": "none",
+      "temperature": 0.0,
+      "top_p": 1.0
+     },
+     "started_at_token": null,
+     "stopped_at_token": null,
+     "tokens": {
+      "cached": 416,
+      "generated": 74,
+      "max_context": 32768,
+      "prompt": 432
+     }
+    },
+    "inkwell_queue_s": 0.0006372,
+    "inkwell_stop_reason": "stop",
+    "input_tokens": 16,
+    "output_tokens": 74
+   }
+  },
+  "L'onda si spegne sulla sabbia scura,\nil vento porta il sale e la memoria;\nl'orizzonte si cuce all'oscurità —\ne il mare respira la sua storia.",
+  {
+   "q": "Qual è la parola più importante del testo?",
+   "text": "La parola più importante è **\"risultato\"**, perché è il concetto centrale del passaggio sui KPI: l'autore sostiene che ogni misurazione debba partire dal risultato finale da ottenere, non dalle attività, e che senza di esso la misurazione diventa inutile.",
+   "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 416,
+    "inkwell_checkpoints": [
+     416
+    ],
+    "inkwell_loop": {
+     "fragment": null,
+     "last_coherent": null,
+     "part": "answer",
+     "repeats": 1,
+     "settings": {
+      "loop_guard": {
+       "answer": 40,
+       "ngram": 30,
+       "thinking": 20
+      },
+      "mode": "qwen4",
+      "reasoning_effort": "none",
+      "temperature": 0.0,
+      "top_p": 1.0
+     },
+     "started_at_token": null,
+     "stopped_at_token": null,
+     "tokens": {
+      "cached": 416,
+      "generated": 55,
+      "max_context": 32768,
+      "prompt": 435
+     }
+    },
+    "inkwell_queue_s": 0.0005138,
+    "inkwell_stop_reason": "stop",
+    "input_tokens": 19,
+    "output_tokens": 55
+   }
+  }
+ ]
+}

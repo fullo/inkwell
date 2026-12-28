@@ -2,9 +2,11 @@
 //! effort, the parser of its output (`<think>`, `<tool_call>` XML) and the worker that owns the Qwen4 engine.
 //!
 //! The worker reuses the state across requests: the engine's own state when the new prompt continues the tokens it
-//! holds, else the latest host snapshot (qwen4_gpu.rs `Snap`, the recurrent state only) whose tokens the prompt
-//! starts with. Snapshots are taken at the end of every prompt, before its last message and after each message
-//! marked with `cache_control`.
+//! holds, else the longest snapshot (qwen4_gpu.rs `Snap`: the recurrent state and the KV rows) whose tokens the
+//! prompt starts with, in host memory or in the disk cache. Snapshots are taken at the end of every prompt, before
+//! its last message and after each message marked with `cache_control`; the client's ones and, for prompts of at
+//! least --kv-cache-min tokens, the other two go to the disk cache after the answer (files signed with the model,
+//! the LoRA state and the KV layout).
 
 use super::*;
 use anyhow::bail;
@@ -16,8 +18,9 @@ pub(super) const NAME: &str = "qwen4-35b-a3b";
 /// The template's markers the parser looks for (control tokens in Qwen4's vocabulary).
 const MARKERS: [&[u8]; 4] = [b"<think>", b"</think>", b"<tool_call>", b"</tool_call>"];
 
-/// Snapshots kept in host memory (about 66 MB each).
+/// Snapshots kept in host memory, and their bytes at most (66 MB of recurrent state each, plus the KV rows).
 const MAX_SNAPS: usize = 8;
+const MAX_SNAP_BYTES: usize = 6 << 30;
 
 /// The template's reasoning effort for the server's 0..1 scale (none 0, minimal 0.1, low 0.2, medium 0.7, high 0.9,
 /// max 0.99): off, low, high or xhigh.
@@ -373,7 +376,7 @@ fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
 pub(super) fn hints() -> Value {
     json!([
         "Put stable content first and append new turns at the end: a prompt that continues the tokens in the engine, or starts like an earlier prompt up to its end, the start of its last message or a message with cache_control, resumes from there instead of reading everything again.",
-        "The state is kept in host memory (up to 8 snapshots); there is no disk cache for Qwen4 yet.",
+        "Snapshots of the state (up to 8, 6 GB) stay in host memory; checkpoints the client asks for, and the end and the last message of prompts of at least --kv-cache-min tokens, also go to the disk cache (--kv-cache-dir, --kv-cache-gb) and survive a restart.",
         "Model 'qwen4-35b-a3b'; with serve --lora FILE, 'qwen4-35b-a3b-uncensored' turns the adapter on for that request (the state is not reused across the switch).",
         "reasoning_effort: none (off), minimal/low (low), medium/high (high), max/xhigh (xhigh). Tool calls use the template's XML format and come back as OpenAI/Anthropic/Ollama tool calls."
     ])
@@ -384,6 +387,7 @@ pub struct Q4Models {
     pub files: &'static qwen4::Files,
     pub lora: Option<std::path::PathBuf>,
     pub ctx: usize,
+    pub disk: Option<DiskConf>,
 }
 
 struct Q4 {
@@ -392,6 +396,111 @@ struct Q4 {
     has_lora: bool,
     /// host snapshots, the most recently used last
     snaps: Vec<qwen4::gpu::Snap>,
+    disk: Option<Disk>,
+    /// the model part of the disk signature (name, file bytes, LoRA id, KV layout, context)
+    sig_base: String,
+}
+
+/// The disk cache of snapshots: files `q4-<hash>-<tokens>.q4snap` in the --kv-cache-dir folder.
+struct Disk {
+    conf: DiskConf,
+    /// the files with this engine's signature: path and tokens
+    files: Vec<(std::path::PathBuf, Vec<u32>)>,
+}
+
+impl Q4 {
+    fn sig(&self) -> String {
+        format!("{}:lora-{}", self.sig_base, if self.lora_on { "on" } else { "off" })
+    }
+
+    /// Scan the cache folder for the files of the current signature.
+    fn scan(&mut self) {
+        let sig = self.sig();
+        let Some(d) = self.disk.as_mut() else { return };
+        d.files.clear();
+        let Ok(rd) = std::fs::read_dir(&d.conf.dir) else { return };
+        for e in rd.flatten() {
+            let p = e.path();
+            if p.extension().and_then(|x| x.to_str()) != Some("q4snap") {
+                continue;
+            }
+            let head = std::fs::File::open(&p).map(std::io::BufReader::new).map_err(anyhow::Error::from).and_then(|mut f| qwen4::gpu::Snap::read_head(&mut f));
+            if let Ok((s, toks)) = head {
+                if s == sig {
+                    d.files.push((p, toks));
+                }
+            }
+        }
+    }
+
+    fn keep(&mut self, s: qwen4::gpu::Snap) {
+        self.snaps.retain(|x| x.tokens() != s.tokens());
+        self.snaps.push(s);
+        while self.snaps.len() > MAX_SNAPS || (self.snaps.len() > 1 && self.snaps.iter().map(|x| x.bytes()).sum::<usize>() > MAX_SNAP_BYTES) {
+            self.snaps.remove(0);
+        }
+    }
+
+    /// Write the snapshots at these positions of `toks` to the disk cache (not those already there), then keep the
+    /// folder within its budget (oldest files out first).
+    fn save(&mut self, toks: &[u32], at: &[usize]) {
+        let sig = self.sig();
+        let Some(d) = self.disk.as_mut() else { return };
+        for &p in at {
+            if d.files.iter().any(|f| f.1[..] == toks[..p]) {
+                continue;
+            }
+            let Some(s) = self.snaps.iter().find(|s| s.tokens() == &toks[..p]) else { continue };
+            let t = Instant::now();
+            let mut h: u64 = 0xcbf29ce484222325;
+            for &x in &toks[..p] {
+                h = (h ^ x as u64).wrapping_mul(0x100000001b3);
+            }
+            let path = d.conf.dir.join(format!("q4-{h:016x}-{p}.q4snap"));
+            let tmp = path.with_extension("tmp");
+            let r = (|| -> Result<()> {
+                let mut w = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
+                s.write_to(&mut w, &sig)?;
+                std::io::Write::flush(&mut w)?;
+                drop(w);
+                std::fs::rename(&tmp, &path)?;
+                Ok(())
+            })();
+            match r {
+                Ok(()) => {
+                    eprintln!("disk cache: {} tokens saved in {:.2}s ({:.0} MB)", p, t.elapsed().as_secs_f64(), s.bytes() as f64 / 1e6);
+                    d.files.push((path, toks[..p].to_vec()));
+                }
+                Err(e) => {
+                    let _ = std::fs::remove_file(&tmp);
+                    eprintln!("disk cache: not saved: {e:#}");
+                }
+            }
+        }
+        // the budget, over every .q4snap file of the folder
+        let mut all: Vec<(std::time::SystemTime, u64, std::path::PathBuf)> = std::fs::read_dir(&d.conf.dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|e| e.path().extension().and_then(|x| x.to_str()) == Some("q4snap"))
+            .filter_map(|e| {
+                let m = e.metadata().ok()?;
+                Some((m.modified().ok()?, m.len(), e.path()))
+            })
+            .collect();
+        all.sort();
+        let mut total: u64 = all.iter().map(|x| x.1).sum();
+        for (_, n, p) in all {
+            if total <= d.conf.max_bytes {
+                break;
+            }
+            if std::fs::remove_file(&p).is_ok() {
+                total -= n;
+                d.files.retain(|f| f.0 != p);
+                eprintln!("disk cache: {} removed (budget)", p.display());
+            }
+        }
+    }
 }
 
 /// The token position of a byte offset of the prompt, when the tokens of the text before it are a prefix of the
@@ -404,7 +513,8 @@ fn token_cut(tok: &Tokenizer, prompt: &str, off: usize, toks: &[u32]) -> Option<
     (t.len() < toks.len() && toks[..t.len()] == t[..]).then_some(t.len())
 }
 
-fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mutex<Value>>) -> Result<()> {
+/// Runs one request; returns the prompt's tokens and the positions of its snapshots to save to disk.
+fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mutex<Value>>) -> Result<(Vec<u32>, Vec<usize>)> {
     let toks = tok.encode(&job.prompt);
     let max_ctx = q.eng.max_ctx();
     if toks.is_empty() {
@@ -422,6 +532,7 @@ fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mute
         q.lora_on = want;
         q.snaps.clear();
         q.eng.reset()?;
+        q.scan();
         eprintln!("LoRA {}", if want { "on" } else { "off" });
     }
     // where to resume: the live state, or the latest snapshot the prompt starts with
@@ -431,21 +542,61 @@ fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mute
     let mut pick = None;
     for (i, s) in q.snaps.iter().enumerate() {
         let p = s.pos;
-        if p > start && p < toks.len() && s.tokens() == &toks[..p] && held.len() >= p && held[..p] == toks[..p] {
+        let rows_ok = s.has_kv() || (held.len() >= p && held[..p] == toks[..p]);
+        if p > start && p < toks.len() && s.tokens() == &toks[..p] && rows_ok {
             start = p;
             pick = Some(i);
         }
     }
-    if let Some(i) = pick {
-        let s = q.snaps.remove(i);
-        q.eng.restore(&s)?;
-        q.snaps.push(s);
-    } else if !live {
-        q.eng.reset()?;
-        // the KV rows now take other tokens: no snapshot stays valid past the new prompt's own prefix
+    // a longer one on disk
+    let mut from_disk = None;
+    if let Some(d) = &q.disk {
+        for (path, ft) in &d.files {
+            let p = ft.len();
+            if p > start && p < toks.len() && ft[..] == toks[..p] {
+                start = p;
+                from_disk = Some(path.clone());
+            }
+        }
     }
-    // drop the snapshots the new tokens will overwrite (rows past `start` that differ)
-    q.snaps.retain(|s| s.pos <= start || (s.pos <= toks.len() && s.tokens() == &toks[..s.pos]));
+    let mut disk_s = None;
+    if let Some(path) = from_disk {
+        let t = Instant::now();
+        let sig = q.sig();
+        let r = std::fs::File::open(&path).map(std::io::BufReader::new).map_err(anyhow::Error::from).and_then(|mut f| qwen4::gpu::Snap::read_from(&mut f, &sig));
+        match r.and_then(|s| q.eng.restore(&s).map(|_| s)) {
+            Ok(s) => {
+                eprintln!("disk cache: {} tokens restored in {:.2}s", s.pos, t.elapsed().as_secs_f64());
+                disk_s = Some(t.elapsed().as_secs_f64());
+                q.keep(s);
+            }
+            Err(e) => {
+                eprintln!("disk cache: {} not usable: {e:#}", path.display());
+                if let Some(d) = q.disk.as_mut() {
+                    d.files.retain(|f| f.0 != path);
+                }
+                // back to what memory offers
+                start = if live { held.len() } else { 0 };
+                pick = q.snaps.iter().enumerate().filter(|(_, s)| {
+                    let p = s.pos;
+                    p > start && p < toks.len() && s.tokens() == &toks[..p] && (s.has_kv() || (held.len() >= p && held[..p] == toks[..p]))
+                }).max_by_key(|(_, s)| s.pos).map(|(i, _)| i);
+                if let Some(i) = pick {
+                    start = q.snaps[i].pos;
+                }
+            }
+        }
+    }
+    if disk_s.is_none() {
+        if let Some(i) = pick {
+            let s = q.snaps.remove(i);
+            q.eng.restore(&s)?;
+            q.snaps.push(s);
+        } else if !live {
+            q.eng.reset()?;
+        }
+    }
+    let _ = disk_s;
     // cuts: client checkpoints, the automatic one before the last message, the end of the prompt
     let mut cuts: Vec<usize> = job.marks.iter().filter_map(|&(off, _)| token_cut(tok, &job.prompt, off, &toks)).filter(|&p| p > start).collect();
     cuts.push(toks.len());
@@ -457,11 +608,9 @@ fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mute
         let rows = q.eng.prefill(&toks[at..c], false)?;
         logits = rows.into_iter().last().unwrap_or_default();
         at = c;
-        if !q.snaps.iter().any(|s| s.pos == c && s.tokens() == &toks[..c]) {
-            if q.snaps.len() >= MAX_SNAPS {
-                q.snaps.remove(0);
-            }
-            q.snaps.push(q.eng.snapshot()?);
+        if !q.snaps.iter().any(|s| s.tokens() == &toks[..c]) {
+            let s = q.eng.snapshot(true)?;
+            q.keep(s);
         }
     }
     let prefill_s = t0.elapsed().as_secs_f64();
@@ -474,8 +623,13 @@ fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mute
         .iter()
         .filter(|m| m.1 == 0)
         .filter_map(|&(off, _)| token_cut(tok, &job.prompt, off, &toks))
-        .filter(|&p| q.snaps.iter().any(|s| s.pos == p))
+        .filter(|&p| q.snaps.iter().any(|s| s.tokens() == &toks[..p]))
         .collect();
+    // to the disk cache after the answer: the client's checkpoints; the end and the last message of long prompts
+    let mut to_save = checkpoints.clone();
+    if q.disk.as_ref().is_some_and(|d| toks.len() >= d.conf.min_tokens) {
+        to_save.extend(cuts.iter().copied());
+    }
     // generation
     let t1 = Instant::now();
     let thinking = job.prompt.ends_with("<think>");
@@ -569,7 +723,7 @@ fn q4_job(q: &mut Q4, tok: &Tokenizer, job: &Job, im_end: u32, status: &Arc<Mute
         queue_s,
         loop_info,
     });
-    Ok(())
+    Ok((toks, to_save))
 }
 
 pub(super) fn worker(models: Q4Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, status: Arc<Mutex<Value>>) {
@@ -590,7 +744,27 @@ pub(super) fn worker(models: Q4Models, rx: Receiver<Job>, ready: Sender<Result<(
             eng.set_lora(false)?;
         }
         eprintln!("qwen4 ready in {:.1}s (context {})", t.elapsed().as_secs_f64(), models.ctx);
-        Ok((Q4 { eng, lora_on: false, has_lora, snaps: Vec::new() }, tok))
+        let g = models.files.meta();
+        let lora_id = models.lora.as_ref().map_or("none".to_string(), |p| {
+            format!("{}:{}", p.file_name().and_then(|n| n.to_str()).unwrap_or("?"), std::fs::metadata(p).map(|m| m.len()).unwrap_or(0))
+        });
+        let sig_base = format!(
+            "qwen4:{}:{}:adapter-{lora_id}:kv-{}:ctx-{}",
+            g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"),
+            models.files.bytes(),
+            std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
+            models.ctx
+        );
+        let disk = models.disk.clone().map(|conf| {
+            let _ = std::fs::create_dir_all(&conf.dir);
+            Disk { conf, files: Vec::new() }
+        });
+        let mut q = Q4 { eng, lora_on: false, has_lora, snaps: Vec::new(), disk, sig_base };
+        q.scan();
+        if let Some(d) = &q.disk {
+            eprintln!("disk cache: {} ({} usable snapshots)", d.conf.dir.display(), d.files.len());
+        }
+        Ok((q, tok))
     };
     let (mut q, tok) = match load() {
         Ok(x) => x,
@@ -613,11 +787,21 @@ pub(super) fn worker(models: Q4Models, rx: Receiver<Job>, ready: Sender<Result<(
             continue;
         }
         status.lock().unwrap()["activity"] = json!("generating");
-        if let Err(e) = q4_job(&mut q, &tok, &job, im_end, &status) {
-            // a failed step leaves the state unknown: start clean
-            q.snaps.clear();
-            let _ = q.eng.reset();
-            let _ = job.tx.send(Ev::Error(format!("{e:#}")));
+        match q4_job(&mut q, &tok, &job, im_end, &status) {
+            Ok((toks, at)) => {
+                // the answer is complete for the client once its channel closes; the save comes after it
+                drop(job);
+                if !at.is_empty() {
+                    status.lock().unwrap()["activity"] = json!("saving to the disk cache");
+                    q.save(&toks, &at);
+                }
+            }
+            Err(e) => {
+                // a failed step leaves the state unknown: start clean
+                q.snaps.clear();
+                let _ = q.eng.reset();
+                let _ = job.tx.send(Ev::Error(format!("{e:#}")));
+            }
         }
         status.lock().unwrap()["activity"] = Value::Null;
     }
