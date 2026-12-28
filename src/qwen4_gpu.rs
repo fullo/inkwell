@@ -166,7 +166,7 @@ struct PleG {
 
 enum Mx {
     Lin { qkvz: T, ba: T, a: u64, dt_bias: u64, conv: u64, norm: u64, out: T, s: u64, hist: u64 },
-    Full { q: T, k: T, v: T, q_norm: u64, k_norm: u64, o: T, iq: T, ik: T, iq_norm: u64, ik_norm: u64, kc: u64, vc: u64, kraw: u64, pooled: u64 },
+    Full { q: T, k: T, v: T, q_norm: u64, k_norm: u64, o: T, iq: T, ik: T, iq_norm: u64, ik_norm: u64, kc: u64, vc: u64, kraw: u64, pooled: u64, kq: u64 },
 }
 
 /// A layer's LoRA on the device (qwen4_lora.rs): the mixer output (A, B) and the FFN (A shared, A experts, B)
@@ -322,6 +322,32 @@ pub struct Engine<'m> {
     /// the step as one CUDA graph, captured at the first step (INKWELL_NO_GRAPH=1: launched kernel by kernel)
     graph: Option<CudaGraph>,
     no_graph: bool,
+}
+
+/// The quantized KV of one full-attention layer: buffers and the Q4KV struct the kernels read (kernels_qwen4.cu).
+fn kv_quant(mem: &mut Mem, r8: usize, c4: usize, nkv: usize, hd: usize) -> Result<u64> {
+    let g = hd / 32;
+    let mut d = [0u64; 9];
+    for isv in 0..2 {
+        if r8 > 0 {
+            d[isv] = mem.dev(r8 * nkv * hd)?;
+            d[2 + isv] = mem.dev(r8 * nkv * g * 2)?;
+        }
+        if c4 > 0 {
+            d[4 + isv] = mem.dev(c4 * nkv * hd / 2)?;
+            d[6 + isv] = mem.dev(c4 * nkv * g * 2)?;
+        }
+    }
+    if r8 > 0 {
+        // no ring row holds a position yet
+        d[8] = mem.dev(r8 * 4)?;
+        unsafe { result::memset_d8_sync(d[8], 0xff, r8 * 4) }?;
+    }
+    let mut bytes: Vec<u8> = d.iter().flat_map(|x| x.to_le_bytes()).collect();
+    for v in [r8 as i32, c4 as i32, nkv as i32, 0] {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    mem.up(&bytes)
 }
 
 /// floats of PLE rows per token at most
@@ -572,6 +598,16 @@ impl<'m> Engine<'m> {
         // everything but the experts first, then the experts layer by layer while VRAM lasts
         let channels = 2 * c.k_heads * c.d_state + c.v_heads * c.d_state;
         let kvd = c.n_head_kv * c.head_dim;
+        // the KV of the full-attention layers (INKWELL_KV): f16, or the 8-bit ring of r8 positions and/or the
+        // 4-bit store of c4 (kernels_qwen4.cu Q4KV)
+        let kv_mode = crate::gpu::KvMode::from_env();
+        let kvq: Option<(usize, usize)> = match kv_mode {
+            crate::gpu::KvMode::F16 => None,
+            crate::gpu::KvMode::Q8 => Some((max_ctx, 0)),
+            crate::gpu::KvMode::Q4 => Some((0, max_ctx)),
+            crate::gpu::KvMode::Mix(n) if n >= max_ctx => Some((max_ctx, 0)),
+            crate::gpu::KvMode::Mix(n) => Some((n, max_ctx)),
+        };
         let ple_hist = (c.ple_kernel - 1) * c.ple_ngram;
         let mut layers = Vec::with_capacity(c.n_layer);
         for l in &m.layers {
@@ -621,8 +657,12 @@ impl<'m> Engine<'m> {
                     ik: mem.w(ik, false)?,
                     iq_norm: mem.up_f32(iq_norm)?,
                     ik_norm: mem.up_f32(ik_norm)?,
-                    kc: mem.dev(max_ctx * kvd * 2)?,
-                    vc: mem.dev(max_ctx * kvd * 2)?,
+                    kc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * kvd * 2 })?,
+                    vc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * kvd * 2 })?,
+                    kq: match kvq {
+                        Some((r8, c4)) => kv_quant(&mut mem, r8, c4, c.n_head_kv, c.head_dim)?,
+                        None => 0,
+                    },
                     kraw: mem.dev(max_ctx * c.idx_dim * 4)?,
                     pooled: mem.dev((max_ctx / c.qsa_block + 1) * c.idx_dim * 4)?,
                 },
@@ -1052,7 +1092,7 @@ impl<'m> Engine<'m> {
                 self.mv(out, b.o, b.y)?;
                 self.lora_mix(lo, b.o, c.v_heads * c.d_state)
             }
-            Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled } => {
+            Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled, kq } => {
                 let (bs, id) = (c.qsa_block, c.idx_dim);
                 self.mv(q, b.x, b.qg)?;
                 self.mv(k, b.x, b.kk)?;
@@ -1082,6 +1122,7 @@ impl<'m> Engine<'m> {
                         A::P(b.kr),
                         A::P(*kraw),
                         A::I(id as i32),
+                        A::P(*kq),
                     ],
                 )?;
                 self.launch(
@@ -1164,6 +1205,7 @@ impl<'m> Engine<'m> {
                         A::I(c.n_head as i32),
                         A::I(c.n_head_kv as i32),
                         A::F(1.0 / (c.head_dim as f32).sqrt()),
+                        A::P(*kq),
                     ],
                 )?;
                 self.mv(o, b.ao, b.y)?;
@@ -1484,7 +1526,7 @@ impl Engine<'_> {
                 self.gemm(out, b.o, 1, b.y, t, None)?;
                 self.lora_b(lo, b.o, c.v_heads * c.d_state, t)
             }
-            Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled } => {
+            Mx::Full { q, k, v, q_norm, k_norm, o, iq, ik, iq_norm, ik_norm, kc, vc, kraw, pooled, kq } => {
                 let (bs, id) = (c.qsa_block, c.idx_dim);
                 self.gemm(q, b.x, 1, b.qg, t, None)?;
                 self.gemm(k, b.x, 1, b.kk, t, None)?;
@@ -1513,6 +1555,7 @@ impl Engine<'_> {
                         A::P(b.kr),
                         A::P(*kraw),
                         A::I(id as i32),
+                        A::P(*kq),
                     ],
                 )?;
                 self.launch2(
@@ -1571,6 +1614,7 @@ impl Engine<'_> {
                         A::I(c.n_head as i32),
                         A::I(c.n_head_kv as i32),
                         A::F(1.0 / (c.head_dim as f32).sqrt()),
+                        A::P(*kq),
                     ],
                 )?;
                 self.gemm(o, b.ao, 1, b.y, t, None)?;

@@ -229,6 +229,28 @@ fn dbg(name: &str, x: &[f32]) {
 /// INKWELL_QSIM=1 rounds the activations the way llama.cpp's CPU backend does before a quantized
 /// matmul (q8_0 blocks of 32 for Q8_0/IQ4_NL weights, q8_K blocks of 256 for K-quants and IQ4_XS),
 /// so the oracle can be compared with llama.cpp without that noise in the way. Off by default.
+fn ref_kv_bits() -> Option<u32> {
+    static B: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *B.get_or_init(|| match std::env::var("INKWELL_Q4_REF_KV").as_deref() {
+        Ok("q8") => Some(8),
+        Ok("q4") => Some(4),
+        _ => None,
+    })
+}
+
+/// Round a K or V row as the GPU's quantized KV stores it: groups of 32, scale amax/127 (8 bits) or amax/7 (4 bits,
+/// -7..7), kept in f16.
+fn kv_sim(x: &mut [f32], bits: u32) {
+    let qmax = if bits == 8 { 127.0 } else { 7.0 };
+    for b in x.chunks_mut(32) {
+        let amax = b.iter().fold(0f32, |m, v| m.max(v.abs()));
+        let sc = amax / qmax;
+        let inv = if sc > 0.0 { 1.0 / sc } else { 0.0 };
+        let d = quant::f16_to_f32(f32_to_f16(sc));
+        b.iter_mut().for_each(|v| *v = (*v * inv).round_ties_even().clamp(-qmax, qmax) * d);
+    }
+}
+
 fn qsim(ty: GgmlType, x: &[f32]) -> Option<Vec<f32>> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     if !*ON.get_or_init(|| std::env::var_os("INKWELL_QSIM").is_some()) {
@@ -754,6 +776,11 @@ impl Model {
             kk = r;
             vv = qsim(GgmlType::F16, &vv).unwrap();
             qs = qsim(GgmlType::F16, &qs).unwrap();
+        }
+        // INKWELL_Q4_REF_KV=q8|q4: the KV quantization of the GPU engine (kernels_qwen4.cu Q4KV), to check it
+        if let Some(bits) = ref_kv_bits() {
+            kv_sim(&mut kk, bits);
+            kv_sim(&mut vv, bits);
         }
         kc.extend_from_slice(&kk);
         vc.extend_from_slice(&vv);

@@ -8,6 +8,57 @@
 __device__ __forceinline__ float q4_silu(float x) { return x / (1.0f + expf(-x)); }
 __device__ __forceinline__ float q4_sigm(float x) { return 1.0f / (1.0f + expf(-x)); }
 
+// quantized KV cache of the full-attention layers (INKWELL_KV q8, q4, mix[:N]): an 8-bit ring of the latest r8
+// positions and/or a 4-bit store of every position, groups of 32 values (one warp) with an f16 scale. A row is
+// read from the ring when the ring still holds that position (tag), else from the 4-bit store; a snapshot that goes
+// back in time therefore never reads a row of a later position.
+struct Q4KV {
+    u64 q8[2], s8[2];  // [K, V]: int8 [r8][nkv][256], f16 scales [r8][nkv][8]
+    u64 q4[2], s4[2];  // [K, V]: packed int4 [c4][nkv][128], f16 scales [c4][nkv][8]
+    u64 tag;           // int [r8]: the position each ring row holds
+    int r8, c4, nkv, pad;
+};
+
+// store value t of row (pos, head h) of K (isv 0) or V (isv 1); every thread of the warp calls it
+__device__ __forceinline__ void q4kv_store(const Q4KV* d, int isv, int pos, int h, float v, int t) {
+    float am = fabsf(v);
+    for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
+    int g = t >> 5, lane = t & 31;
+    if (d->r8 > 0) {
+        long long row = (long long)(pos % d->r8) * d->nkv + h;
+        float sc = am / 127.0f, inv = sc > 0.0f ? 1.0f / sc : 0.0f;
+        ((signed char*)d->q8[isv])[row * Q4_HD + t] = (signed char)__float2int_rn(v * inv);
+        if (lane == 0) ((u16*)d->s8[isv])[row * 8 + g] = f2h(sc);
+    }
+    if (d->c4 > 0) {
+        long long row = (long long)pos * d->nkv + h;
+        float sc = am / 7.0f, inv = sc > 0.0f ? 1.0f / sc : 0.0f;
+        int q = min(7, max(-7, __float2int_rn(v * inv))) + 8;
+        int qn = __shfl_down_sync(0xffffffffu, q, 1);
+        if ((t & 1) == 0) ((u8*)d->q4[isv])[row * (Q4_HD / 2) + (t >> 1)] = (u8)(q | (qn << 4));
+        if (lane == 0) ((u16*)d->s4[isv])[row * 8 + g] = f2h(sc);
+    }
+}
+
+// the 8 values [e, e + 8) of row (j, head h)
+__device__ __forceinline__ void q4kv_load8(const Q4KV* d, int isv, int j, int h, int e, float* out) {
+    if (d->r8 > 0 && ((const int*)d->tag)[j % d->r8] == j) {
+        long long row = (long long)(j % d->r8) * d->nkv + h;
+        float sc = h2f(((const u16*)d->s8[isv])[row * 8 + (e >> 5)]);
+        const signed char* q = (const signed char*)d->q8[isv] + row * Q4_HD + e;
+        for (int i = 0; i < 8; i++) out[i] = q[i] * sc;
+    } else {
+        long long row = (long long)j * d->nkv + h;
+        float sc = h2f(((const u16*)d->s4[isv])[row * 8 + (e >> 5)]);
+        const u8* q = (const u8*)d->q4[isv] + row * (Q4_HD / 2) + (e >> 1);
+        for (int i = 0; i < 4; i++) {
+            u8 b = q[i];
+            out[2 * i] = ((int)(b & 0xf) - 8) * sc;
+            out[2 * i + 1] = ((int)(b >> 4) - 8) * sc;
+        }
+    }
+}
+
 // token embedding: the row of `tok` copied into every one of the hc streams (forward: res = hc copies of emb)
 // p: the step's parameters in device memory, [pos, token] (written before each step, so that the graph is fixed)
 extern "C" __global__ void q4_embed(const u8* W, int row_bytes, int type, const int* p, float* res, int d, int hc) {
@@ -130,7 +181,8 @@ __device__ __forceinline__ float q4_rope(const float* xs, int t, int n_rot, floa
 extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post(const float* qg, const float* kk, const float* vv,
                                                               const float* qn, const float* kn, float* q, float* gate,
                                                               u16* kc, u16* vc, const int* p, int nh, int nkv, int n_rot,
-                                                              float base, float eps, const float* kr, float* kraw, int id) {
+                                                              float base, float eps, const float* kr, float* kraw, int id,
+                                                              const Q4KV* kq) {
     __shared__ float red[32];
     __shared__ float xs[Q4_HD];
     int b = blockIdx.x, t = threadIdx.x, pos = p[0];
@@ -146,6 +198,10 @@ extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post(const float* qg, 
     if (isq) {
         q[h * Q4_HD + t] = r;
         gate[h * Q4_HD + t] = qg[h * 2 * Q4_HD + Q4_HD + t];
+    } else if (kq) {
+        q4kv_store(kq, 0, pos, h, r, t);
+        q4kv_store(kq, 1, pos, h, vv[h * Q4_HD + t], t);
+        if (h == 0 && t == 0 && kq->r8 > 0) ((int*)kq->tag)[pos % kq->r8] = pos;
     } else {
         long long o = (long long)pos * nkv * Q4_HD + h * Q4_HD + t;
         kc[o] = f2h(r);
@@ -299,7 +355,7 @@ extern "C" __global__ void __launch_bounds__(1024) q4_qsa_select(const float* sc
 // warp, merged at the end; the output is gated by sigmoid(gate). Lane l holds dims [8l, 8l + 8).
 extern "C" __global__ void __launch_bounds__(256) q4_attn(const float* q, const float* gate, const u16* kc, const u16* vc,
                                                          const int* cells_p, const int* meta, float* out, int nh, int nkv,
-                                                         float scale) {
+                                                         float scale, const Q4KV* kq) {
     __shared__ float sm[8], sl[8];
     __shared__ float sacc[8][Q4_HD];
     int ncells = meta[0];
@@ -314,14 +370,24 @@ extern "C" __global__ void __launch_bounds__(256) q4_attn(const float* q, const 
     float m = -1e30f, l = 0.0f;
     for (int j = w; j < ncells; j += 8) {
         int t = cells ? cells[j] : j;
-        long long o = (long long)t * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+        float kx[8], vx[8];
+        if (kq) {
+            q4kv_load8(kq, 0, t, kh, lane * 8, kx);
+            q4kv_load8(kq, 1, t, kh, lane * 8, vx);
+        } else {
+            long long o = (long long)t * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+            for (int i = 0; i < 8; i++) {
+                kx[i] = h2f(kc[o + i]);
+                vx[i] = h2f(vc[o + i]);
+            }
+        }
         float s = 0.0f;
-        for (int i = 0; i < 8; i++) s += qv[i] * h2f(kc[o + i]);
+        for (int i = 0; i < 8; i++) s += qv[i] * kx[i];
         s = warp_sum(s) * scale;
         float mn = fmaxf(m, s);
         float c = expf(m - mn), e = expf(s - mn);
         l = l * c + e;
-        for (int i = 0; i < 8; i++) acc[i] = acc[i] * c + e * h2f(vc[o + i]);
+        for (int i = 0; i < 8; i++) acc[i] = acc[i] * c + e * vx[i];
         m = mn;
     }
     if (lane == 0) {
@@ -751,7 +817,8 @@ extern "C" __global__ void __launch_bounds__(Q4_DS) q4_gdn_scan(const float* mix
 extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post_b(const float* qg, const float* kk, const float* vv,
                                                                 const float* qn, const float* kn, float* q, float* gate,
                                                                 u16* kc, u16* vc, int p0, int nh, int nkv, int n_rot,
-                                                                float base, float eps, const float* kr, float* kraw, int id) {
+                                                                float base, float eps, const float* kr, float* kraw, int id,
+                                                                const Q4KV* kq) {
     __shared__ float red[32];
     __shared__ float xs[Q4_HD];
     int b = blockIdx.x, t = threadIdx.x, tk = blockIdx.y, pos = p0 + tk;
@@ -766,6 +833,10 @@ extern "C" __global__ void __launch_bounds__(Q4_HD) q4_qk_post_b(const float* qg
     if (isq) {
         q[(long long)tk * nh * Q4_HD + h * Q4_HD + t] = r;
         gate[(long long)tk * nh * Q4_HD + h * Q4_HD + t] = qg[(long long)tk * nh * 2 * Q4_HD + h * 2 * Q4_HD + Q4_HD + t];
+    } else if (kq) {
+        q4kv_store(kq, 0, pos, h, r, t);
+        q4kv_store(kq, 1, pos, h, vv[(long long)tk * nkv * Q4_HD + h * Q4_HD + t], t);
+        if (h == 0 && t == 0 && kq->r8 > 0) ((int*)kq->tag)[pos % kq->r8] = pos;
     } else {
         long long o = (long long)pos * nkv * Q4_HD + h * Q4_HD + t;
         kc[o] = f2h(r);
@@ -902,7 +973,7 @@ extern "C" __global__ void __launch_bounds__(1024) q4_qsa_select_b(const float* 
 // attention of every query of the chunk: grid (nh, T), as q4_attn
 extern "C" __global__ void __launch_bounds__(256) q4_attn_b(const float* q, const float* gate, const u16* kc, const u16* vc,
                                                            const int* cells_all, int cstride, const int* meta_all, float* out,
-                                                           int nh, int nkv, float scale) {
+                                                           int nh, int nkv, float scale, const Q4KV* kq) {
     __shared__ float sm[8], sl[8];
     __shared__ float sacc[8][Q4_HD];
     int h = blockIdx.x, tk = blockIdx.y, lane = threadIdx.x & 31, w = threadIdx.x >> 5;
@@ -918,14 +989,24 @@ extern "C" __global__ void __launch_bounds__(256) q4_attn_b(const float* q, cons
     float m = -1e30f, l = 0.0f;
     for (int j = w; j < ncells; j += 8) {
         int c = cells ? cells[j] : j;
-        long long o = (long long)c * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+        float kx[8], vx[8];
+        if (kq) {
+            q4kv_load8(kq, 0, c, kh, lane * 8, kx);
+            q4kv_load8(kq, 1, c, kh, lane * 8, vx);
+        } else {
+            long long o = (long long)c * nkv * Q4_HD + kh * Q4_HD + lane * 8;
+            for (int i = 0; i < 8; i++) {
+                kx[i] = h2f(kc[o + i]);
+                vx[i] = h2f(vc[o + i]);
+            }
+        }
         float s = 0.0f;
-        for (int i = 0; i < 8; i++) s += qv[i] * h2f(kc[o + i]);
+        for (int i = 0; i < 8; i++) s += qv[i] * kx[i];
         s = warp_sum(s) * scale;
         float mn = fmaxf(m, s);
         float cc = expf(m - mn), e = expf(s - mn);
         l = l * cc + e;
-        for (int i = 0; i < 8; i++) acc[i] = acc[i] * cc + e * h2f(vc[o + i]);
+        for (int i = 0; i < 8; i++) acc[i] = acc[i] * cc + e * vx[i];
         m = mn;
     }
     if (lane == 0) {
