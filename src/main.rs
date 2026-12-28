@@ -864,6 +864,158 @@ fn main() -> Result<()> {
             println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
             Ok(())
         }
+        #[cfg(not(target_os = "macos"))]
+        Some("mistral5-gpu") => {
+            // mistral5-gpu <first part.gguf> <comma-separated token ids, or @FILE> <n_gen>: the CUDA path of Mistral 5
+            // Nano, greedy. INKWELL_N5_CHECK=N also runs the CPU reference on the first N prompt tokens and prints,
+            // per position, the KL divergence of the GPU logits from the CPU ones, whether the top token is the same
+            // and the largest logit difference. INKWELL_DUMP_LOGITS=FILE writes the prompt logits as mistral5-ref
+            // does (from INKWELL_DUMP_FROM); INKWELL_NLL_FROM=P the mean NLL of the prompt's own next tokens from position P
+            // on. The prompt goes in chunks of INKWELL_N5_CHUNK tokens (default 512; 0: one token at a time).
+            gpu::setup_cuda_path();
+            let files = qwen4::Files::open(&path)?;
+            let m = mistral5::Model::load(&files)?;
+            let ids_arg = match args[3].strip_prefix('@') {
+                Some(f) => std::fs::read_to_string(f)?,
+                None => args[3].clone(),
+            };
+            let toks: Vec<u32> = ids_arg.trim().split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
+            let ctx: usize = std::env::var("INKWELL_CTX").ok().map(|s| s.parse()).transpose()?.unwrap_or((toks.len() + n_gen + 16).max(4096));
+            let t0 = std::time::Instant::now();
+            let mut eng = mistral5::gpu::Engine::new(&m, ctx)?;
+            eprintln!("loaded in {:.2?}", t0.elapsed());
+            let check: usize = std::env::var("INKWELL_N5_CHECK").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
+            let mut cpu = (check > 0).then(|| m.new_state());
+            let mut dump = match std::env::var("INKWELL_DUMP_LOGITS") {
+                Ok(p) => Some(std::io::BufWriter::new(std::fs::File::create(p)?)),
+                Err(_) => None,
+            };
+            let (mut kl_sum, mut same, mut worst) = (0f64, 0usize, 0f32);
+            let nll_from: Option<usize> = std::env::var("INKWELL_NLL_FROM").ok().map(|s| s.parse()).transpose()?;
+            let dump_from: usize = std::env::var("INKWELL_DUMP_FROM").ok().map(|s| s.parse()).transpose()?.unwrap_or(0);
+            let (mut nll_sum, mut nll_n) = (0f64, 0usize);
+            let mut logits: Vec<f32> = Vec::new();
+            let (mut gpu_s, mut cpu_s) = (0f64, 0f64);
+            // the prompt in chunks (INKWELL_N5_CHUNK, default 512): the logits of every position only when they are
+            // needed (check, dump, NLL)
+            let chunk = eng.chunk_len();
+            let all = check > 0 || dump.is_some() || nll_from.is_some();
+            let mut rows: Vec<f32> = Vec::new();
+            let mut row0 = 0usize;
+            for (i, &t) in toks.iter().enumerate() {
+                if chunk > 0 && i % chunk == 0 {
+                    let end = (i + chunk).min(toks.len());
+                    let ts = std::time::Instant::now();
+                    rows = eng.forward_chunk(&toks[i..end], all)?;
+                    gpu_s += ts.elapsed().as_secs_f64();
+                    row0 = if all { i } else { end - 1 };
+                }
+                if let (Some(from), true) = (nll_from, i > 0) {
+                    if i - 1 >= from {
+                        let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+                        let z = logits.iter().map(|&v| (v as f64 - mx).exp()).sum::<f64>().ln() + mx;
+                        nll_sum += z - logits[t as usize] as f64;
+                        nll_n += 1;
+                    }
+                }
+                if chunk == 0 {
+                    let ts = std::time::Instant::now();
+                    logits = eng.forward(t)?;
+                    gpu_s += ts.elapsed().as_secs_f64();
+                } else if i >= row0 {
+                    let v = m.cfg.n_vocab;
+                    logits = rows[(i - row0) * v..(i - row0 + 1) * v].to_vec();
+                }
+                if let Some(w) = dump.as_mut().filter(|_| i >= dump_from) {
+                    use std::io::Write;
+                    w.write_all(&logits.iter().flat_map(|v| v.to_le_bytes()).collect::<Vec<u8>>())?;
+                }
+                if let Some(st) = cpu.as_mut().filter(|_| i < check) {
+                    let ts = std::time::Instant::now();
+                    let r = m.forward(st, t)?;
+                    cpu_s += ts.elapsed().as_secs_f64();
+                    let lsm = |x: &[f32]| -> Vec<f64> {
+                        let mx = x.iter().cloned().fold(f32::NEG_INFINITY, f32::max) as f64;
+                        let z = x.iter().map(|&v| (v as f64 - mx).exp()).sum::<f64>().ln();
+                        x.iter().map(|&v| v as f64 - mx - z).collect()
+                    };
+                    let (a, g) = (lsm(&r), lsm(&logits));
+                    let kl: f64 = a.iter().zip(&g).map(|(p, q)| p.exp() * (p - q)).sum();
+                    let am = |x: &[f32]| x.iter().enumerate().fold(0, |b, (j, &v)| if v > x[b] { j } else { b });
+                    let top = am(&r) == am(&logits);
+                    let md = r.iter().zip(&logits).map(|(p, q)| (p - q).abs()).fold(0f32, f32::max);
+                    println!("check pos {i}: KLD {kl:.6} same top {top} max |dlogit| {md:.4}");
+                    kl_sum += kl;
+                    same += top as usize;
+                    worst = worst.max(md);
+                }
+            }
+            if let Some(mut w) = dump {
+                use std::io::Write;
+                w.flush()?;
+            }
+            if nll_n > 0 {
+                println!("nll: {nll_n} predictions from position {}, mean NLL {:.4}, perplexity {:.3}", nll_from.unwrap(), nll_sum / nll_n as f64, (nll_sum / nll_n as f64).exp());
+            }
+            if check > 0 {
+                let n = check.min(toks.len());
+                println!("check: {n} positions, mean KLD {:.6}, same top {same}/{n}, max |dlogit| {worst:.4}", kl_sum / n as f64);
+            }
+            let ([picks, misses, resident], route_s) = eng.expert_stats();
+            eprintln!(
+                "prompt {} tok, GPU path {:.2} s ({:.2} tok/s, {}), CPU reference {:.1} s; experts: {resident} in VRAM, {picks} picks, {misses} copied ({:.1}%), host copying {:.2} s",
+                toks.len(),
+                gpu_s,
+                toks.len() as f64 / gpu_s,
+                if chunk > 0 { format!("chunks of {chunk}") } else { "one token at a time".to_string() },
+                cpu_s,
+                100.0 * misses as f64 / picks.max(1) as f64,
+                route_s
+            );
+            let mut out = Vec::new();
+            let (p0, m0, r0) = (picks, misses, route_s);
+            eng.reset_profile();
+            let t0 = std::time::Instant::now();
+            for step in 0..n_gen {
+                let next = logits.iter().enumerate().fold(0, |b, (j, &v)| if v > logits[b] { j } else { b }) as u32;
+                out.push(next);
+                if step + 1 < n_gen {
+                    logits = eng.forward(next)?;
+                }
+            }
+            if n_gen > 1 {
+                let dt = t0.elapsed();
+                let ([picks, misses, _], route_s) = eng.expert_stats();
+                eprintln!(
+                    "generation {} tok in {:.2?} ({:.2} tok/s); experts {} picks, {} copied ({:.1}%), host copying {:.1} ms/token",
+                    n_gen - 1,
+                    dt,
+                    (n_gen - 1) as f64 / dt.as_secs_f64(),
+                    picks - p0,
+                    misses - m0,
+                    100.0 * (misses - m0) as f64 / (picks - p0).max(1) as f64,
+                    (route_s - r0) * 1e3 / (n_gen - 1) as f64
+                );
+                if let Some(p) = eng.profile() {
+                    let ms = |x: f64| x * 1e3 / (n_gen - 1) as f64;
+                    eprintln!(
+                        "decode ms/token: embed {:.2} hc {:.2} delta product {:.2} attention {:.2} moe {:.2} dense ffn {:.2} expert routing {:.2} head {:.2}",
+                        ms(p[0]), ms(p[1]), ms(p[2]), ms(p[3]), ms(p[4]), ms(p[5]), ms(p[6]), ms(p[7])
+                    );
+                }
+            }
+            eng.flush_trace()?;
+            // INKWELL_N5_COUNT=FILE: the picks per MoE layer and expert, as a JSON profile for INKWELL_N5_PROFILE
+            if let Ok(p) = std::env::var("INKWELL_N5_COUNT") {
+                std::fs::write(&p, serde_json::to_string(&serde_json::json!({ "decode": eng.counts() }))?)?;
+            }
+            println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
+            if let Ok(tk) = tokenizer::Tokenizer::load(files.meta()) {
+                println!("text: {}", serde_json::to_string(&tk.decode(&out))?);
+            }
+            Ok(())
+        }
         Some("ref") => {
             // ref <model> <comma-separated token ids> <n_gen>: CPU reference, greedy decoding
             let g: &'static gguf::Gguf = Box::leak(Box::new(gguf::Gguf::open(&path)?));

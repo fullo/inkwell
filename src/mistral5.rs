@@ -22,6 +22,10 @@ use crate::qwen4::Files;
 use crate::quant;
 use anyhow::{Context, Result, bail};
 
+#[cfg(not(target_os = "macos"))]
+#[path = "mistral5_gpu.rs"]
+pub mod gpu;
+
 #[allow(dead_code)]
 pub struct Config {
     pub n_embd: usize,
