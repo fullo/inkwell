@@ -54,6 +54,11 @@ impl Files {
         self.parts[0]
     }
 
+    /// Bytes of every part.
+    pub fn bytes(&self) -> usize {
+        self.parts.iter().map(|g| g.mmap.len()).sum()
+    }
+
     fn find(&self, name: &str) -> Option<W> {
         self.parts.iter().find_map(|g| g.tensors.get(name).map(|t| W::from_tensor(g, t)))
     }

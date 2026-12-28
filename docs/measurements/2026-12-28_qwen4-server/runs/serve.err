@@ -1,0 +1,30 @@
+LoRA F:/GitHub/Inference/models/lora-uncensored-qwen4/adapter_model.safetensors: rank 2, layers 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33, id 06d3def6a8db4cb0
+qwen4 gpu: 13.63 GiB in VRAM, 6.33 GiB of experts in RAM (3989 of 10240 experts; 6251 slots in VRAM, profile built-in, cache on)
+qwen4 ready in 11.4s (context 32768)
+inkwell (qwen4) listening on http://127.0.0.1:8091  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+expert cache: 454 experts brought from RAM in 31 tokens (4.58% of the picks)
+qwen4: 37 prompt tokens (0 reused) in 0.58s, 31 generated in 0.53s (58.7 tok/s), stop
+expert cache: 312 experts brought from RAM in 9 tokens (10.83% of the picks)
+qwen4: 40 prompt tokens (0 reused) in 0.45s, 9 generated in 0.18s (48.7 tok/s), stop
+expert cache: 889 experts brought from RAM in 72 tokens (3.86% of the picks)
+qwen4: 61 prompt tokens (40 reused) in 0.52s, 72 generated in 1.27s (56.7 tok/s), stop
+expert cache: 722 experts brought from RAM in 42 tokens (5.37% of the picks)
+qwen4: 178 prompt tokens (0 reused) in 0.76s, 42 generated in 0.73s (57.9 tok/s), tool_calls
+expert cache: 227 experts brought from RAM in 26 tokens (2.73% of the picks)
+qwen4: 222 prompt tokens (178 reused) in 0.59s, 26 generated in 0.41s (64.1 tok/s), stop
+expert cache: 268 experts brought from RAM in 23 tokens (3.64% of the picks)
+qwen4: 31 prompt tokens (0 reused) in 0.39s, 23 generated in 0.37s (62.3 tok/s), stop
+expert cache: 898 experts brought from RAM in 113 tokens (2.48% of the picks)
+qwen4: 34 prompt tokens (0 reused) in 0.40s, 113 generated in 2.77s (40.8 tok/s), stop
+expert cache: 190 experts brought from RAM in 18 tokens (3.30% of the picks)
+qwen4: 31 prompt tokens (0 reused) in 0.36s, 18 generated in 0.29s (63.1 tok/s), stop
+LoRA on
+expert cache: 195 experts brought from RAM in 36 tokens (1.69% of the picks)
+qwen4: 37 prompt tokens (0 reused) in 0.40s, 36 generated in 0.56s (64.4 tok/s), stop
+LoRA off
+expert cache: 159 experts brought from RAM in 16 tokens (3.11% of the picks)
+qwen4: 48 prompt tokens (0 reused) in 0.88s, 16 generated in 0.44s (36.0 tok/s), stop
+expert cache: 19 experts brought from RAM in 8 tokens (0.74% of the picks)
+qwen4: 25 prompt tokens (0 reused) in 0.35s, 8 generated in 0.20s (40.8 tok/s), length
+expert cache: 16 experts brought from RAM in 17 tokens (0.29% of the picks)
+qwen4: 47 prompt tokens (0 reused) in 0.63s, 17 generated in 0.41s (41.0 tok/s), stop

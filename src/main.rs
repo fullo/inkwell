@@ -240,6 +240,11 @@ fn user_command(cmd: &str, args: &[String]) -> Result<()> {
     }
 }
 
+/// A GGUF file of Qwen4 (general.architecture qwen4exp).
+fn is_qwen4(p: &std::path::Path) -> bool {
+    gguf::Gguf::open(p).is_ok_and(|g| g.kv.get("general.architecture").and_then(|v| v.as_str()) == Some("qwen4exp"))
+}
+
 fn server_effort(s: &str) -> f32 {
     match s {
         "none" => 0.0,
@@ -263,7 +268,10 @@ fn main() -> Result<()> {
     // chat, gen, ppl and the other one-model commands; in serve each request turns it on with a model name that
     // contains "uncensored".
     let lora_path = args.iter().position(|a| a == "--lora").and_then(|i| args.get(i + 1)).cloned();
-    lora::init(lora_path.as_deref(), args.get(1).map(String::as_str) != Some("serve"))?;
+    // serve --model with a Qwen4 file (general.architecture qwen4exp): its LoRA is a PEFT adapter (qwen4_lora.rs)
+    let serve_q4 = args.get(1).map(String::as_str) == Some("serve")
+        && args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).is_some_and(|p| is_qwen4(std::path::Path::new(p)));
+    lora::init(if serve_q4 { None } else { lora_path.as_deref() }, args.get(1).map(String::as_str) != Some("serve"))?;
     if args.get(1).map(String::as_str) == Some("verify") {
         let mut files: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
         if files.is_empty() {
@@ -332,6 +340,22 @@ fn main() -> Result<()> {
         let kv = get("kv", "mix");
         unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
+        if serve_q4 {
+            // Qwen4: one engine, the LoRA per request (a model name with "uncensored")
+            let files: &'static qwen4::Files = Box::leak(Box::new(qwen4::Files::open(&PathBuf::from(get("model", "")))?));
+            let models = server::Q4Models { files, lora: lora_path.map(PathBuf::from), ctx: get("ctx", "32768").parse()? };
+            return server::serve_q4(
+                models,
+                &get("host", "127.0.0.1"),
+                get("port", "8085").parse()?,
+                server_effort(&get("effort", "medium")),
+                PathBuf::from(get("profile", "inkwell-profile.json")),
+                get("max-tokens", "32768").parse()?,
+                loopguard::LoopConfig::parse(&get("loop-guard", "30:20"))
+                    .ok_or_else(|| anyhow::anyhow!("--loop-guard: use NGRAM:REPEATS (for example 30:20) or off"))?,
+                access,
+            );
+        }
         let open = |p: &PathBuf| -> Result<&'static gguf::Gguf> { Ok(Box::leak(Box::new(gguf::Gguf::open(p)?))) };
         let mode = get("mode", "auto");
         let fast_path = PathBuf::from(get("model", &default_model()));
