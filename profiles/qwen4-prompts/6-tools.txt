@@ -1,0 +1,1 @@
+You are a planning assistant. A user wants to travel from Milan to Lisbon next month for four days with a budget of 900 euros, likes museums and seafood and hates early flights. Produce a day-by-day plan, an estimated budget table, and a JSON object with the fields flights, hotel, daily_plan and total_cost.

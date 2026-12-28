@@ -406,3 +406,130 @@ extern "C" __global__ void q4_lora_moe(const float* eh, const int* ids, const fl
     for (int j = 0; j < r; j++) d += B[o * r + j] * t[j];
     y[o] += d;
 }
+
+// =============================================================================================
+// Expert cache managed by the GPU (as kernels15.cu for Inkling, with Qwen4's three expert tensors). Every expert of
+// every layer is one block [gate | up | down]: in a VRAM slot or in a place of pinned host memory. The address
+// tables of the three expert tensors of a layer (read by the GEMVs, ms = -1) point inside that block. After the
+// router of a layer, q4_lru marks the picked experts as used and, for each picked expert in RAM, takes the least
+// recently used slot of the same size class not picked at this visit: the two experts exchange places (q4_swap moves
+// the bytes both ways), so VRAM and RAM use stay the same. No CPU work and no synchronization per token.
+// =============================================================================================
+
+struct Q4Swaps {
+    unsigned long long a[16];  // VRAM address of the slot
+    unsigned long long b[16];  // mapped host address of the place
+    unsigned int n16[16];      // 16-byte units
+    int n;
+};
+
+// loc[g] (g = layer * n_exp + expert): slot (>= 0) or -(host place) - 1; owner[s]: expert in slot s (-1 none);
+// age[s]: tick of the last use; slot_cls[s], g_cls[g]: size class; cls[3c] = 16-byte units of a block of class c,
+// cls[3c+1], cls[3c+2]: byte offsets of up and down in it. stats: [swaps, picks, bytes brought into VRAM].
+extern "C" __global__ void q4_lru(int il, const int* ids, int k, int n_exp, int n_slots, int* loc, int* owner,
+                                  unsigned* age, const int* slot_cls, const int* g_cls,
+                                  const unsigned long long* slot_addr, const unsigned long long* host_addr,
+                                  unsigned long long* const* tabs, const unsigned* cls, unsigned* tick_p, Q4Swaps* sw,
+                                  unsigned long long* stats) {
+    __shared__ unsigned tick;
+    __shared__ int miss[16];
+    __shared__ int nmiss;
+    __shared__ unsigned long long red[32];
+    if (threadIdx.x == 0) {
+        tick = *tick_p + 1;
+        *tick_p = tick;
+        nmiss = 0;
+    }
+    __syncthreads();
+    if (threadIdx.x < k) {
+        int g = il * n_exp + ids[threadIdx.x];
+        int l = loc[g];
+        if (l >= 0) age[l] = tick;
+        else miss[atomicAdd(&nmiss, 1)] = g;
+    }
+    __syncthreads();
+    int nm = nmiss;
+    int out = 0;  // meaningful in thread 0 only
+    for (int j = 0; j < nm; ++j) {
+        int g = miss[j];
+        int c = g_cls[g];
+        unsigned long long best = ~0ull;
+        for (int s = threadIdx.x; s < n_slots; s += blockDim.x) {
+            unsigned a = age[s];
+            if (a != tick && slot_cls[s] == c) {
+                unsigned long long key = ((unsigned long long)a << 32) | (unsigned)s;
+                best = key < best ? key : best;
+            }
+        }
+        for (int o = 16; o > 0; o >>= 1) {
+            unsigned long long v = __shfl_xor_sync(0xffffffffu, best, o);
+            best = v < best ? v : best;
+        }
+        if ((threadIdx.x & 31) == 0) red[threadIdx.x >> 5] = best;
+        __syncthreads();
+        if (threadIdx.x == 0) {
+            for (int w = 1; w < (int)(blockDim.x >> 5); ++w) best = red[w] < best ? red[w] : best;
+            if (best != ~0ull) {
+                int s = (int)(best & 0xffffffffu);
+                int go = owner[s];
+                int h = -loc[g] - 1;
+                sw->a[out] = slot_addr[s];
+                sw->b[out] = host_addr[h];
+                sw->n16[out] = cls[3 * c];
+                ++out;
+                loc[g] = s;
+                owner[s] = g;
+                age[s] = tick;
+                unsigned long long sa = slot_addr[s];
+                int li = g / n_exp, ei = g % n_exp;
+                tabs[3 * li][ei] = sa;
+                tabs[3 * li + 1][ei] = sa + cls[3 * c + 1];
+                tabs[3 * li + 2][ei] = sa + cls[3 * c + 2];
+                if (go >= 0) {
+                    unsigned long long ha = host_addr[h];
+                    int lo = go / n_exp, eo = go % n_exp;
+                    loc[go] = -h - 1;
+                    tabs[3 * lo][eo] = ha;
+                    tabs[3 * lo + 1][eo] = ha + cls[3 * c + 1];
+                    tabs[3 * lo + 2][eo] = ha + cls[3 * c + 2];
+                }
+                stats[0] += 1;
+                stats[2] += 16ull * cls[3 * c];
+            }
+        }
+        __syncthreads();
+    }
+    if (threadIdx.x == 0) {
+        sw->n = out;
+        stats[1] += k;
+    }
+}
+
+// Exchange the bytes of the planned swaps: blockIdx.y = swap.
+extern "C" __global__ void q4_swap(const Q4Swaps* sw) {
+    int e = blockIdx.y;
+    if (e >= sw->n) return;
+    uint4* A = (uint4*)sw->a[e];
+    uint4* B = (uint4*)sw->b[e];
+    unsigned m = sw->n16[e];
+    unsigned stride = gridDim.x * blockDim.x;
+    unsigned i = blockIdx.x * blockDim.x + threadIdx.x;
+    // four loads from each side in flight before the stores: the host reads are latency bound
+    for (; i + 3 * stride < m; i += 4 * stride) {
+        uint4 x0 = B[i], x1 = B[i + stride], x2 = B[i + 2 * stride], x3 = B[i + 3 * stride];
+        uint4 y0 = A[i], y1 = A[i + stride], y2 = A[i + 2 * stride], y3 = A[i + 3 * stride];
+        A[i] = x0; A[i + stride] = x1; A[i + 2 * stride] = x2; A[i + 3 * stride] = x3;
+        B[i] = y0; B[i + stride] = y1; B[i + 2 * stride] = y2; B[i + 3 * stride] = y3;
+    }
+    for (; i < m; i += stride) {
+        uint4 x = B[i], y = A[i];
+        A[i] = x;
+        B[i] = y;
+    }
+    __threadfence_system();
+}
+
+// the profile of the picks (INKWELL_Q4_COUNT): counts[il * n_exp + e] += 1 for every pick
+extern "C" __global__ void q4_count(const int* ids, int k, int il, int n_exp, unsigned* counts) {
+    if (threadIdx.x < k) atomicAdd(&counts[il * n_exp + ids[threadIdx.x]], 1u);
+}

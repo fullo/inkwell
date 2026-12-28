@@ -565,7 +565,12 @@ fn main() -> Result<()> {
                 m.set_lora(std::path::Path::new(&p))?;
             }
             let m = m;
-            let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            // the ids, or @FILE with the ids
+            let ids_arg = match args[3].strip_prefix('@') {
+                Some(f) => std::fs::read_to_string(f)?,
+                None => args[3].clone(),
+            };
+            let toks: Vec<u32> = ids_arg.trim().split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
             let ctx: usize = std::env::var("INKWELL_CTX").ok().map(|s| s.parse()).transpose()?.unwrap_or((toks.len() + n_gen + 16).max(4096));
             let t0 = std::time::Instant::now();
@@ -657,10 +662,37 @@ fn main() -> Result<()> {
                 mem(&eng);
                 eprintln!("kernels per token: {}", eng.kernels.get());
             }
+            #[cfg(not(target_os = "macos"))]
+            {
+                if let Some([sw, picks, bytes]) = eng.lru_stats()? {
+                    eprintln!(
+                        "expert cache: {picks} picks, {sw} swaps ({:.2}% misses), {:.1} MB brought into VRAM",
+                        100.0 * sw as f64 / picks.max(1) as f64,
+                        bytes as f64 / 1e6
+                    );
+                }
+                // INKWELL_Q4_COUNT=FILE: the picks per layer and expert, as a JSON profile (profiles/README.md)
+                if let (Some(cn), Ok(p)) = (eng.counts()?, std::env::var("INKWELL_Q4_COUNT")) {
+                    std::fs::write(&p, serde_json::to_string(&serde_json::json!({ "decode": cn }))?)?;
+                }
+            }
             println!("generated: {}", out.iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
             if let Ok(tk) = tokenizer::Tokenizer::load(files.meta()) {
                 println!("text: {}", serde_json::to_string(&tk.decode(&out))?);
             }
+            Ok(())
+        }
+        Some("qwen4-tok") => {
+            // qwen4-tok <first part.gguf> <text file>: the token ids of the text, comma-separated. INKWELL_Q4_CHAT=<effort>
+            // wraps the text as one user message of the chat template (tokenizer::qwen4_chat_prompt).
+            let files = qwen4::Files::open(&path)?;
+            let tk = tokenizer::Tokenizer::load(files.meta())?;
+            let text = std::fs::read_to_string(&args[3])?;
+            let text = match std::env::var("INKWELL_Q4_CHAT") {
+                Ok(e) => tokenizer::qwen4_chat_prompt(&[("user".to_string(), text)], &e),
+                Err(_) => text,
+            };
+            println!("{}", tk.encode(&text).iter().map(|t| t.to_string()).collect::<Vec<_>>().join(","));
             Ok(())
         }
         Some("qwen4-ref") => {

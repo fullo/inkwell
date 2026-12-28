@@ -33,7 +33,7 @@ const FUNCS: &[&str] = &[
     "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
     "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
     "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
-    "q4_ple_conv", "q4_lora", "q4_lora_moe",
+    "q4_ple_conv", "q4_lora", "q4_lora_moe", "q4_lru", "q4_swap", "q4_count",
 ];
 
 fn type_code(t: GgmlType) -> Result<i32> {
@@ -244,6 +244,200 @@ pub struct Engine<'m> {
     pub vram_bytes: usize,
     pub host_bytes: usize,
     pub host_expert_layers: usize,
+    lru: Option<Lru>,
+    /// device counters of the picks (INKWELL_Q4_COUNT), 0 when off
+    counts: u64,
+}
+
+/// The expert cache (kernels_qwen4.cu q4_lru): device state and sizes.
+struct Lru {
+    loc: u64,
+    owner: u64,
+    age: u64,
+    slot_cls: u64,
+    g_cls: u64,
+    slot_addr: u64,
+    host_addr: u64,
+    tabs: u64,
+    cls: u64,
+    tick: u64,
+    swaps: u64,
+    stats: u64,
+    n_slots: usize,
+    n_host: usize,
+    /// swaps on (INKWELL_Q4_NO_LRU=1: the placement of the profile stays fixed)
+    on: bool,
+    source: String,
+}
+
+/// The profile of the picks shipped with Inkwell for Qwen4 (profiles/qwen4-35b-a3b-experts.json).
+const Q4_PROFILE: &str = include_str!("../profiles/qwen4-35b-a3b-experts.json");
+
+/// Puts every expert of every layer, as one block [gate | up | down], in a VRAM slot or in pinned host memory: the
+/// most picked experts of the profile (per byte) in VRAM while it lasts (`reserve` kept free), the others in RAM.
+/// The expert tensors of the layers become address tables (ms = -1). Returns the cache state.
+fn place_experts(mem: &mut Mem, ctx: &Arc<CudaContext>, stream: &Arc<CudaStream>, m: &Model, layers: &mut [LG], reserve: usize) -> Result<Option<Lru>> {
+    let c = &m.cfg;
+    let ne = c.n_expert;
+    let nl = c.n_layer;
+    let n_g = nl * ne;
+    // the profile: INKWELL_Q4_PROFILE=<file> or off (no profile: the first layers first, as the split by layers)
+    let (prof, source): (Option<Vec<Vec<f64>>>, String) = match std::env::var("INKWELL_Q4_PROFILE") {
+        Ok(v) if v == "off" || v == "0" => (None, "off".into()),
+        Ok(p) => (crate::experts::parse(&std::fs::read_to_string(&p).with_context(|| p.clone())?, nl, ne)?, p),
+        Err(_) => (crate::experts::parse(Q4_PROFILE, nl, ne).ok().flatten(), "built-in".into()),
+    };
+    let share = |g: usize| -> f64 {
+        match &prof {
+            Some(p) => {
+                let row = &p[g / ne];
+                let tot: f64 = row.iter().sum::<f64>().max(1e-30);
+                row[g % ne] / tot
+            }
+            None => (nl - g / ne) as f64,
+        }
+    };
+    // size classes: (gate, up, down) bytes of one expert
+    let mut classes: Vec<[usize; 3]> = Vec::new();
+    let mut g_cls = vec![0i32; n_g];
+    let mut sizes = vec![[0usize; 3]; nl];
+    for (il, l) in m.layers.iter().enumerate() {
+        let s = [l.gate_exps.data.len() / ne, l.up_exps.data.len() / ne, l.down_exps.data.len() / ne];
+        if s.iter().any(|x| x % 16 != 0) || l.gate_exps.data.len() % ne != 0 {
+            bail!("layer {il}: expert parts not a multiple of 16 bytes");
+        }
+        sizes[il] = s;
+        let ci = classes.iter().position(|x| *x == s).unwrap_or_else(|| {
+            classes.push(s);
+            classes.len() - 1
+        });
+        for e in 0..ne {
+            g_cls[il * ne + e] = ci as i32;
+        }
+    }
+    let block = |g: usize| sizes[g / ne].iter().sum::<usize>();
+    // VRAM order: the most picked per byte first
+    let mut order: Vec<usize> = (0..n_g).collect();
+    order.sort_by(|&a, &b| (share(b) / block(b) as f64).total_cmp(&(share(a) / block(a) as f64)).then(a.cmp(&b)));
+    let free = ctx.mem_get_info()?.0;
+    // the tables, the counters and the cache state: a few MB, taken from the budget too
+    let mut budget = free.saturating_sub(reserve + (16 << 20));
+    let mut in_vram = vec![false; n_g];
+    for &g in &order {
+        let b = block(g);
+        if b > budget {
+            break;
+        }
+        budget -= b;
+        in_vram[g] = true;
+    }
+    let src = |g: usize, part: usize| -> &[u8] {
+        let (il, e) = (g / ne, g % ne);
+        let l = &m.layers[il];
+        let w = [&l.gate_exps, &l.up_exps, &l.down_exps][part];
+        let n = sizes[il][part];
+        &w.data[e * n..(e + 1) * n]
+    };
+    // slots: VRAM in pieces of up to 64 blocks; places: pinned host memory, same
+    let (mut slot_addr, mut owner, mut slot_cls, mut slot_age_share) = (Vec::new(), Vec::new(), Vec::new(), Vec::new());
+    let mut host_addr = Vec::new();
+    let mut loc = vec![0i32; n_g];
+    let mut addr = vec![0u64; n_g];
+    for want_vram in [true, false] {
+        let gs: Vec<usize> = (0..n_g).filter(|&g| in_vram[g] == want_vram).collect();
+        for piece in gs.chunks(64) {
+            let total: usize = piece.iter().map(|&g| block(g)).sum();
+            let (base, hbase) = if want_vram {
+                (mem.dev(total)?, 0u64)
+            } else {
+                let h = unsafe { result::malloc_host(total, 0x02) }? as *mut u8;
+                mem.list.push((h as u64, true));
+                mem.host += total;
+                let mut d: sys::CUdeviceptr = 0;
+                unsafe { sys::cuMemHostGetDevicePointer_v2(&mut d, h as *mut std::ffi::c_void, 0) }.result()?;
+                (d, h as u64)
+            };
+            let mut off = 0usize;
+            for &g in piece {
+                let mut o2 = 0usize;
+                for part in 0..3 {
+                    let s = src(g, part);
+                    if want_vram {
+                        unsafe { result::memcpy_htod_sync(base + (off + o2) as u64, s) }?;
+                    } else {
+                        unsafe { std::ptr::copy_nonoverlapping(s.as_ptr(), (hbase as *mut u8).add(off + o2), s.len()) };
+                    }
+                    o2 += s.len();
+                }
+                let a = base + off as u64;
+                addr[g] = a;
+                if want_vram {
+                    loc[g] = slot_addr.len() as i32;
+                    slot_addr.push(a);
+                    owner.push(g as i32);
+                    slot_cls.push(g_cls[g]);
+                    slot_age_share.push(share(g));
+                } else {
+                    loc[g] = -(host_addr.len() as i32) - 1;
+                    host_addr.push(a);
+                }
+                off += block(g);
+            }
+        }
+    }
+    // the address tables of the three expert tensors of every layer
+    let mut tabs = vec![0u64; 3 * nl];
+    for il in 0..nl {
+        let l = &m.layers[il];
+        for (part, w) in [&l.gate_exps, &l.up_exps, &l.down_exps].into_iter().enumerate() {
+            let off: usize = sizes[il][..part].iter().sum();
+            let tab: Vec<u64> = (0..ne).map(|e| addr[il * ne + e] + off as u64).collect();
+            let p = mem.dev(ne * 8)?;
+            unsafe { result::memcpy_htod_sync(p, &tab) }?;
+            tabs[3 * il + part] = p;
+            let t = T { ptr: p, ty: w.ty, rows: w.rows, cols: w.cols, row_bytes: w.row_bytes, ms: -1 };
+            type_code(w.ty)?;
+            match part {
+                0 => layers[il].gate_exps = t,
+                1 => layers[il].up_exps = t,
+                _ => layers[il].down_exps = t,
+            }
+        }
+    }
+    let n_slots = slot_addr.len();
+    let n_host = host_addr.len();
+    // initial ages: the least picked of the profile are the oldest, the first to leave
+    let mut ord: Vec<usize> = (0..n_slots).collect();
+    ord.sort_by(|&a, &b| slot_age_share[a].total_cmp(&slot_age_share[b]).then(a.cmp(&b)));
+    let mut age = vec![0u32; n_slots];
+    for (r, &s) in ord.iter().enumerate() {
+        age[s] = r as u32 + 1;
+    }
+    let cls: Vec<u32> = classes.iter().flat_map(|s| [((s[0] + s[1] + s[2]) / 16) as u32, s[0] as u32, (s[0] + s[1]) as u32]).collect();
+    let up = |mem: &mut Mem, bytes: &[u8]| mem.up(bytes);
+    let b32 = |v: &[i32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let bu32 = |v: &[u32]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let b64 = |v: &[u64]| v.iter().flat_map(|x| x.to_le_bytes()).collect::<Vec<u8>>();
+    let _ = stream;
+    let lr = Lru {
+        loc: up(mem, &b32(&loc))?,
+        owner: up(mem, &b32(&owner))?,
+        age: up(mem, &bu32(&age))?,
+        slot_cls: up(mem, &b32(&slot_cls))?,
+        g_cls: up(mem, &b32(&g_cls))?,
+        slot_addr: up(mem, &b64(&slot_addr))?,
+        host_addr: up(mem, &b64(&host_addr))?,
+        tabs: up(mem, &b64(&tabs))?,
+        cls: up(mem, &bu32(&cls))?,
+        tick: up(mem, &bu32(&[n_slots as u32 + 1]))?,
+        swaps: mem.dev(512)?,
+        stats: mem.dev(32)?,
+        n_slots,
+        n_host,
+        on: n_host > 0 && n_slots > 0 && std::env::var_os("INKWELL_Q4_NO_LRU").is_none(),
+        source,
+    };
+    Ok(Some(lr))
 }
 
 impl Drop for Engine<'_> {
@@ -415,25 +609,45 @@ impl<'m> Engine<'m> {
         let reserve = std::env::var("INKWELL_Q4_RESERVE_MB").ok().and_then(|s| s.parse::<usize>().ok()).unwrap_or(768) << 20;
         let force: Option<usize> = std::env::var("INKWELL_Q4_VRAM_EXPERT_LAYERS").ok().and_then(|s| s.parse().ok());
         let mut host_layers = 0;
-        for (il, l) in m.layers.iter().enumerate() {
-            let bytes = l.gate_exps.data.len() + l.up_exps.data.len() + l.down_exps.data.len();
-            let free = ctx.mem_get_info()?.0;
-            let host = match force {
-                Some(n) => il >= n,
-                None => free < bytes + reserve,
-            };
-            host_layers += host as usize;
-            let lg = &mut layers[il];
-            lg.gate_exps = mem.w(&l.gate_exps, host)?;
-            lg.up_exps = mem.w(&l.up_exps, host)?;
-            lg.down_exps = mem.w(&l.down_exps, host)?;
+        let per_expert = std::env::var("INKWELL_Q4_LAYER_SPLIT").is_err() && force.is_none();
+        let mut lru = None;
+        if per_expert {
+            lru = place_experts(&mut mem, &ctx, &stream, m, &mut layers, reserve)?;
+        } else {
+            for (il, l) in m.layers.iter().enumerate() {
+                let bytes = l.gate_exps.data.len() + l.up_exps.data.len() + l.down_exps.data.len();
+                let free = ctx.mem_get_info()?.0;
+                let host = match force {
+                    Some(n) => il >= n,
+                    None => free < bytes + reserve,
+                };
+                host_layers += host as usize;
+                let lg = &mut layers[il];
+                lg.gate_exps = mem.w(&l.gate_exps, host)?;
+                lg.up_exps = mem.w(&l.up_exps, host)?;
+                lg.down_exps = mem.w(&l.down_exps, host)?;
+            }
         }
-        eprintln!(
-            "qwen4 gpu: {:.2} GiB in VRAM, {:.2} GiB of experts in RAM ({host_layers} of {} layers), context {max_ctx}",
-            mem.vram as f64 / 1073741824.0,
-            mem.host as f64 / 1073741824.0,
-            c.n_layer
-        );
+        let n_g = c.n_layer * c.n_expert;
+        let counts = if std::env::var_os("INKWELL_Q4_COUNT").is_some() { mem.dev(n_g * 4)? } else { 0 };
+        match &lru {
+            Some(lr) => eprintln!(
+                "qwen4 gpu: {:.2} GiB in VRAM, {:.2} GiB of experts in RAM ({} of {} experts; {} slots in VRAM, profile {}, cache {})",
+                mem.vram as f64 / 1073741824.0,
+                mem.host as f64 / 1073741824.0,
+                lr.n_host,
+                n_g,
+                lr.n_slots,
+                lr.source,
+                if lr.on { "on" } else { "off" }
+            ),
+            None => eprintln!(
+                "qwen4 gpu: {:.2} GiB in VRAM, {:.2} GiB of experts in RAM ({host_layers} of {} layers), context {max_ctx}",
+                mem.vram as f64 / 1073741824.0,
+                mem.host as f64 / 1073741824.0,
+                c.n_layer
+            ),
+        }
         let (vram_bytes, host_bytes) = (mem.vram, mem.host);
         Ok(Self {
             m,
@@ -456,7 +670,30 @@ impl<'m> Engine<'m> {
             vram_bytes,
             host_bytes,
             host_expert_layers: host_layers,
+            lru,
+            counts,
         })
+    }
+
+    /// [swaps, picks, bytes brought into VRAM] of the expert cache since the load
+    pub fn lru_stats(&self) -> Result<Option<[u64; 3]>> {
+        let Some(lr) = &self.lru else { return Ok(None) };
+        self.stream.synchronize()?;
+        let mut s = [0u64; 3];
+        unsafe { result::memcpy_dtoh_sync(&mut s, lr.stats) }?;
+        Ok(Some(s))
+    }
+
+    /// The picks counted with INKWELL_Q4_COUNT, [layer][expert]
+    pub fn counts(&self) -> Result<Option<Vec<Vec<u32>>>> {
+        if self.counts == 0 {
+            return Ok(None);
+        }
+        self.stream.synchronize()?;
+        let ne = self.m.cfg.n_expert;
+        let mut v = vec![0u32; self.m.cfg.n_layer * ne];
+        unsafe { result::memcpy_dtoh_sync(&mut v, self.counts) }?;
+        Ok(Some(v.chunks(ne).map(|r| r.to_vec()).collect()))
     }
 
     /// Forget the conversation: clear the recurrent states, the conv histories and the PLE ring.
@@ -748,13 +985,48 @@ impl<'m> Engine<'m> {
         }
     }
 
-    fn moe(&self, l: &LG) -> Result<()> {
+    fn moe(&self, il: usize, l: &LG) -> Result<()> {
         let c = &self.m.cfg;
         let b = &self.b;
         let (d, k) = (c.n_embd, c.n_expert_used);
         let ff = l.gate_exps.rows;
         self.mv(&l.router, b.x, b.rl)?;
         self.launch("q4_topk", 1, c.n_expert as u32, 0, &[A::P(b.rl), A::I(c.n_expert as i32), A::I(k as i32), A::P(b.ids), A::P(b.wts)])?;
+        if self.counts != 0 {
+            self.launch("q4_count", 1, 32, 0, &[A::P(b.ids), A::I(k as i32), A::I(il as i32), A::I(c.n_expert as i32), A::P(self.counts)])?;
+        }
+        if let Some(lr) = self.lru.as_ref().filter(|lr| lr.on) {
+            self.launch(
+                "q4_lru",
+                1,
+                256,
+                0,
+                &[
+                    A::I(il as i32),
+                    A::P(b.ids),
+                    A::I(k as i32),
+                    A::I(c.n_expert as i32),
+                    A::I(lr.n_slots as i32),
+                    A::P(lr.loc),
+                    A::P(lr.owner),
+                    A::P(lr.age),
+                    A::P(lr.slot_cls),
+                    A::P(lr.g_cls),
+                    A::P(lr.slot_addr),
+                    A::P(lr.host_addr),
+                    A::P(lr.tabs),
+                    A::P(lr.cls),
+                    A::P(lr.tick),
+                    A::P(lr.swaps),
+                    A::P(lr.stats),
+                ],
+            )?;
+            let g: u32 = std::env::var("INKWELL_LRU_CTAS").ok().and_then(|v| v.parse().ok()).unwrap_or(32);
+            let f = self.f.get("q4_swap").unwrap();
+            let mut lb = self.stream.launch_builder(f);
+            lb.arg(&lr.swaps);
+            unsafe { lb.launch(LaunchConfig { grid_dim: (g, k as u32, 1), block_dim: (256, 1, 1), shared_mem_bytes: 0 }) }?;
+        }
         self.gemv(&l.gate_exps, b.ids, b.x, 0, b.eg, ff, k)?;
         self.gemv(&l.up_exps, b.ids, b.x, 0, b.eu, ff, k)?;
         self.launch("q4_swiglu", (k * ff).div_ceil(256) as u32, 256, 0, &[A::P(b.eg), A::P(b.eu), A::P(b.eh), A::I((k * ff) as i32)])?;
@@ -815,7 +1087,7 @@ impl<'m> Engine<'m> {
             0,
             &[A::P(self.embd.ptr), A::I(self.embd.row_bytes as i32), A::I(type_code(self.embd.ty)?), A::I(token as i32), A::P(b.res), A::I(c.n_embd as i32), A::I(c.hc as i32)],
         )?;
-        for l in &self.layers {
+        for (il, l) in self.layers.iter().enumerate() {
             if let Some(p) = &l.ple {
                 self.ple(p)?;
             }
@@ -823,7 +1095,7 @@ impl<'m> Engine<'m> {
             self.mixer(&l.mx, &l.lora, &mut keep)?;
             self.hc_combine(n_lo)?;
             let n_lo = self.hc_mix(&l.hcf, true)?;
-            self.moe(l)?;
+            self.moe(il, l)?;
             self.hc_combine(n_lo)?;
         }
         self.hc_mix(&self.head, false)?;

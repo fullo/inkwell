@@ -1,0 +1,1 @@
+Implement in TypeScript a small event emitter class with typed events (using a generic map of event names to payload types), with on, off, once and emit, and show an example of use in a React component with useEffect cleanup.
