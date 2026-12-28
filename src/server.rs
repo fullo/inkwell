@@ -2431,11 +2431,18 @@ fn ollama(
 fn model_info(ctx: &Ctx, g: &Gguf) -> Value {
     let size = g.mmap.len();
     if ctx.family == Family::Qwen4 {
+        // the quantization of the file in use (llama.cpp file types; Unsloth's dynamic quants: UD-)
+        let quant = match g.kv.get("general.file_type").and_then(|v| v.as_u64()) {
+            Some(23) => "UD-IQ3_XXS".to_string(),
+            Some(30) => "UD-IQ4_XS".to_string(),
+            Some(n) => format!("file type {n}"),
+            None => "unknown".to_string(),
+        };
         return json!({
             "name": format!("{}:latest", q4::NAME), "model": format!("{}:latest", q4::NAME),
             "modified_at": rfc3339_now(), "size": ctx.weights_bytes, "digest": "qwen4",
             "details": {"format": "gguf", "family": "qwen4exp", "families": ["qwen4exp"], "parameter_size": "35B-A3B",
-                        "quantization_level": "UD-IQ4_XS"}
+                        "quantization_level": quant}
         });
     }
     json!({

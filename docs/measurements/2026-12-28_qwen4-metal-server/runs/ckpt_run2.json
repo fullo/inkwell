@@ -1,0 +1,86 @@
+{
+ "tag": "restart",
+ "res": [
+  {
+   "q": "Di cosa parla il testo?",
+   "text": "Il testo è un insieme di tre frammenti non collegati tra loro: il primo racconta la storia della stampa di Gutenberg e il suo impatto sulla società europea del Quattrocento, il secondo spiega come si definisce un vero KPI partendo dal risultato e non dall'attività, e il terzo presenta una funzione Python per unire due liste ordinate evidenziandone l'efficienza lineare",
+   "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 416,
+    "inkwell_checkpoints": [
+     416
+    ],
+    "inkwell_loop": {
+     "fragment": null,
+     "last_coherent": null,
+     "part": "answer",
+     "repeats": 1,
+     "settings": {
+      "loop_guard": {
+       "answer": 40,
+       "ngram": 30,
+       "thinking": 20
+      },
+      "mode": "qwen4",
+      "reasoning_effort": "none",
+      "temperature": 0.0,
+      "top_p": 1.0
+     },
+     "started_at_token": null,
+     "stopped_at_token": null,
+     "tokens": {
+      "cached": 416,
+      "generated": 80,
+      "max_context": 32768,
+      "prompt": 432
+     }
+    },
+    "inkwell_queue_s": 0.000729041,
+    "inkwell_stop_reason": "length",
+    "input_tokens": 16,
+    "output_tokens": 80
+   }
+  },
+  "Il mare respira nel blu profondo,\nsussurra nomi dimenticati a riva,\ne ogni onda che si spezza sulla sabbia\nè un bacio che il silenzio lascia ancora.",
+  {
+   "q": "Qual è la parola più importante del testo?",
+   "text": "Il testo è un miscuglio di tre argomenti diversi (stampa, KPI, algoritmi), quindi non esiste una singola parola chiave unificante; il termine più ricorrente e concettualmente centrale è **\"risultato\"**, perché è ciò che collega l'idea che una misura abbia senso solo se orienta una decisione e che un algoritmoefficiente sfrutti l'ordinamento",
+   "usage": {
+    "cache_creation_input_tokens": 0,
+    "cache_read_input_tokens": 416,
+    "inkwell_checkpoints": [
+     416
+    ],
+    "inkwell_loop": {
+     "fragment": null,
+     "last_coherent": null,
+     "part": "answer",
+     "repeats": 1,
+     "settings": {
+      "loop_guard": {
+       "answer": 40,
+       "ngram": 30,
+       "thinking": 20
+      },
+      "mode": "qwen4",
+      "reasoning_effort": "none",
+      "temperature": 0.0,
+      "top_p": 1.0
+     },
+     "started_at_token": null,
+     "stopped_at_token": null,
+     "tokens": {
+      "cached": 416,
+      "generated": 80,
+      "max_context": 32768,
+      "prompt": 435
+     }
+    },
+    "inkwell_queue_s": 0.004282708,
+    "inkwell_stop_reason": "length",
+    "input_tokens": 19,
+    "output_tokens": 80
+   }
+  }
+ ]
+}
