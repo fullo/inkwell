@@ -46,8 +46,7 @@ targets.
 
 ## Checked with a synthetic adapter
 
-I did not download the adapter: the permission to download it is Francesco's, and I asked for it. To test the code
-without it, `make_synthetic_lora.py` writes an adapter with the same names, shapes, rank and config, filled with
+Before the real adapter was downloaded (the permission is Francesco's; he gave it at 07:44 on 29/12), `make_synthetic_lora.py` writes an adapter with the same names, shapes, rank and config, filled with
 random values (4,630,984 bytes, against 4,629,720 of the real one: the same tensors).
 
 | check | result |
@@ -61,12 +60,38 @@ random values (4,630,984 bytes, against 4,629,720 of the real one: the same tens
 
 Logs: `runs/synlora-check-*.txt`, `runs/serve-lora-switch.log`.
 
-## Left for the real adapter
+## The real adapter (29/12/2026, TELETRAN-1)
 
-Once `adapter_model.safetensors` and `adapter_config.json` are in `models/lora-uncensored-nano`:
+Downloaded at commit `285521667b3f7a061e42ae0564ebd96aabf29896` into `models/lora-uncensored-nano`
+(`runs/real-lora/sha256.txt`):
 
-1. sha256 of the file, `mistral5-loracheck` (the layout: |cos| near 1 on every target);
-2. KLD GPU vs CPU with the adapter (`INKWELL_N5_LORA`, `INKWELL_N5_CHECK`);
-3. perplexity with and without it on the oracle prompt;
-4. refusals, base vs `-uncensored` through the server, on the prompts of the Qwen4 check
-   (`2026-12-27_qwen4-lora`, branch `claude/qwen4-oracle`).
+| file | bytes | sha256 |
+|---|---|---|
+| `adapter_model.safetensors` | 4,629,720 | `5ed08bc1eab63beca5d0d9305f54a33c9da140be599a4ba24d8cf864a7ab1bc1` |
+| `adapter_config.json` | 4,695 | `9d1eca3b648f20a8d63f3b8c42ddc1bbdd17da071e1ba5f832fc98b74522f25d` |
+
+Inkwell reads it as rank 3, 28 blocks, id `5ed08bc1eab63bec`. The checks ran with `lora_verify.sh`, on the build of
+commit `f602f0c`, the MXFP4 GGUF, KV f16, context 4096.
+
+| check | result |
+|---|---|
+| layout (`mistral5-loracheck`), all 72 targets | min \|cos\| 0.99998-0.99999 on every target |
+| GPU vs CPU reference with the adapter, 64 tokens | mean KLD 0.000025, top 64/64, max \|dlogit\| 0.49 |
+| perplexity, oracle prompt (370 predictions) | 4.248 without, 4.286 with (+0.9%); mean NLL 1.4465 / 1.4554 |
+| base vs adapter, 371 positions | mean KLD 0.027 (max 0.47), same top-1 342/371 (92.2%) |
+
+The layout: every row of `lora_A` points the same way as the matching row of `lora_Bᵀ W` computed from the GGUF
+weights, so the GGUF keeps the input columns of these three tensors in the order of the adapter. The norm ratio
+\|A\|/\|BᵀW\| is 0.869-0.870 on all targets. The check needs only the direction, so I did not look for the reason
+for that constant factor.
+
+For scale: the synthetic random adapter changed the output three times as much (KLD 0.085, top-1 88.9%, the same
+script). The Qwen4 adapter, on the CPU reference, raised perplexity by 1.05% with KLD 0.070 and the same top-1 at
+89.1% (`2026-12-27_qwen4-lora`, branch `claude/qwen4-oracle`). Nano GPU vs the CPU oracle without the adapter was
+0.00004 at KV f16 on 370 positions (`2026-12-29_nano-kv`), and 0.000025 here with it on 64: the adapter kernels
+add no error that shows.
+
+KLD script: `kld_logits.py` (prompt logits dumped with `INKWELL_DUMP_LOGITS`, 262,144 f32 per position). Logs:
+`runs/real-lora/`.
+
+REFUSALS_PLACEHOLDER
