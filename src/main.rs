@@ -349,10 +349,7 @@ fn main() -> Result<()> {
         unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
         if serve_n5 {
-            // Mistral 5 Nano: one engine, no LoRA yet
-            if lora_path.is_some() {
-                anyhow::bail!("--lora: there is no LoRA for Mistral 5 Nano yet");
-            }
+            // Mistral 5 Nano: one engine, the LoRA (a PEFT adapter, mistral5_lora.rs) per request
             let files: &'static qwen4::Files = Box::leak(Box::new(qwen4::Files::open(&PathBuf::from(get("model", "")))?));
             let gb: f64 = get("kv-cache-gb", "40").parse()?;
             let disk = (gb > 0.0).then(|| server::DiskConf {
@@ -361,7 +358,7 @@ fn main() -> Result<()> {
                 min_tokens: get("kv-cache-min", "8192").parse().unwrap_or(8192),
                 keep: 0,
             });
-            let models = server::N5Models { files, ctx: get("ctx", "32768").parse()?, disk };
+            let models = server::N5Models { files, lora: lora_path.map(PathBuf::from), ctx: get("ctx", "32768").parse()?, disk };
             return server::serve_n5(
                 models,
                 &get("host", "127.0.0.1"),
@@ -857,7 +854,12 @@ fn main() -> Result<()> {
             // mistral5-ref <first part.gguf> <comma-separated token ids> <n_gen>: CPU reference of Mistral 5 Nano,
             // greedy. INKWELL_DUMP_LOGITS / INKWELL_DUMP_FROM as qwen4-ref.
             let files = qwen4::Files::open(&path)?;
-            let m = mistral5::Model::load(&files)?;
+            let mut m = mistral5::Model::load(&files)?;
+            // INKWELL_N5_LORA=adapter_model.safetensors: the Nano's LoRA, on (mistral5_lora.rs)
+            if let Ok(p) = std::env::var("INKWELL_N5_LORA") {
+                m.set_lora(std::path::Path::new(&p))?;
+            }
+            let m = m;
             let toks: Vec<u32> = args[3].split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
             let n_gen: usize = args.get(4).map(|s| s.parse()).transpose()?.unwrap_or(8);
             let mut st = m.new_state();
@@ -898,6 +900,17 @@ fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(not(target_os = "macos"))]
+        Some("mistral5-loracheck") => {
+            // mistral5-loracheck <first part.gguf> <adapter_model.safetensors>: per target, whether lora_A matches
+            // lora_B^T W of the GGUF weight (Model::lora_layout)
+            let files = qwen4::Files::open(&path)?;
+            let mut m = mistral5::Model::load(&files)?;
+            m.set_lora(std::path::Path::new(args.get(3).ok_or_else(|| anyhow::anyhow!("mistral5-loracheck <gguf> <adapter>"))?))?;
+            for (il, name, cos, ratio) in m.lora_layout() {
+                println!("blk.{il:<2} {name:<15} min |cos| {cos:.5}  |A|/|Bt W| {ratio:.4}");
+            }
+            return Ok(());
+        }
         Some("mistral5-snapcheck") => {
             // mistral5-snapcheck <gguf> <ids or @FILE> <split> [n_gen]: checkpoints of the CUDA path. Reads the
             // prompt up to `split`, takes a snapshot with the KV, reads the rest and generates n_gen tokens (greedy);
@@ -906,7 +919,12 @@ fn main() -> Result<()> {
             // every run: they must be the same.
             gpu::setup_cuda_path();
             let files = qwen4::Files::open(&path)?;
-            let m = mistral5::Model::load(&files)?;
+            let mut m = mistral5::Model::load(&files)?;
+            // INKWELL_N5_LORA=adapter_model.safetensors: the Nano's LoRA, on (mistral5_lora.rs)
+            if let Ok(p) = std::env::var("INKWELL_N5_LORA") {
+                m.set_lora(std::path::Path::new(&p))?;
+            }
+            let m = m;
             let ids_arg = match args[3].strip_prefix('@') {
                 Some(f) => std::fs::read_to_string(f)?,
                 None => args[3].clone(),
@@ -994,7 +1012,12 @@ fn main() -> Result<()> {
             // on. The prompt goes in chunks of INKWELL_N5_CHUNK tokens (default 512; 0: one token at a time).
             gpu::setup_cuda_path();
             let files = qwen4::Files::open(&path)?;
-            let m = mistral5::Model::load(&files)?;
+            let mut m = mistral5::Model::load(&files)?;
+            // INKWELL_N5_LORA=adapter_model.safetensors: the Nano's LoRA, on (mistral5_lora.rs)
+            if let Ok(p) = std::env::var("INKWELL_N5_LORA") {
+                m.set_lora(std::path::Path::new(&p))?;
+            }
+            let m = m;
             let ids_arg = match args[3].strip_prefix('@') {
                 Some(f) => std::fs::read_to_string(f)?,
                 None => args[3].clone(),

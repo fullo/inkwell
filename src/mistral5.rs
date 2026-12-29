@@ -26,6 +26,9 @@ use anyhow::{Context, Result, bail};
 #[path = "mistral5_gpu.rs"]
 pub mod gpu;
 
+#[path = "mistral5_lora.rs"]
+pub mod lora;
+
 #[allow(dead_code)]
 pub struct Config {
     pub n_embd: usize,
@@ -134,6 +137,9 @@ pub struct Model {
     head_read: Vec<f32>,
     out_norm: Vec<f32>,
     output: W,
+    /// the LoRA (mistral5_lora.rs) and whether it is applied
+    pub lora: Option<lora::Lora>,
+    pub lora_on: bool,
 }
 
 enum LState {
@@ -443,7 +449,96 @@ impl Model {
             out_norm: v32(f, "output_norm.weight")?,
             output: w(f, "output.weight")?,
             cfg,
+            lora: None,
+            lora_on: false,
         })
+    }
+
+    /// Load a LoRA (see mistral5_lora.rs) and turn it on.
+    pub fn set_lora(&mut self, path: &std::path::Path) -> Result<()> {
+        let n_in = self
+            .layers
+            .iter()
+            .map(|l| {
+                let o = match &l.mixer {
+                    Mixer::DeltaProduct { out, .. } => out.cols,
+                    Mixer::Attention { o, .. } => o.cols,
+                };
+                match &l.ffn {
+                    Ffn::Moe { latent_up, down_shexp, .. } => [o, latent_up.cols, down_shexp.cols],
+                    _ => [o, 0, 0],
+                }
+            })
+            .collect();
+        let l = lora::Lora::load(path, &lora::Shape { n_embd: self.cfg.n_embd, n_in })?;
+        eprintln!("LoRA {} (rank {}, id {}): {} blocks", l.path, l.rank, l.id, l.layers.iter().filter(|x| x.o.is_some() || x.lu.is_some() || x.sh.is_some()).count());
+        self.lora = Some(l);
+        self.lora_on = true;
+        Ok(())
+    }
+
+    /// The layout check of the LoRA: an edit that projects a subspace out of a weight (W' = W - s B Bt W, as the
+    /// OpenUncensored adapters) has lora_A = Bt W up to a factor, so with A in the GGUF's column order the rows of A
+    /// and of lora_Bt W (the GGUF weight, dequantized) point the same way. Per target: block, name, the lowest
+    /// |cosine| over the r rows, and the ratio |A| / |Bt W| of the first row.
+    pub fn lora_layout(&self) -> Vec<(usize, &'static str, f32, f32)> {
+        let Some(lo) = self.lora.as_ref() else { return Vec::new() };
+        let r = lo.rank;
+        let mut out = Vec::new();
+        for (il, (l, ll)) in self.layers.iter().zip(&lo.layers).enumerate() {
+            let w_o = match &l.mixer {
+                Mixer::DeltaProduct { out, .. } => out,
+                Mixer::Attention { o, .. } => o,
+            };
+            let (w_lu, w_sh) = match &l.ffn {
+                Ffn::Moe { latent_up, down_shexp, .. } => (Some(latent_up), Some(down_shexp)),
+                _ => (None, None),
+            };
+            for (name, w, p) in [("attn_output", Some(w_o), &ll.o), ("ffn_latent_up", w_lu, &ll.lu), ("ffn_down_shexp", w_sh, &ll.sh)] {
+                let (Some(w), Some((a, b))) = (w, p) else { continue };
+                let n_in = w.cols;
+                let mut btw = vec![0f32; r * n_in];
+                let mut row = vec![0f32; n_in];
+                for i in 0..w.rows {
+                    let o = i * w.row_bytes;
+                    quant::dequant(w.ty, &w.data[o..o + w.row_bytes], &mut row);
+                    for k in 0..r {
+                        let bk = b[i * r + k];
+                        btw[k * n_in..(k + 1) * n_in].iter_mut().zip(&row).for_each(|(p, v)| *p += bk * v);
+                    }
+                }
+                let mut worst = f32::INFINITY;
+                let mut ratio = 0.0;
+                for k in 0..r {
+                    let (ak, pk) = (&a[k * n_in..(k + 1) * n_in], &btw[k * n_in..(k + 1) * n_in]);
+                    let na = dot(ak, ak).sqrt();
+                    let np = dot(pk, pk).sqrt();
+                    worst = worst.min((dot(ak, pk) / (na * np).max(1e-30)).abs());
+                    if k == 0 {
+                        ratio = na / np.max(1e-30);
+                    }
+                }
+                out.push((il, name, worst, ratio));
+            }
+        }
+        out
+    }
+
+    /// The adapter of block il, when it is on: (A, B) of the mixer output, the latent up, the shared expert down.
+    fn lora_at(&self, il: usize, k: usize, x: &[f32], y: &mut [f32]) {
+        if !self.lora_on {
+            return;
+        }
+        let Some(l) = self.lora.as_ref() else { return };
+        let ll = &l.layers[il];
+        let p = match k {
+            0 => &ll.o,
+            1 => &ll.lu,
+            _ => &ll.sh,
+        };
+        if let Some((a, b)) = p {
+            lora::apply(a, b, l.rank, x, y);
+        }
     }
 
     pub fn new_state(&self) -> State {
@@ -566,7 +661,9 @@ impl Model {
         o.iter_mut().zip(&gt).for_each(|(v, g)| *v *= silu(*g));
         let mut y: Vec<f32> = o.chunks(dv).flat_map(|v| rms_norm(v, c.eps)).collect();
         mul(&mut y, norm);
-        out.mv(&y)
+        let mut r = out.mv(&y);
+        self.lora_at(il, 0, &y, &mut r);
+        r
     }
 
     fn attention(&self, l: &Mixer, ls: &mut LState, x: &[f32], pos: usize, il: usize) -> Vec<f32> {
@@ -629,7 +726,9 @@ impl Model {
             }
         }
         dbg(&format!("attn_heads-{il}"), &out);
-        o.mv(&out)
+        let mut r = o.mv(&out);
+        self.lora_at(il, 0, &out, &mut r);
+        r
     }
 
     fn moe(&self, l: &Ffn, x: &[f32], routed: &[f32], il: usize) -> Vec<f32> {
@@ -668,9 +767,11 @@ impl Model {
         dbg(&format!("ffn_moe_out-{il}"), &acc);
         let mut lat = rms_norm(&acc, c.eps);
         mul(&mut lat, routed_norm);
-        let up = latent_up.mv(&lat);
+        let mut up = latent_up.mv(&lat);
+        self.lora_at(il, 1, &lat, &mut up);
         let hs: Vec<f32> = up_shexp.mv(x).into_iter().map(relu_sqr).collect();
-        let sh = down_shexp.mv(&hs);
+        let mut sh = down_shexp.mv(&hs);
+        self.lora_at(il, 2, &hs, &mut sh);
         dbg(&format!("ffn_shexp-{il}"), &sh);
         sh.iter().zip(&up).map(|(a, b)| a + b).collect()
     }

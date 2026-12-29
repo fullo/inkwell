@@ -40,7 +40,7 @@ const FUNCS: &[&str] = &[
     "n5_kv_store", "n5_idx_score", "n5_idx_select", "n5_attn", "n5_relu_sqr_k", "n5_add", "n5_topk", "n5_moe_comb",
     "gemm_f32", "gemm_bf16", "gemm_q8_0", "n5_gemm_mxfp4", "n5_lnorm_b", "n5_idx_score_b", "n5_idx_select_b", "n5_embed_b",
     "n5_read_b", "n5_write_b", "n5_conv_b", "n5_dp_b", "n5_kv_store_b", "n5_meta_dense_b", "n5_attn_b", "n5_add_b",
-    "n5_relu_sqr_b", "n5_topk_b", "n5_moe_comb_b",
+    "n5_relu_sqr_b", "n5_topk_b", "n5_moe_comb_b", "n5_lora", "n5_lora_b",
 ];
 
 fn check_type(t: GgmlType) -> Result<()> {
@@ -179,6 +179,9 @@ struct LG {
     mx: Mx,
     hcf: Option<HcG>,
     ffn: FfnG,
+    /// the LoRA of the block (mistral5_lora.rs): A, B and the input width of the mixer output, the latent up and
+    /// the shared expert's down projection
+    lora: [Option<(u64, u64, usize)>; 3],
 }
 
 /// Work buffers (device addresses), sized for the largest use.
@@ -342,6 +345,9 @@ pub struct Engine<'m> {
     kv_parts: Vec<([u64; 9], usize, usize)>,
     /// the tokens read, in order (the KV rows 0..pos hold them)
     toks: Vec<u32>,
+    /// the LoRA switch on the device (an i32) and the rank
+    lora_on: u64,
+    lora_rank: usize,
 }
 
 impl Drop for Engine<'_> {
@@ -519,10 +525,21 @@ impl<'m> Engine<'m> {
                     }
                 }
             };
-            layers.push(LG { hca: hcg(&mut mem, &l.hc_attn, &l.attn_norm)?, mx, hcf: l.hc_ffn.as_ref().map(|h| hcg(&mut mem, h, &l.ffn_norm)).transpose()?, ffn });
+            let mut lora = [None; 3];
+            if let Some(lo) = &m.lora {
+                let ll = &lo.layers[layers.len()];
+                for (k, p) in [&ll.o, &ll.lu, &ll.sh].into_iter().enumerate() {
+                    if let Some((a, bm)) = p {
+                        lora[k] = Some((mem.up_f32(a)?, mem.up_f32(bm)?, a.len() / lo.rank));
+                    }
+                }
+            }
+            layers.push(LG { hca: hcg(&mut mem, &l.hc_attn, &l.attn_norm)?, mx, hcf: l.hc_ffn.as_ref().map(|h| hcg(&mut mem, h, &l.ffn_norm)).transpose()?, ffn, lora });
         }
         let head = HcG { read: mem.up_f32(&m.head_read)?, norm: mem.up_f32(&m.out_norm)?, write: 0, mix: 0 };
         let output = mem.w(&m.output)?;
+        let lora_on = mem.dev(16)?;
+        unsafe { result::memcpy_htod_sync(lora_on, &[(m.lora_on && m.lora.is_some()) as i32]) }?;
         check_type(m.tok_embd.ty)?;
         let f4 = |n: usize| n * 4;
         let n_heads_attn = c.n_head * c.head_dim;
@@ -772,7 +789,47 @@ impl<'m> Engine<'m> {
             kv_mode,
             kv_parts,
             toks: Vec::new(),
+            lora_on,
+            lora_rank: m.lora.as_ref().map_or(0, |l| l.rank),
         })
+    }
+
+    /// Turn the LoRA on or off (no effect without one). The state computed with the other setting is not valid:
+    /// the caller resets or restores.
+    pub fn set_lora(&self, on: bool) -> Result<()> {
+        self.stream.synchronize()?;
+        unsafe { result::memcpy_htod_sync(self.lora_on, &[(on && self.lora_rank > 0) as i32]) }?;
+        Ok(())
+    }
+
+    pub fn has_lora(&self) -> bool {
+        self.lora_rank > 0
+    }
+
+    /// y += B (A x) for target k of block il (one token)
+    fn lora(&self, il: usize, k: usize, x: u64, y: u64) -> Result<()> {
+        let Some((a, bm, n_in)) = self.layers[il].lora[k] else { return Ok(()) };
+        let d = self.m.cfg.n_embd;
+        self.launch(
+            "n5_lora",
+            d.div_ceil(256) as u32,
+            256,
+            0,
+            &[A::P(x), A::I(n_in as i32), A::P(a), A::P(bm), A::I(self.lora_rank as i32), A::I(d as i32), A::P(y), A::P(self.lora_on)],
+        )
+    }
+
+    /// the same over the n tokens of a chunk
+    fn lora_b(&self, il: usize, k: usize, x: u64, y: u64, n: usize) -> Result<()> {
+        let Some((a, bm, n_in)) = self.layers[il].lora[k] else { return Ok(()) };
+        let d = self.m.cfg.n_embd;
+        self.launch3(
+            "n5_lora_b",
+            (d.div_ceil(256) as u32, n as u32, 1),
+            256,
+            0,
+            &[A::P(x), A::I(n_in as i32), A::P(a), A::P(bm), A::I(self.lora_rank as i32), A::I(d as i32), A::P(y), A::P(self.lora_on)],
+        )
     }
 
     /// [picks, misses, experts resident in VRAM] and the seconds the host spent routing (waiting and copying)
@@ -1124,9 +1181,11 @@ impl<'m> Engine<'m> {
                 self.gemv(down, b.ident, b.eu, up.rows, b.ed, c.latent, k)?;
                 self.launch("n5_moe_comb", 1, 256, 0, &[A::P(b.ed), A::P(b.wts), A::P(*rnorm), A::P(b.lat2), A::I(c.latent as i32), A::I(k as i32), A::F(c.eps)])?;
                 self.mv(lu, b.lat2, b.y)?;
+                self.lora(il, 1, b.lat2, b.y)?;
                 self.mv(up_sh, b.x, b.shu)?;
                 self.relu_sqr(b.shu, up_sh.rows)?;
                 self.mv(down_sh, b.shu, b.shy)?;
+                self.lora(il, 2, b.shu, b.shy)?;
                 self.launch("n5_add", d.div_ceil(256) as u32, 256, 0, &[A::P(b.y), A::P(b.shy), A::I(d as i32)])?;
                 self.tick(4)
             }
@@ -1231,6 +1290,7 @@ impl<'m> Engine<'m> {
             }
             self.tick(1)?;
             self.mixer(&self.layers[il].mx)?;
+            self.lora(il, 0, if is_dp { self.b.o } else { self.b.ao }, self.b.y)?;
             self.tick(if is_dp { 2 } else { 3 })?;
             self.write(&hca)?;
             if let Some(h) = hcf {
@@ -1328,6 +1388,8 @@ impl Engine<'_> {
                 self.read_b(&ch, hca.read, hca.norm, ch.x, n)?;
             }
             self.mixer_b(&ch, il, n)?;
+            let mo = if matches!(self.layers[il].mx, Mx::Dp { .. }) { ch.o } else { ch.ao };
+            self.lora_b(il, 0, mo, ch.y, n)?;
             self.write_b(&ch, &hca, n)?;
             if let Some(h) = hcf {
                 self.read_b(&ch, h.read, h.norm, ch.x, n)?;
@@ -1483,10 +1545,12 @@ impl Engine<'_> {
                 self.gemm(up_sh, ch.x, ch.shu, n)?;
                 self.relu_sqr_b(ch.shu, n * up_sh.rows)?;
                 self.gemm(down_sh, ch.shu, ch.shy, n)?;
+                self.lora_b(il, 2, ch.shu, ch.shy, n)?;
                 self.route_chunk(ch, il, n)?;
                 let FfnG::Moe { lu, rnorm, .. } = &self.layers[il].ffn else { unreachable!() };
                 self.launch("n5_moe_comb_b", n as u32, 256, 0, &[A::P(ch.ed), A::P(ch.wts), A::P(*rnorm), A::P(ch.lat2), A::I(c.latent as i32), A::I(k as i32), A::F(c.eps)])?;
                 self.gemm(lu, ch.lat2, ch.y, n)?;
+                self.lora_b(il, 1, ch.lat2, ch.y, n)?;
                 self.launch("n5_add_b", (n * d).div_ceil(256) as u32, 256, 0, &[A::P(ch.y), A::P(ch.shy), A::L((n * d) as i64)])
             }
         }

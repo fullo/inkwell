@@ -1,0 +1,5 @@
+LoRA F:/Claude-Data/F--GitHub-Inference/qwen4det/synlora/adapter_model.safetensors (rank 3, id 154791cf0d88a297): 28 blocks
+mistral5 gpu: 13.83 GiB in VRAM, 3031 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 4096, KV f16
+loaded in 7.85s
+prompt 64 tok, GPU path 5.26 s (12.16 tok/s, one token at a time), CPU reference 28.9 s; experts: 3031 in VRAM, 17920 picks, 4725 copied (26.4%), host copying 2.64 s
+generation 3 tok in 160.35ms (18.71 tok/s); experts 840 picks, 127 copied (15.1%), host copying 19.7 ms/token

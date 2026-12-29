@@ -385,7 +385,7 @@ pub(super) fn hints() -> Value {
     json!([
         "Put stable content first and append new turns at the end: a prompt that continues the tokens in the engine, or starts like an earlier prompt up to its end, the start of its last message or a message with cache_control, resumes from there instead of reading everything again.",
         "Snapshots of the state (up to 8, 6 GB) stay in host memory; checkpoints the client asks for, and the end and the last message of prompts of at least --kv-cache-min tokens, also go to the disk cache (--kv-cache-dir, --kv-cache-gb) and survive a restart.",
-        "Model 'mistral5-nano'. Most of its 44.6 GiB of experts stay in RAM and are copied to the GPU when picked: generation is bound by those copies.",
+        "Model 'mistral5-nano'; with serve --lora FILE, 'mistral5-nano-uncensored' turns the adapter on for that request (the state is not reused across the switch). Most of its 44.6 GiB of experts stay in RAM and are copied to the GPU when picked: generation is bound by those copies.",
         "reasoning_effort: none/minimal/low (low), medium/high (high), max/xhigh (max); the template has no setting without reasoning. Tool calls use the template's [TOOL_CALLS]name[ARGS]{json} format and come back as OpenAI/Anthropic/Ollama tool calls."
     ])
 }
@@ -393,6 +393,8 @@ pub(super) fn hints() -> Value {
 /// What `serve` needs to run the Nano.
 pub struct N5Models {
     pub files: &'static crate::qwen4::Files,
+    /// the PEFT adapter (mistral5_lora.rs), on for a model name with "uncensored"
+    pub lora: Option<std::path::PathBuf>,
     pub ctx: usize,
     pub disk: Option<DiskConf>,
 }
@@ -402,8 +404,10 @@ struct N5 {
     /// host snapshots, the most recently used last
     snaps: Vec<crate::qwen4::gpu::Snap>,
     disk: Option<Disk>,
-    /// the disk signature (name, file bytes, adapter, KV layout, context)
-    sig: String,
+    /// the model part of the disk signature (name, file bytes, adapter, KV layout, context)
+    sig_base: String,
+    lora_on: bool,
+    has_lora: bool,
 }
 
 /// The disk cache of snapshots: files `n5-<hash>-<tokens>.n5snap` in the --kv-cache-dir folder.
@@ -416,8 +420,12 @@ struct Disk {
 const EXT: &str = "n5snap";
 
 impl N5 {
+    fn sig(&self) -> String {
+        format!("{}:lora-{}", self.sig_base, if self.lora_on { "on" } else { "off" })
+    }
+
     fn scan(&mut self) {
-        let sig = self.sig.clone();
+        let sig = self.sig();
         let Some(d) = self.disk.as_mut() else { return };
         d.files.clear();
         let Ok(rd) = std::fs::read_dir(&d.conf.dir) else { return };
@@ -446,7 +454,7 @@ impl N5 {
     /// Write the snapshots at these positions of `toks` to the disk cache (not those already there), then keep the
     /// folder within its budget (oldest files out first).
     fn save(&mut self, toks: &[u32], at: &[usize]) {
-        let sig = self.sig.clone();
+        let sig = self.sig();
         let Some(d) = self.disk.as_mut() else { return };
         for &p in at {
             if d.files.iter().any(|f| f.1[..] == toks[..p]) {
@@ -531,11 +539,21 @@ fn n5_job(q: &mut N5, tok: &Tokenizer, job: &Job, marks: &Markers, status: &Arc<
     if toks.len() + 1 >= max_ctx {
         bail!("the prompt has {} tokens, the context {max_ctx}", toks.len());
     }
-    if crate::lora::wanted_by_name(&job.model) {
-        bail!("no LoRA for Mistral 5 Nano: use the model name '{NAME}'");
+    let want = crate::lora::wanted_by_name(&job.model);
+    if want && !q.has_lora {
+        bail!("no LoRA loaded (serve --lora FILE): use the model name '{NAME}'");
     }
     let queue_s = job.queued.elapsed().as_secs_f64();
     let t0 = Instant::now();
+    // the LoRA: a state computed with the other setting is not reused
+    if want != q.lora_on {
+        q.eng.set_lora(want)?;
+        q.lora_on = want;
+        q.snaps.clear();
+        q.eng.reset()?;
+        q.scan();
+        eprintln!("LoRA {}", if want { "on" } else { "off" });
+    }
     // where to resume: the live state, or the latest snapshot the prompt starts with
     let held = q.eng.tokens().to_vec();
     let live = held.len() < toks.len() && toks[..held.len()] == held[..];
@@ -562,7 +580,8 @@ fn n5_job(q: &mut N5, tok: &Tokenizer, job: &Job, marks: &Markers, status: &Arc<
     let mut restored = false;
     if let Some(path) = from_disk {
         let t = Instant::now();
-        let r = std::fs::File::open(&path).map(std::io::BufReader::new).map_err(anyhow::Error::from).and_then(|mut f| crate::qwen4::gpu::Snap::read_from(&mut f, &q.sig));
+        let sig = q.sig();
+        let r = std::fs::File::open(&path).map(std::io::BufReader::new).map_err(anyhow::Error::from).and_then(|mut f| crate::qwen4::gpu::Snap::read_from(&mut f, &sig));
         match r.and_then(|s| q.eng.restore(&s).map(|_| s)) {
             Ok(s) => {
                 eprintln!("disk cache: {} tokens restored in {:.2}s", s.pos, t.elapsed().as_secs_f64());
@@ -748,12 +767,22 @@ pub(super) fn worker(models: N5Models, rx: Receiver<Job>, ready: Sender<Result<(
     let load = || -> Result<(N5, Tokenizer)> {
         let t = Instant::now();
         let tok = Tokenizer::load(models.files.meta())?;
-        let m: &'static mistral5::Model = Box::leak(Box::new(mistral5::Model::load(models.files)?));
+        let mut m = mistral5::Model::load(models.files)?;
+        let lora_id = match &models.lora {
+            Some(p) => {
+                m.set_lora(p)?;
+                m.lora.as_ref().map_or("none".to_string(), |l| l.id.clone())
+            }
+            None => "none".to_string(),
+        };
+        let has_lora = models.lora.is_some();
+        let m: &'static mistral5::Model = Box::leak(Box::new(m));
         let eng = mistral5::gpu::Engine::new(m, models.ctx)?;
+        eng.set_lora(false)?;
         eprintln!("mistral5 ready in {:.1}s (context {})", t.elapsed().as_secs_f64(), models.ctx);
         let g = models.files.meta();
         let sig = format!(
-            "mistral5:{}:{}:adapter-none:kv-{}:ctx-{}",
+            "mistral5:{}:{}:adapter-{lora_id}:kv-{}:ctx-{}",
             g.kv.get("general.name").and_then(|v| v.as_str()).unwrap_or("?"),
             models.files.bytes(),
             std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
@@ -763,7 +792,7 @@ pub(super) fn worker(models: N5Models, rx: Receiver<Job>, ready: Sender<Result<(
             let _ = std::fs::create_dir_all(&conf.dir);
             Disk { conf, files: Vec::new() }
         });
-        let mut q = N5 { eng, snaps: Vec::new(), disk, sig };
+        let mut q = N5 { eng, snaps: Vec::new(), disk, sig_base: sig, lora_on: false, has_lora };
         q.scan();
         if let Some(d) = &q.disk {
             eprintln!("disk cache: {} ({} usable snapshots)", d.conf.dir.display(), d.files.len());

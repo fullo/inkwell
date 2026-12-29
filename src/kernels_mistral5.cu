@@ -972,3 +972,45 @@ extern "C" __global__ void n5_moe_comb_b(const float* ed, const float* wts, cons
     float sc = 1.0f / sqrtf(ss / (float)n + eps);
     for (int i = threadIdx.x; i < n; i += blockDim.x) yt[i] = yt[i] * sc * norm[i];
 }
+// LoRA (mistral5_lora.rs): y += B (A x), A [r][n_in], B [n_out][r] (r <= 16); every CTA computes the r dot
+// products. on[0] == 0: nothing (the adapter is switched per request, the graphs stay as they are).
+extern "C" __global__ void n5_lora(const float* x, int n_in, const float* A, const float* B, int r, int n_out, float* y,
+                                   const int* on) {
+    __shared__ float red[32];
+    __shared__ float t[16];
+    if (on[0] == 0) return;
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int i = threadIdx.x; i < n_in; i += blockDim.x) acc += A[(long long)j * n_in + i] * x[i];
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) t[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * t[j];
+    y[o] += d;
+}
+
+// LoRA over a chunk: grid (n_out/256, T); x [T][n_in], y [T][n_out]
+extern "C" __global__ void n5_lora_b(const float* x, int n_in, const float* A, const float* B, int r, int n_out, float* y,
+                                     const int* on) {
+    __shared__ float red[32];
+    __shared__ float t[16];
+    if (on[0] == 0) return;
+    int tk = blockIdx.y;
+    x += (long long)tk * n_in;
+    for (int j = 0; j < r; j++) {
+        float acc = 0.0f;
+        for (int i = threadIdx.x; i < n_in; i += blockDim.x) acc += A[(long long)j * n_in + i] * x[i];
+        acc = block_sum(acc, red);
+        if (threadIdx.x == 0) t[j] = acc;
+    }
+    __syncthreads();
+    int o = blockIdx.x * blockDim.x + threadIdx.x;
+    if (o >= n_out) return;
+    float d = 0.0f;
+    for (int j = 0; j < r; j++) d += B[o * r + j] * t[j];
+    y[(long long)tk * n_out + o] += d;
+}

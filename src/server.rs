@@ -2950,6 +2950,7 @@ pub fn serve_n5(
     let g = models.files.meta();
     let ctx_len = models.ctx;
     let weights_bytes = models.files.bytes();
+    let lora = models.lora.is_some();
     let status = Arc::new(Mutex::new(json!({
         "policy": "mistral5",
         "contexts": {"mistral5": ctx_len},
@@ -2962,7 +2963,7 @@ pub fn serve_n5(
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
     let ctx = Arc::new(Ctx {
         family: Family::Nano,
-        lora: false,
+        lora,
         weights_bytes,
         jobs: Mutex::new(jtx),
         default_effort: effort,

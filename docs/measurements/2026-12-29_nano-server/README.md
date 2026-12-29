@@ -29,7 +29,9 @@ inkwell serve --model models/mistral5-nano/NemoChonk-Nano-95B-A7B-Preview-MXFP4.
   prompt, before its last turn (where a control token starts it) and at every `cache_control`. Files
   `n5-<hash>-<tokens>.n5snap`, signed `mistral5:<general.name>:<file bytes>:adapter-none:kv-<mode>:ctx-<context>`.
 - `/v1/models`, `/api/tags`, `/api/show` (`nemochonk`, 95B-A7B, MXFP4), `/v1/inkwell/profile` with the Nano's hints.
-- No LoRA: `--lora` is refused, and a model name with "uncensored" gets an error (see below).
+- `--lora adapter_model.safetensors` (a PEFT adapter, `mistral5_lora.rs`): a model name with "uncensored"
+  (`mistral5-nano-uncensored`) turns it on for that request; the state is not reused across the switch, and the
+  disk signature carries the adapter id and on/off. Without `--lora` such a name gets an error.
 
 ## Checks
 
@@ -58,5 +60,5 @@ pi in print mode (`-p`) waits on standard input: run it with `< /dev/null` from 
 
 ## LoRA "uncensored"
 
-Searched on Hugging Face on 29/12/2026 for a PEFT adapter whose base model is
-`mistralai/NemoChonk-Nano-95B-A7B-Preview`: see the step 4 note in this folder (`lora.md`).
+See `lora.md`: the adapter found on Hugging Face, the loader, the checks with a synthetic adapter of the same layout,
+and what is left for the real one.
