@@ -1,6 +1,35 @@
 # Changelog
 
-## Unreleased
+## v0.10.0 (2026-12-29)
+
+Two more models, each with its own engine, chosen by `general.architecture` of the GGUF: **Qwen4-35B-A3B**
+(`qwen4exp`, CUDA and Metal) and **Mistral 5 Nano** Preview (`nemochonk`, CUDA). Inkling's engine is meant to stay
+as it was: at each step of this work its `logprobs` were byte for byte those of the step before. Numbers and links:
+README section "Other models" / "Altri modelli".
+
+- **CPU references** `inkwell qwen4-ref` and `inkwell mistral5-ref` (src/qwen4.rs, src/mistral5.rs), checked against
+  llama.cpp on the CPU (perplexity 4.066 = 4.066 for Qwen4; 4.246 against 4.247/4.250 for the Nano). New weight types:
+  MXFP4 (bit for bit as gguf-py) and IQ3_S (bit for bit as llama.cpp); tokenizer pre-splits `qwen4`/`qwen35` and
+  `tekken-num3`; the chat templates of both GGUFs.
+- **Qwen4 on CUDA** (src/qwen4_gpu.rs, src/kernels_qwen4.cu): DeltaNet, QSA, 4 residual streams, PLE n-gram table on
+  the CPU, 256 experts top 8 with an LRU cache over VRAM slots, one CUDA graph per token, prompt in chunks of 512
+  (`INKWELL_Q4_PT`), two fused kernels. KLD against the CPU 0.000079 (93/93), generation 65.7-66.2 tok/s, prompt
+  441.5 tok/s on 2,300 tokens, the same logits at every run (the fused `q4_hc_down` no longer adds with float atomics).
+  It also loads the IQ3_XXS and IQ3_S weights of Unsloth's newer files; those kernels have not run on a GPU yet.
+- **Qwen4 on Metal** (src/metal/qwen4.rs, kernels_qwen4.metal): the same steps, one recording per conversation,
+  independent kernels without barriers, gate/up/SwiGLU fused. KLD 0.000558 (93/93), generation 62.6 tok/s, prompt
+  402.4 tok/s on an M5 Pro with `UD-IQ3_XXS`.
+- **Mistral 5 Nano on CUDA** (src/mistral5_gpu.rs, kernels_mistral5.cu): DeltaProduct, indexer attention, 3 residual
+  streams, 512 experts top 10 copied from the mapped file into an LRU cache, CUDA graph, prompt in chunks. KLD against
+  the CPU 0.00012 token by token, generation 15.9 tok/s, prompt 57-61 tok/s.
+- **Both behind `inkwell serve`:** OpenAI, Anthropic and Ollama endpoints, tool calls, reasoning, effort, loop guard,
+  API key; KV `f16`/`q8`/`q4`/`mix` (`--kv`, default `mix`); checkpoints in memory and in the disk cache
+  (`--kv-cache-dir`, `.q4snap`/`.n5snap` files signed with model, adapter, KV and context); LoRA "uncensored" per
+  request from the model name (`--lora`, PEFT adapters of OpenUncensored). Not yet: console telemetry, named sessions,
+  `inkwell chat`.
+- The `inkwell` skill has a `qwen4.py` script and a Qwen4 section.
+- [Inkpen](https://github.com/fullo/inkpen) 0.7.1 reads the context of a one-model server (Qwen4, Nano) from the
+  profile instead of Inkling's fields.
 
 **Security** (`src/access.rs`; hardening, no known way to exploit either from a web page)
 

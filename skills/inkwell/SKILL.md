@@ -1,6 +1,6 @@
 ---
 name: inkwell
-description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti; anche per far girare Qwen4-35B-A3B (sperimentale: dal server su CUDA, con `scripts/qwen4.py` su Metal). Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
+description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti; anche per far girare Qwen4-35B-A3B e Mistral 5 Nano (sperimentali, dal server). Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
 ---
 
 # Inkwell: guida per il coordinatore
@@ -185,12 +185,17 @@ python3 SKILL_DIR/scripts/ask.py --model qwen4-35b-a3b --effort low BRIEF.md --w
 - **Non ci sono ancora** le sessioni `X-Inkwell-Session`: l'header viene ignorato. Il loop guard c'è, con le stesse
   soglie.
 
-### Sul Mac con Metal, o per misurare: `scripts/qwen4.py`
+### Sul Mac con Metal
 
-Sul Mac Qwen4 non passa ancora dal server, quindi ogni richiesta è un processo. Dalla seconda volta il caricamento
-dura circa un secondo. La decodifica è greedy, un token alla volta, anche il prompt: in lettura circa 2-10 token/s,
-in scrittura circa 50 token/s su un M5 Pro. Una richiesta alla volta: il modello occupa 16 GiB dei 17,76 che macOS
-dà alla GPU su 24 GB.
+Dalla 0.10.0 anche sul Mac `inkwell serve --model` con il file `UD-IQ3_XXS` serve Qwen4 dal server, con le stesse API,
+la LoRA per richiesta e la cache su disco. Su un M5 Pro: prompt circa 400 token/s, scrittura circa 55-63 token/s.
+A 32K serve la KV `mix` (il default): con `f16` il modello e i buffer superano i 17,76 GiB che macOS dà alla GPU su
+24 GB. Misure: `docs/measurements/2026-12-28_qwen4-metal-*`.
+
+### Per misurare: `scripts/qwen4.py`
+
+`scripts/qwen4.py` lancia un processo per richiesta (`inkwell qwen4-gpu`), su CUDA e su Metal: serve per controlli e
+misure, non per lavorare. Dalla seconda volta il caricamento dura circa un secondo.
 
 ```bash
 # dalla cartella di Inkwell; stampa un solo oggetto JSON su stdout
@@ -217,6 +222,19 @@ python3 SKILL_DIR/scripts/qwen4.py --prompt "..." --lora adapter_model.safetenso
 - La LoRA si applica alle uscite dell'attenzione (`self_attn.o_proj`, `linear_attn.out_proj`, 4096→2048), come in Inkling.
 - Per i comandi diretti (`inkwell qwen4-gpu`, `qwen4-ref`) e i numeri misurati: `docs/measurements/2026-12-27_qwen4-metal/`
   e, per CUDA, `docs/measurements/2026-12-28_qwen4-*`.
+
+## Mistral 5 Nano (sperimentale, solo PC con CUDA)
+
+`inkwell serve --model` con `NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf` (GGUF `nemochonk`, 53,4 GB, in
+`models/mistral5-nano/`) serve Mistral 5 Nano con le stesse API. Il modello è `mistral5-nano`, oppure
+`mistral5-nano-uncensored` con `--lora models/lora-uncensored-nano/adapter_model.safetensors`.
+
+- **Velocità sulla 5060 Ti.** Scrittura circa 15 token/s, lettura del prompt circa 60 token/s: quasi tutti gli
+  esperti stanno in RAM e vengono copiati quando servono. Va bene per compiti brevi, non per prompt lunghi.
+- **Ragionamento.** Il modello ragiona a lungo: con `effort` basso o medio dai almeno 4096 token di `max_tokens`,
+  altrimenti il ragionamento consuma tutto e la risposta torna vuota. Il ragionamento torna in `reasoning_content`.
+- **Cache, KV, LoRA, strumenti**: come per Qwen4 (file `.n5snap` su disco, KV `mix` di default). Misure:
+  `docs/measurements/2026-12-28_nano-*` e `docs/measurements/2026-12-29_nano-*`.
 
 ## Altre fonti
 

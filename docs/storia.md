@@ -24,7 +24,8 @@ ogni capitolo finisce con qualche domanda, e le risposte sono nascoste in blocch
   di una persona;
 - che cosa fa più in fretta e più piano un altro motore per la stessa scheda, Strata, e cosa Inkwell potrebbe
   impararne;
-- come la 0.9.0 dice a chi la guida perché si è fermata, e come un compito fisso fa vedere le regressioni.
+- come la 0.9.0 dice a chi la guida perché si è fermata, e come un compito fisso fa vedere le regressioni;
+- come la 0.10.0 aggiunge due modelli (Qwen4 e Mistral 5 Nano) e li verifica allo stesso modo.
 
 **Cosa serve sapere prima:** che cos'è uno strato (*layer*) di una rete neurale, cioè dei pesi moltiplicati per dei
 numeri; che una scheda grafica (GPU) ha una memoria tutta sua (la VRAM); come si lancia un comando in un terminale. I
@@ -53,6 +54,8 @@ termini tecnici sono spiegati la prima volta che compaiono e raccolti nel [gloss
    progetti tenuti separati e le unità per le matrici dell'M5.
 11. [La 0.9.0](#la-090-parlare-con-chi-guida-inkwell): che cosa dice Inkwell a Claude e a pi quando si ferma, e il
    test fisso di generazione di codice.
+12. [La 0.10.0](#la-0100-due-modelli-nuovi-lo-stesso-metodo): Qwen4 e Mistral 5 Nano, prima un riferimento su CPU,
+   la stessa risposta ogni volta, un modello più grande della scheda.
 
 Tutti i numeri, tranne quelli del capitolo 10 e della parte sul Mac del capitolo 13 (misurati su un Mac, come vi è indicato), vengono da misure fatte su
 una sola macchina: AMD Ryzen 5 3600, 48 GB di RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, con il file del modello UD-IQ3_XXS quando non è indicato altro. Quando un numero è calcolato a
@@ -88,6 +91,7 @@ timeline
     v0.8.2 (2026-12-21) : checkpoint più piccoli e lettura del prompt ripetibile (idee di basalt)
     v0.9.0 (2026-12-22) : il contesto di un loop in ogni risposta, la skill per Claude Code come plugin
                         : un test fisso di generazione di codice; motore invariato
+    v0.10.0 (2026-12-29) : Qwen4-35B-A3B (CUDA e Metal) e Mistral 5 Nano (CUDA), con LoRA e cache su disco
 ```
 
 ![La velocità di Inkwell versione per versione, e llama.cpp](history_speed.png)
@@ -1828,6 +1832,52 @@ ha davanti, perché li inventa con la stessa sicurezza con cui scrive quelli giu
 righe nel compito può guidare. E chiunque guidi, il lavoro è buono quanto i test che lo controllano.
 
 Il limite: è un giro solo per tipo. Dice che cosa può succedere, non quante volte succede.
+
+## La 0.10.0: due modelli nuovi, lo stesso metodo
+
+Fino alla 0.9.0 Inkwell eseguiva un solo modello. La 0.10.0 ne aggiunge due, per le prove e il lavoro sui corsi
+accanto a Inkling: **Qwen4-35B-A3B** e **Mistral 5 Nano**. Sono entrambi mixture-of-experts, come Inkling, ma fatti in
+modo diverso: la maggior parte dei loro layer usa un'attenzione *lineare* (DeltaNet in Qwen4, DeltaProduct nel Nano),
+che tiene uno stato di dimensione fissa invece di una riga per ogni token passato, e i pochi layer di attenzione piena
+leggono solo i blocchi del passato scelti da un piccolo indicizzatore. Inkwell riconosce il modello dal file GGUF
+(`general.architecture`) e avvia il motore giusto; la parte HTTP, i client e la cache su disco sono quelli di Inkling.
+
+**1. Prima un riferimento lento e semplice.** Prima di scrivere un solo kernel per la GPU abbiamo scritto ogni modello
+in Rust semplice sulla CPU, passo per passo dal codice di llama.cpp, e lo abbiamo confrontato con llama.cpp. È come
+tradurre un libro: prima una traduzione letterale, controllata parola per parola con l'originale, poi una scorrevole,
+controllata con quella letterale. Per Qwen4 le due perplessità su un testo di 387 token sono uguali, 4,066 e 4,066
+([dati](measurements/2026-12-27_qwen4-oracle/README.md)). Poi ogni motore GPU è confrontato con quel riferimento,
+posizione per posizione: KLD medio 0,000079 per Qwen4 su CUDA ([dati](measurements/2026-12-28_qwen4-cuda/README.md)).
+Per avere una scala: sul testo di 387 token, llama.cpp che legge in un blocco o un token alla volta differisce da sé
+stesso di 0,037, perché in questo modello una scelta di esperto quasi in parità si inverte facilmente; la GPU contro il
+suo riferimento, sullo stesso testo, differisce di 0,0018, venti volte meno
+([dati](measurements/2026-12-28_qwen4-prefill/README.md)).
+
+**2. La stessa risposta ogni volta.** Una esecuzione su quattro dava un controllo un po' diverso (0,000354 invece di
+0,000079). La causa era un kernel che sommava i risultati parziali di molti warp con `atomicAdd`, nell'ordine in cui i
+warp arrivavano. Con i numeri decimali l'ordine conta nell'ultima cifra: (a + b) + c non è sempre a + (b + c) quando
+ogni passo viene arrotondato. Quell'ultima cifra bastava, ogni tanto, a cambiare l'esperto scelto dal router. La
+correzione somma i parziali in un ordine fisso; ora dieci esecuzioni danno gli stessi byte
+([dati](measurements/2026-12-28_qwen4-determinism/README.md)). Un controllo che passa solo "quasi sempre" nasconde i
+bug, quindi questo conta anche quando la qualità media non cambia.
+
+**3. Un modello più grande della scheda.** Il Nano ha 95 miliardi di parametri: il file pesa 53,4 GB, la scheda ne ha
+16. Nella VRAM entrano solo circa 2.900 dei suoi 14.336 esperti; gli altri restano nel file, che il sistema tiene in
+RAM, e vengono copiati sulla scheda quando il router li sceglie. È come una scrivania con posto per pochi libri, accanto
+a una grande libreria: i libri usati spesso restano sulla scrivania, gli altri si prendono quando servono, e quello
+lasciato fermo da più tempo torna sullo scaffale (una cache LRU). La scrittura arriva a 15,9 token/s, e circa metà del
+tempo di un token se ne va in queste copie ([dati](measurements/2026-12-28_nano-gpu/README.md)). Per lo stesso motivo
+la KV a 8 bit non rende il Nano più veloce: fa risparmiare spazio, non tempo
+([dati](measurements/2026-12-29_nano-kv/README.md)).
+
+**4. La LoRA "uncensored" per ogni modello.** Come per Inkling, un piccolo adattatore si carica una volta e si accende
+per singola richiesta dal nome del modello. Con il Nano abbiamo imparato una cosa in più: il modello ragiona a lungo, e
+con un budget di 1.024 token molte risposte tornavano vuote, perché il ragionamento consumava tutto. Con 4.096 token
+sono tornate tutte, e i rifiuti parziali su 16 prompt di cybersecurity sono scesi da 4 a 0
+([dati](measurements/2026-12-29_nano-server/lora.md)).
+
+**Domanda su cui riflettere.** Il Nano copia dalla RAM circa 47 esperti per token. Con 8 GB di VRAM in più, la
+velocità raddoppierebbe? Che cosa misureresti prima di comprare la scheda?
 
 ## Prova tu
 

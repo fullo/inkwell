@@ -1798,10 +1798,13 @@ impl Engine<'_> {
 
 #[cfg(test)]
 mod tests {
+    /// The kernels compile with NVRTC (no GPU needed). Skipped when libnvrtc cannot be loaded, as for Qwen4.
     #[test]
     fn mistral5_kernels_compile() {
         crate::gpu::setup_cuda_path();
-        let ptx = super::compile().expect("NVRTC");
-        assert!(ptx.to_src().contains("gemv_mxfp4"));
+        match std::panic::catch_unwind(super::compile) {
+            Ok(r) => assert!(r.expect("NVRTC compile").to_src().contains("gemv_mxfp4")),
+            Err(_) => eprintln!("libnvrtc not found: skipped"),
+        }
     }
 }

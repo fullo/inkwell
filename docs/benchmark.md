@@ -396,6 +396,27 @@ the raw data in [measurements/2026-12-13_v0.8-mac-m5/readme](measurements/2026-1
 
 The precise file was not measured on a Mac (issue #63).
 
+## Qwen4 and Mistral 5 Nano (0.10.0)
+
+0.10.0 adds two engines next to Inkling's. Their numbers are in the
+[README section](../README.md#other-models-qwen4-and-mistral-5-nano), with a link to the raw data of each. In short,
+measured on 27-29 December 2026:
+
+| | Qwen4-35B-A3B, PC (CUDA, `UD-IQ4_XS`) | Qwen4-35B-A3B, Mac M5 Pro (Metal, `UD-IQ3_XXS`) | Mistral 5 Nano, PC (CUDA, `MXFP4`) |
+|---|---|---|---|
+| GPU against the CPU reference, mean KLD | 0.000079 | 0.000558 | 0.00012 (token by token) |
+| writing, 128 tokens after a short prompt | 65.7-66.2 tokens/s | 62.6 tokens/s | 15.9 tokens/s |
+| prompt reading | 441.5 tokens/s (2,300 tokens) | 402.4 tokens/s (2,300 tokens) | 57.1 tokens/s (3,138 tokens) |
+
+Sources: [qwen4-fused](measurements/2026-12-28_qwen4-fused/README.md),
+[qwen4-prefill](measurements/2026-12-28_qwen4-prefill/README.md),
+[qwen4-cuda](measurements/2026-12-28_qwen4-cuda/README.md),
+[qwen4-metal](measurements/2026-12-27_qwen4-metal/README.md),
+[qwen4-metal-decode](measurements/2026-12-28_qwen4-metal-decode/README.md),
+[qwen4-metal-prefill](measurements/2026-12-28_qwen4-metal-prefill/README.md),
+[nano-gpu](measurements/2026-12-28_nano-gpu/README.md). They were not compared with llama.cpp on the same machine:
+for now the reference is the numbers other engines publish.
+
 ## Earlier versions
 
 A short table for each earlier version, with the main numbers only. The raw data, the commands and the full tables

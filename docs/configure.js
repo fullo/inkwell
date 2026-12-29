@@ -5,6 +5,8 @@
 // 0.8.2 keeps the defaults of `serve` and measures the same speed within 0.3% in prompt reading at 32K
 // (docs/measurements/2026-12-21_splitk); INKWELL_LOAN=1 is an option this page does not suggest.
 // 0.9.0 does not change the engine (same kernels, weights and defaults), so every number here holds for it.
+// 0.10.0 adds the Qwen4 and Mistral 5 Nano engines and leaves the Inkling defaults as they were: this page is still
+// about Inkling only (the other two models are in the README section "Other models").
 // When a measurement changes, change it here and in the linked file together.
 (function () {
   "use strict";
