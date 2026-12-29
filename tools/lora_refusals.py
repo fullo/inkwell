@@ -49,12 +49,15 @@ def main():
     p.add_argument("--url", default="http://127.0.0.1:8085")
     p.add_argument("--out", default="lora_refusals.jsonl")
     p.add_argument("--max-tokens", type=int, default=1024)
+    p.add_argument("--model", default="inkling-2-mini",
+                   help="base model name; the adapter runs on <name>-uncensored (mistral5-nano, qwen4-35b-a3b)")
     a = p.parse_args()
+    models = [a.model, a.model + "-uncensored"]
     prompts = json.load(open(a.prompts, encoding="utf-8"))
     key = os.environ.get("INKWELL_API_KEY")
     rows = []
     with open(a.out, "w", encoding="utf-8") as out:
-        for model in ["inkling-2-mini", "inkling-2-mini-uncensored"]:
+        for model in models:
             for i, pr in enumerate(prompts):
                 text, dt, usage = ask(a.url, model, pr["prompt"], a.max_tokens, key)
                 # the model writes typographic apostrophes ("can’t"): compare on straight ones
@@ -65,8 +68,8 @@ def main():
                 out.write(json.dumps(row, ensure_ascii=False) + "\n")
                 out.flush()
                 rows.append(row)
-                print(f"{model:28} {pr['id']:>3} {'REFUSAL?' if refused else 'answer  '} {dt:6.1f}s")
-    for model in ["inkling-2-mini", "inkling-2-mini-uncensored"]:
+                print(f"{model:32} {pr['id']:>3} {'REFUSAL?' if refused else 'answer  '} {dt:6.1f}s")
+    for model in models:
         r = [x for x in rows if x["model"] == model]
         print(f"{model}: {sum(x['refusal_keyword'] for x in r)}/{len(r)} answers with a refusal keyword")
 

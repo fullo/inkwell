@@ -1,0 +1,2 @@
+5ed08bc1eab63beca5d0d9305f54a33c9da140be599a4ba24d8cf864a7ab1bc1 *F:/GitHub/Inference/models/lora-uncensored-nano/adapter_model.safetensors
+9d1eca3b648f20a8d63f3b8c42ddc1bbdd17da071e1ba5f832fc98b74522f25d *F:/GitHub/Inference/models/lora-uncensored-nano/adapter_config.json
