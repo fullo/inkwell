@@ -1,0 +1,10 @@
+n10-1 exit 0 919cd4d0d3968581 generation 7 tok in 1.11s (6.29 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 99.0 ms/token
+n10-2 exit 0 919cd4d0d3968581 generation 7 tok in 1.59s (4.39 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 171.6 ms/token
+n10-3 exit 0 919cd4d0d3968581 generation 7 tok in 981.71ms (7.13 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 83.7 ms/token
+n10-4 exit 0 919cd4d0d3968581 generation 7 tok in 2.07s (3.39 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 236.5 ms/token
+n10-5 exit 0 919cd4d0d3968581 generation 7 tok in 1.52s (4.61 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 158.0 ms/token
+n10-6 exit 0 919cd4d0d3968581 generation 7 tok in 1.70s (4.13 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 180.9 ms/token
+n10-7 exit 0 919cd4d0d3968581 generation 7 tok in 1.26s (5.53 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 121.1 ms/token
+n10-8 exit 0 919cd4d0d3968581 generation 7 tok in 1.22s (5.75 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 116.2 ms/token
+n10-9 exit 0 919cd4d0d3968581 generation 7 tok in 1.67s (4.18 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 163.6 ms/token
+n10-10 exit 0 919cd4d0d3968581 generation 7 tok in 1.27s (5.53 tok/s); experts 1960 picks, 953 copied (48.6%), host copying 115.6 ms/token

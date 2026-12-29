@@ -1,0 +1,38 @@
+mistral5 gpu: 13.82 GiB in VRAM, 2866 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 32768, KV mix:8192
+mistral5 ready in 6.9s (context 32768)
+disk cache: F:/Claude-Data/F--GitHub-Inference/qwen4det/srv/kv (0 usable snapshots)
+inkwell (mistral5) listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+expert cache: 2592 experts copied in 37 tokens (25.02% of the picks, 1.00s of host copying)
+mistral5: 95 prompt tokens (0 reused) in 2.23s, 37 generated in 2.44s (15.2 tok/s), tool_calls
+disk cache: 95 tokens saved in 0.05s (33 MB)
+expert cache: 2950 experts copied in 61 tokens (17.27% of the picks, 3.69s of host copying)
+mistral5: 117 prompt tokens (95 reused) in 1.99s, 61 generated in 5.77s (10.6 tok/s), stop
+disk cache: 106 tokens saved in 0.05s (33 MB)
+disk cache: 117 tokens saved in 0.05s (33 MB)
+expert cache: 2773 experts copied in 39 tokens (25.39% of the picks, 1.51s of host copying)
+mistral5: 91 prompt tokens (0 reused) in 2.80s, 39 generated in 3.04s (12.8 tok/s), tool_calls
+disk cache: 91 tokens saved in 0.05s (33 MB)
+expert cache: 2839 experts copied in 61 tokens (16.62% of the picks, 1.72s of host copying)
+mistral5: 112 prompt tokens (91 reused) in 1.28s, 61 generated in 3.75s (16.3 tok/s), stop
+disk cache: 103 tokens saved in 0.05s (33 MB)
+disk cache: 112 tokens saved in 0.05s (33 MB)
+expert cache: 3672 experts copied in 75 tokens (17.49% of the picks, 3.49s of host copying)
+mistral5: 24 prompt tokens (0 reused) in 1.43s, 75 generated in 6.01s (12.5 tok/s), stop
+expert cache: 18355 experts copied in 347 tokens (18.89% of the picks, 10.98s of host copying)
+mistral5: 1305 prompt tokens (0 reused) in 38.62s, 347 generated in 25.57s (13.6 tok/s), tool_calls
+disk cache: 1305 tokens saved in 0.05s (46 MB)
+expert cache: 2183 experts copied in 45 tokens (17.33% of the picks, 3.85s of host copying)
+mistral5: 1676 prompt tokens (1305 reused) in 4.79s, 45 generated in 5.75s (7.8 tok/s), stop
+disk cache: 1650 tokens saved in 0.06s (49 MB)
+disk cache: 1676 tokens saved in 0.85s (50 MB)
+expert cache: 4640 experts copied in 86 tokens (19.27% of the picks, 1.80s of host copying)
+mistral5: 2132 prompt tokens (0 reused) in 29.73s, 86 generated in 5.81s (14.8 tok/s), tool_calls
+disk cache: 2132 tokens saved in 0.09s (55 MB)
+expert cache: 2386 experts copied in 35 tokens (24.35% of the picks, 0.96s of host copying)
+mistral5: 2226 prompt tokens (2132 reused) in 2.34s, 35 generated in 2.69s (13.0 tok/s), tool_calls
+disk cache: 2217 tokens saved in 0.10s (56 MB)
+disk cache: 2226 tokens saved in 0.12s (56 MB)
+expert cache: 2579 experts copied in 53 tokens (17.38% of the picks, 1.06s of host copying)
+mistral5: 2274 prompt tokens (2226 reused) in 3.15s, 53 generated in 3.48s (15.2 tok/s), stop
+disk cache: 2260 tokens saved in 0.10s (56 MB)
+disk cache: 2274 tokens saved in 0.12s (56 MB)

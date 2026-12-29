@@ -59,7 +59,8 @@ pub fn gemv_name(t: crate::gguf::GgmlType) -> Option<&'static str> {
         Q2_0 => "gemv_q2_0",
         IQ1_S => "gemv_iq1_s",
         IQ4_XS => "gemv_iq4_xs",
-        Other(_) => return None,
+        // IQ3_S: only the Qwen4 path has a GEMV for it (metal/qwen4.rs)
+        IQ3_S | MXFP4 | Other(_) => return None,
     })
 }
 
@@ -125,6 +126,11 @@ impl Weights {
             .find(|v| t.offset >= v.0 && t.offset + t.size <= v.0 + v.1)
             .expect("every tensor lies inside one view");
         a + (t.offset - s) as u64
+    }
+
+    /// GPU address of `size` bytes at `offset` in the file (the Qwen4 path, whose weights come as slices).
+    pub fn addr_at(&self, offset: usize, size: usize) -> Option<u64> {
+        self.views.iter().find(|v| offset >= v.0 && offset + size <= v.0 + v.1).map(|(s, _, _, a)| a + (offset - s) as u64)
     }
 
     pub fn n_views(&self) -> usize {

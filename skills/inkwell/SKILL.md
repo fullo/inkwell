@@ -1,6 +1,6 @@
 ---
 name: inkwell
-description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti. Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
+description: Come far lavorare bene Inkwell (il motore di inferenza locale per il modello Inkling-2-Mini, github.com/fullo/inkwell) quando Claude fa da coordinatore. Usala quando devi mandare a Inkwell un compito (codice, testi, analisi), avviare o controllare il server, leggere cache, sessioni e motivi di stop, o quando una risposta di Inkwell si tronca, va in loop o chiede strumenti; anche per far girare Qwen4-35B-A3B e Mistral 5 Nano (sperimentali, dal server). Adattata dall'estensione Inkpen per pi (github.com/fullo/inkpen).
 ---
 
 # Inkwell: guida per il coordinatore
@@ -145,6 +145,96 @@ e scrivi solo il risultato."
 - `GET /v1/inkwell/sessions` elenca le sessioni; `POST /v1/inkwell/sessions/{nome}/suspend` salva subito (prima di
   chiudere); `POST …/pin` `{"pinned": true}` le protegge dallo sfratto; `DELETE` le cancella.
 - `--sessions-keep` (default 3) quante sessioni recenti restano su disco.
+
+## Qwen4-35B-A3B (sperimentale)
+
+Inkwell ha un secondo modello, Qwen4-35B-A3B (GGUF `qwen4exp`, file Unsloth in due parti in `models/qwen4/`): MoE
+con 256 esperti, 30 strati Gated DeltaNet e 10 di attenzione piena con QSA. Le misure sono in
+`docs/measurements/2026-12-28_qwen4-*`.
+
+### Sul PC con CUDA: dal server
+
+`inkwell serve --model` con il primo file del GGUF riconosce Qwen4 da `general.architecture` e serve le stesse API
+di Inkling, cioè OpenAI, Anthropic, Ollama e la console. `ask.py`, `status.py`, pi e Inkpen funzionano come con
+Inkling. Il modello è `qwen4-35b-a3b`, oppure `qwen4-35b-a3b-uncensored` se il server è partito con `--lora`.
+
+```bash
+# dalla cartella di Inkwell; UD-IQ4_XS su una 5060 Ti 16 GB: 13,6 GiB in VRAM, 5,9 GiB di esperti in RAM
+nohup ./target/release/inkwell serve --model models/qwen4/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --port 8085 \
+      [--lora models/lora-uncensored-qwen4/adapter_model.safetensors] [--ctx 32768] >> serve.log 2>&1 &
+python3 SKILL_DIR/scripts/ask.py --model qwen4-35b-a3b --effort low BRIEF.md --write out.py
+```
+
+- **Velocità sulla 5060 Ti.** Il prompt si legge a 390-440 token/s (600 a 2K token) e si scrive a 60-72 token/s.
+  Al primo avvio c'è un riscaldamento di qualche secondo: il server carica nella VRAM gli esperti usati di più.
+- **Ragionamento.** `reasoning_effort` (OpenAI), `thinking` (Anthropic) e `think` (Ollama) vanno sul template di
+  Qwen4: `none`/off chiude subito `<think>`, `low`, `high`, `xhigh`. Il ragionamento torna in `reasoning_content`.
+- **Tool call.** Il template di Qwen4 converte gli strumenti dell'API (`<tool_call><function=…><parameter=…>`) e
+  le risposte arrivano come `tool_calls` standard.
+- **LoRA per richiesta.** Con `--lora` caricata, la applico solo quando il nome del modello contiene `uncensored`.
+  Cambiare tra le due versioni fa rileggere il prompt.
+- **Cache.** Riprendo dallo stato del motore quando il prompt continua i token che ho già letto. Altrimenti riprendo
+  dal più lungo snapshot che combacia: ne tengo fino a 8 (6 GB) in RAM. Uno snapshot contiene lo stato ricorrente
+  (66 MB) e le righe KV, quindi sopravvive alle richieste estranee. Gli snapshot si prendono alla fine del prompt,
+  prima dell'ultimo messaggio e a ogni `cache_control`. Su disco (`--kv-cache-dir`, `--kv-cache-gb`, default 40)
+  scrivo dopo la risposta i checkpoint chiesti dal client e, per i prompt di almeno `--kv-cache-min` token
+  (default 8192), anche gli altri due. I file sono firmati con il modello, la LoRA, il KV e il contesto, e un server
+  riavviato li riprende in meno di un decimo di secondo.
+- **KV.** Il default è `INKWELL_KV=mix`: le righe recenti a 8 bit, le vecchie a 4 bit. `INKWELL_KV=q8` ha la qualità
+  più vicina a f16 (KLD 0,0085 contro 0,026 di q4), `f16` è esatto. La velocità è la stessa a 32K.
+- **Non ci sono ancora** le sessioni `X-Inkwell-Session`: l'header viene ignorato. Il loop guard c'è, con le stesse
+  soglie.
+
+### Sul Mac con Metal
+
+Dalla 0.10.0 anche sul Mac `inkwell serve --model` con il file `UD-IQ3_XXS` serve Qwen4 dal server, con le stesse API,
+la LoRA per richiesta e la cache su disco. Su un M5 Pro: prompt circa 400 token/s, scrittura circa 55-63 token/s.
+A 32K serve la KV `mix` (il default): con `f16` il modello e i buffer superano i 17,76 GiB che macOS dà alla GPU su
+24 GB. Misure: `docs/measurements/2026-12-28_qwen4-metal-*`.
+
+### Per misurare: `scripts/qwen4.py`
+
+`scripts/qwen4.py` lancia un processo per richiesta (`inkwell qwen4-gpu`), su CUDA e su Metal: serve per controlli e
+misure, non per lavorare. Dalla seconda volta il caricamento dura circa un secondo.
+
+```bash
+# dalla cartella di Inkwell; stampa un solo oggetto JSON su stdout
+python3 SKILL_DIR/scripts/qwen4.py --chat --effort off --prompt "Spiega in due righe cos'è un MoE" --n 200
+python3 SKILL_DIR/scripts/qwen4.py --prompt "The capital of France is" --n 16
+python3 SKILL_DIR/scripts/qwen4.py --ids 760,6511,314,9338,369 --check 5      # GPU contro il riferimento CPU
+python3 SKILL_DIR/scripts/qwen4.py --prompt-file testo.txt --nll-from 0 --n 1  # perplessità di un testo
+python3 SKILL_DIR/scripts/qwen4.py --prompt "..." --lora adapter_model.safetensors
+```
+
+| Campo JSON | Significato |
+|---|---|
+| `ok`, `error` | esito; con `ok: false` c'è anche `log` (coda del log del motore). Codice d'uscita 1 |
+| `text`, `ids` | la continuazione generata (testo e token) |
+| `prompt_tokens`, `prompt_s`, `gen_tok_s` | lunghezza del prompt, tempo di lettura, velocità di scrittura |
+| `check` | con `--check N`: `mean_kld`, `same_top1` su `positions`, `max_dlogit`. Un KLD medio sotto ~0,001 è normale; vicino a 1 è un errore del motore |
+| `nll` | con `--nll-from P`: NLL media e perplessità delle previsioni del testo stesso dalla posizione P |
+| `memory` | pesi mappati, buffer propri e memoria che Metal dà per allocata |
+
+- `--chat` applica il template di Qwen4 (solo testo). `--effort off` chiude subito `<think>`: risposta senza ragionamento.
+  Con `low`/`high` il modello ragiona prima e servono più token (`--n`).
+- Il contesto di default è il prompt più `--n` più 16, almeno 4096 (`INKWELL_CTX` per alzarlo). Oltre 2052 token
+  l'attenzione QSA sceglie i blocchi; `--dense` li prende tutti (per misurare).
+- La LoRA si applica alle uscite dell'attenzione (`self_attn.o_proj`, `linear_attn.out_proj`, 4096→2048), come in Inkling.
+- Per i comandi diretti (`inkwell qwen4-gpu`, `qwen4-ref`) e i numeri misurati: `docs/measurements/2026-12-27_qwen4-metal/`
+  e, per CUDA, `docs/measurements/2026-12-28_qwen4-*`.
+
+## Mistral 5 Nano (sperimentale, solo PC con CUDA)
+
+`inkwell serve --model` con `NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf` (GGUF `nemochonk`, 53,4 GB, in
+`models/mistral5-nano/`) serve Mistral 5 Nano con le stesse API. Il modello è `mistral5-nano`, oppure
+`mistral5-nano-uncensored` con `--lora models/lora-uncensored-nano/adapter_model.safetensors`.
+
+- **Velocità sulla 5060 Ti.** Scrittura circa 15 token/s, lettura del prompt circa 60 token/s: quasi tutti gli
+  esperti stanno in RAM e vengono copiati quando servono. Va bene per compiti brevi, non per prompt lunghi.
+- **Ragionamento.** Il modello ragiona a lungo: con `effort` basso o medio dai almeno 4096 token di `max_tokens`,
+  altrimenti il ragionamento consuma tutto e la risposta torna vuota. Il ragionamento torna in `reasoning_content`.
+- **Cache, KV, LoRA, strumenti**: come per Qwen4 (file `.n5snap` su disco, KV `mix` di default). Misure:
+  `docs/measurements/2026-12-28_nano-*` e `docs/measurements/2026-12-29_nano-*`.
 
 ## Altre fonti
 

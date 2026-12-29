@@ -1,0 +1,10 @@
+LoRA models/lora-uncensored-qwen4/adapter_model.safetensors: rank 2, layers 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33, id 06d3def6a8db4cb0
+qwen4 metal: Apple M5 Pro kernels compiled in 96.73ms
+qwen4 metal: 16.03 GiB of weights mapped without a copy, 1.00 GiB of own buffers (context 32768), 17.76 GiB recommended for the GPU
+qwen4 ready in 0.4s (context 32768)
+disk cache: <scratch>/kvcache2 (3 usable snapshots)
+inkwell (qwen4) listening on http://127.0.0.1:8091  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+disk cache: 416 tokens restored in 0.03s
+qwen4: 432 prompt tokens (416 reused) in 0.93s, 80 generated in 1.52s (52.7 tok/s), length
+qwen4: 33 prompt tokens (0 reused) in 0.28s, 43 generated in 0.79s (54.3 tok/s), stop
+qwen4: 435 prompt tokens (416 reused) in 0.21s, 80 generated in 1.50s (53.3 tok/s), length

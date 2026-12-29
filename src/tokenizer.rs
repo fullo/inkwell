@@ -7,6 +7,22 @@ use std::collections::HashMap;
 
 const PRE_REGEX: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+(?i:'s|'t|'re|'ve|'m|'ll|'d)?|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*(?i:'s|'t|'re|'ve|'m|'ll|'d)?|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
+/// Pre-tokenizer of tokenizer.ggml.pre "qwen35" and "qwen4" (llama.cpp LLAMA_VOCAB_PRE_TYPE_QWEN35).
+const QWEN35_REGEX: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+/// Pre-tokenizer of tokenizer.ggml.pre "tekken-num3" (Mistral 5, llama.cpp LLAMA_VOCAB_PRE_TYPE_TEKKEN_NUM3):
+/// Inkling's words without the contractions, numbers in right-aligned groups of 3 digits.
+const TEKKEN_NUM3_REGEX: &str = r"[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]*[\p{Ll}\p{Lm}\p{Lo}\p{M}]+|[^\r\n\p{L}\p{N}]?[\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}]+[\p{Ll}\p{Lm}\p{Lo}\p{M}]*|\p{N}{1,3}(?=(?:\p{N}{3})*(?!\p{N}))|\p{N}{1,2}| ?[^\s\p{L}\p{N}]+[\r\n/]*|\s*[\r\n]+|\s+(?!\S)|\s+";
+
+/// The pre-tokenizer regex for a GGUF's tokenizer.ggml.pre; Inkling's when absent or unknown.
+fn pre_regex(g: &Gguf) -> &'static str {
+    match g.kv.get("tokenizer.ggml.pre").and_then(|v| v.as_str()) {
+        Some("qwen35" | "qwen4") => QWEN35_REGEX,
+        Some("tekken-num3") => TEKKEN_NUM3_REGEX,
+        _ => PRE_REGEX,
+    }
+}
+
 pub struct Tokenizer {
     tokens: Vec<String>,
     ids: HashMap<String, u32>,
@@ -92,7 +108,7 @@ impl Tokenizer {
             is_special,
             byte_enc,
             byte_dec,
-            re: fancy_regex::Regex::new(PRE_REGEX).context("pre-tokenizer regex")?,
+            re: fancy_regex::Regex::new(pre_regex(g)).context("pre-tokenizer regex")?,
             eos,
         })
     }
@@ -231,4 +247,140 @@ pub fn chat_prompt(history: &[(String, String)], effort: f32) -> String {
         s += &effort_msg;
     }
     s
+}
+
+/// Chat prompt of Qwen4's template (GGUF tokenizer.chat_template, text only, no tools), ending with
+/// the generation prompt. `effort`: "xhigh", "high", "low" or "off" (the template's reasoning_effort).
+/// Past assistant turns carry no reasoning here, so they render as `<think></think>` + trimmed text.
+pub fn qwen4_chat_prompt(history: &[(String, String)], effort: &str) -> String {
+    let mut s = format!("<|im_start|>system\nReasoning effort is set to {effort}.<|im_end|>\n");
+    for (role, content) in history {
+        match role.as_str() {
+            "assistant" => {
+                s += "<|im_start|>assistant\n<think></think>";
+                s += content.trim();
+                s += "<|im_end|>\n";
+            }
+            "tool" => {
+                s += "<|im_start|>tool\n";
+                s += content;
+                s += "\n<|im_end|>\n";
+            }
+            r => {
+                let r = if r == "system" || r == "developer" { "system" } else { "user" };
+                s += &format!("<|im_start|>{r}\n{content}<|im_end|>\n");
+            }
+        }
+    }
+    s += "<|im_start|>assistant\n<think>";
+    if effort == "off" {
+        s += "</think>";
+    }
+    s
+}
+
+/// Chat prompt of Mistral 5 Nano's template (GGUF tokenizer.chat_template, text only, no tools), ready for the
+/// model's turn: the BOS, the system prompts where they stand, `[MODEL_SETTINGS]` before the first user turn,
+/// `[INST]...[/INST]` around user turns, assistant turns followed by the EOS. Consecutive messages of one role
+/// share one `[INST]` and are joined by a blank line. `effort`: "low", "high" or "max" (reasoning_effort).
+pub fn mistral5_chat_prompt(history: &[(String, String)], effort: &str) -> String {
+    let mut s = String::from("<s>");
+    let mut first_user = true;
+    let mut text = false;
+    for (i, (role, content)) in history.iter().enumerate() {
+        let role = match role.as_str() {
+            "system" | "developer" => "system",
+            "assistant" => "assistant",
+            _ => "user",
+        };
+        let prev = if i > 0 { Some(history[i - 1].0.as_str()) } else { None };
+        let same = |r: Option<&str>| r.map(|r| match r { "system" | "developer" => "system", "assistant" => "assistant", _ => "user" }) == Some(role);
+        let first = !same(prev);
+        let last = !same(history.get(i + 1).map(|m| m.0.as_str()));
+        if first || role == "system" {
+            text = false;
+        }
+        let mut body = String::new();
+        if !content.is_empty() {
+            if text {
+                body += "\n\n";
+            }
+            body += content;
+            text = true;
+        }
+        match role {
+            "system" => s += &format!("[SYSTEM_PROMPT]{body}[/SYSTEM_PROMPT]"),
+            "user" => {
+                if first_user {
+                    first_user = false;
+                    s += &format!("[MODEL_SETTINGS]{{\"reasoning_effort\": \"{effort}\"}}[/MODEL_SETTINGS]");
+                }
+                if first {
+                    s += "[INST]";
+                }
+                s += &body;
+                if last {
+                    s += "[/INST]";
+                }
+            }
+            _ => {
+                s += &body;
+                if last {
+                    s += "</s>";
+                }
+            }
+        }
+    }
+    s
+}
+
+#[cfg(test)]
+mod mistral5_template_tests {
+    use super::mistral5_chat_prompt;
+
+    fn h(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    // expected strings rendered from the GGUF's Jinja template with jinja2 (bos_token "<s>", eos_token "</s>")
+    #[test]
+    fn matches_the_jinja_template() {
+        let msgs = h(&[
+            ("system", "Sei un assistente."),
+            ("user", "Ciao, come va?"),
+            ("assistant", "Bene, grazie!"),
+            ("user", "Riassumi."),
+            ("user", "In breve."),
+        ]);
+        assert_eq!(mistral5_chat_prompt(&msgs, "high"), include_str!("testdata/mistral5_chat_1.txt"));
+        assert_eq!(mistral5_chat_prompt(&msgs[1..2], "low"), include_str!("testdata/mistral5_chat_2.txt"));
+    }
+}
+
+#[cfg(test)]
+mod qwen4_template_tests {
+    use super::qwen4_chat_prompt;
+
+    fn h(v: &[(&str, &str)]) -> Vec<(String, String)> {
+        v.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect()
+    }
+
+    // expected strings rendered from the GGUF's Jinja template with jinja2 (add_generation_prompt=True)
+    #[test]
+    fn matches_the_jinja_template() {
+        let msgs = h(&[
+            ("system", "Sei un assistente."),
+            ("user", "Ciao, come va?"),
+            ("assistant", "  Bene, grazie!  "),
+            ("user", "Riassumi."),
+        ]);
+        assert_eq!(
+            qwen4_chat_prompt(&msgs, "off"),
+            "<|im_start|>system\nReasoning effort is set to off.<|im_end|>\n<|im_start|>system\nSei un assistente.<|im_end|>\n<|im_start|>user\nCiao, come va?<|im_end|>\n<|im_start|>assistant\n<think></think>Bene, grazie!<|im_end|>\n<|im_start|>user\nRiassumi.<|im_end|>\n<|im_start|>assistant\n<think></think>"
+        );
+        assert_eq!(
+            qwen4_chat_prompt(&msgs[1..2], "high"),
+            "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>user\nCiao, come va?<|im_end|>\n<|im_start|>assistant\n<think>"
+        );
+    }
 }

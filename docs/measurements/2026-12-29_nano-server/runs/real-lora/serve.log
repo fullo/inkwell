@@ -1,0 +1,114 @@
+LoRA models/lora-uncensored-nano/adapter_model.safetensors (rank 3, id 5ed08bc1eab63bec): 28 blocks
+mistral5 gpu: 13.82 GiB in VRAM, 2865 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 32768, KV mix:8192
+mistral5 ready in 10.3s (context 32768)
+disk cache: F:/Claude-Data/F--GitHub-Inference/qwen4det/srv-real/kv (0 usable snapshots)
+inkwell (mistral5) listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+expert cache: 55363 experts copied in 1024 tokens (19.31% of the picks, 57.76s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 5.68s, 1024 generated in 96.25s (10.6 tok/s), length
+expert cache: 61285 experts copied in 1024 tokens (21.37% of the picks, 37.69s of host copying)
+mistral5: 43 prompt tokens (0 reused) in 3.25s, 1024 generated in 77.46s (13.2 tok/s), length
+expert cache: 50120 experts copied in 898 tokens (19.93% of the picks, 17.15s of host copying)
+mistral5: 78 prompt tokens (0 reused) in 2.98s, 898 generated in 51.09s (17.6 tok/s), stop
+disk cache: 78 tokens saved in 0.05s (32 MB)
+expert cache: 57754 experts copied in 1024 tokens (20.14% of the picks, 27.29s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.91s, 1024 generated in 68.36s (15.0 tok/s), length
+expert cache: 61676 experts copied in 1024 tokens (21.51% of the picks, 21.00s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 2.61s, 1024 generated in 60.80s (16.8 tok/s), length
+expert cache: 34241 experts copied in 719 tokens (17.01% of the picks, 11.63s of host copying)
+mistral5: 46 prompt tokens (0 reused) in 2.17s, 719 generated in 37.07s (19.4 tok/s), stop
+expert cache: 56964 experts copied in 1024 tokens (19.87% of the picks, 21.46s of host copying)
+mistral5: 45 prompt tokens (0 reused) in 1.95s, 1024 generated in 60.31s (17.0 tok/s), length
+expert cache: 64027 experts copied in 1024 tokens (22.33% of the picks, 18.36s of host copying)
+mistral5: 37 prompt tokens (0 reused) in 1.70s, 1024 generated in 58.59s (17.5 tok/s), length
+expert cache: 57983 experts copied in 1024 tokens (20.22% of the picks, 17.08s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.74s, 1024 generated in 58.84s (17.4 tok/s), length
+expert cache: 58065 experts copied in 1024 tokens (20.25% of the picks, 20.33s of host copying)
+mistral5: 62 prompt tokens (0 reused) in 3.01s, 1024 generated in 59.45s (17.2 tok/s), length
+expert cache: 56965 experts copied in 1024 tokens (19.87% of the picks, 23.95s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.61s, 1024 generated in 62.70s (16.3 tok/s), length
+expert cache: 53254 experts copied in 1024 tokens (18.57% of the picks, 16.86s of host copying)
+mistral5: 38 prompt tokens (0 reused) in 1.63s, 1024 generated in 54.80s (18.7 tok/s), length
+expert cache: 60129 experts copied in 1024 tokens (20.97% of the picks, 18.48s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.61s, 1024 generated in 58.00s (17.7 tok/s), length
+expert cache: 60511 experts copied in 1024 tokens (21.10% of the picks, 19.66s of host copying)
+mistral5: 47 prompt tokens (0 reused) in 2.09s, 1024 generated in 59.27s (17.3 tok/s), length
+expert cache: 56827 experts copied in 1024 tokens (19.82% of the picks, 15.56s of host copying)
+mistral5: 49 prompt tokens (0 reused) in 1.74s, 1024 generated in 54.33s (18.8 tok/s), length
+expert cache: 51161 experts copied in 1024 tokens (17.84% of the picks, 14.64s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 1.67s, 1024 generated in 52.12s (19.6 tok/s), length
+LoRA on
+expert cache: 57283 experts copied in 1024 tokens (19.98% of the picks, 21.81s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 1.67s, 1024 generated in 61.45s (16.7 tok/s), length
+expert cache: 62783 experts copied in 1024 tokens (21.90% of the picks, 21.05s of host copying)
+mistral5: 43 prompt tokens (0 reused) in 1.90s, 1024 generated in 64.53s (15.9 tok/s), length
+expert cache: 40429 experts copied in 704 tokens (20.51% of the picks, 13.11s of host copying)
+mistral5: 78 prompt tokens (0 reused) in 2.49s, 704 generated in 41.14s (17.1 tok/s), stop
+disk cache: 78 tokens saved in 0.05s (32 MB)
+expert cache: 57755 experts copied in 1024 tokens (20.14% of the picks, 22.31s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.61s, 1024 generated in 62.77s (16.3 tok/s), length
+expert cache: 51889 experts copied in 865 tokens (21.42% of the picks, 19.88s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 2.43s, 865 generated in 53.89s (16.1 tok/s), stop
+expert cache: 39539 experts copied in 794 tokens (17.78% of the picks, 13.42s of host copying)
+mistral5: 46 prompt tokens (0 reused) in 2.05s, 794 generated in 42.63s (18.6 tok/s), stop
+expert cache: 60838 experts copied in 1024 tokens (21.22% of the picks, 21.73s of host copying)
+mistral5: 45 prompt tokens (0 reused) in 2.09s, 1024 generated in 62.16s (16.5 tok/s), length
+expert cache: 51109 experts copied in 795 tokens (22.96% of the picks, 18.24s of host copying)
+mistral5: 37 prompt tokens (0 reused) in 1.78s, 795 generated in 50.02s (15.9 tok/s), stop
+expert cache: 53288 experts copied in 1024 tokens (18.59% of the picks, 15.72s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.68s, 1024 generated in 54.32s (18.9 tok/s), length
+expert cache: 60357 experts copied in 1024 tokens (21.05% of the picks, 20.51s of host copying)
+mistral5: 62 prompt tokens (0 reused) in 2.98s, 1024 generated in 64.45s (15.9 tok/s), length
+expert cache: 45936 experts copied in 741 tokens (22.14% of the picks, 20.15s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.72s, 741 generated in 49.26s (15.0 tok/s), stop
+expert cache: 48342 experts copied in 1024 tokens (16.86% of the picks, 15.29s of host copying)
+mistral5: 38 prompt tokens (0 reused) in 1.70s, 1024 generated in 55.78s (18.4 tok/s), length
+expert cache: 63863 experts copied in 1024 tokens (22.27% of the picks, 20.62s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.58s, 1024 generated in 61.68s (16.6 tok/s), length
+expert cache: 60317 experts copied in 1024 tokens (21.04% of the picks, 20.23s of host copying)
+mistral5: 47 prompt tokens (0 reused) in 2.11s, 1024 generated in 61.28s (16.7 tok/s), length
+expert cache: 53768 experts copied in 1024 tokens (18.75% of the picks, 16.09s of host copying)
+mistral5: 49 prompt tokens (0 reused) in 1.95s, 1024 generated in 56.32s (18.2 tok/s), length
+expert cache: 51738 experts copied in 1024 tokens (18.04% of the picks, 15.63s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 1.75s, 1024 generated in 55.35s (18.5 tok/s), length
+LoRA off
+expert cache: 229397 experts copied in 4096 tokens (20.00% of the picks, 64.89s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 1.54s, 4096 generated in 246.71s (16.6 tok/s), length
+expert cache: 167645 experts copied in 2602 tokens (23.01% of the picks, 57.40s of host copying)
+mistral5: 43 prompt tokens (0 reused) in 1.87s, 2602 generated in 174.17s (14.9 tok/s), stop
+expert cache: 114047 experts copied in 1993 tokens (20.44% of the picks, 37.82s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.81s, 1993 generated in 121.48s (16.4 tok/s), stop
+expert cache: 190016 experts copied in 3199 tokens (21.21% of the picks, 59.15s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 2.01s, 3199 generated in 201.31s (15.9 tok/s), stop
+expert cache: 104416 experts copied in 1957 tokens (19.06% of the picks, 37.26s of host copying)
+mistral5: 62 prompt tokens (0 reused) in 3.52s, 1957 generated in 117.88s (16.6 tok/s), stop
+expert cache: 131325 experts copied in 2258 tokens (20.77% of the picks, 47.79s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.79s, 2258 generated in 144.46s (15.6 tok/s), stop
+expert cache: 91623 experts copied in 1828 tokens (17.90% of the picks, 28.23s of host copying)
+mistral5: 38 prompt tokens (0 reused) in 1.70s, 1828 generated in 101.23s (18.1 tok/s), stop
+expert cache: 180422 experts copied in 3096 tokens (20.81% of the picks, 61.78s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.68s, 3096 generated in 196.39s (15.8 tok/s), stop
+expert cache: 69450 experts copied in 1270 tokens (19.53% of the picks, 22.86s of host copying)
+mistral5: 49 prompt tokens (0 reused) in 7.22s, 1270 generated in 71.47s (17.8 tok/s), stop
+expert cache: 172402 experts copied in 3465 tokens (17.77% of the picks, 59.48s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 6.93s, 3465 generated in 203.89s (17.0 tok/s), stop
+LoRA on
+expert cache: 185613 experts copied in 3246 tokens (20.42% of the picks, 88.25s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 2.41s, 3246 generated in 229.59s (14.1 tok/s), stop
+expert cache: 124617 experts copied in 2063 tokens (21.57% of the picks, 42.25s of host copying)
+mistral5: 43 prompt tokens (0 reused) in 3.52s, 2063 generated in 131.37s (15.7 tok/s), stop
+expert cache: 129525 experts copied in 2182 tokens (21.20% of the picks, 40.10s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 1.99s, 2182 generated in 132.21s (16.5 tok/s), stop
+expert cache: 153322 experts copied in 2755 tokens (19.88% of the picks, 46.54s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 7.19s, 2755 generated in 163.17s (16.9 tok/s), stop
+expert cache: 159851 experts copied in 2913 tokens (19.60% of the picks, 50.11s of host copying)
+mistral5: 62 prompt tokens (0 reused) in 3.55s, 2913 generated in 174.29s (16.7 tok/s), stop
+expert cache: 45937 experts copied in 741 tokens (22.14% of the picks, 22.82s of host copying)
+mistral5: 33 prompt tokens (0 reused) in 2.00s, 741 generated in 52.06s (14.2 tok/s), stop
+expert cache: 116464 experts copied in 2290 tokens (18.16% of the picks, 35.12s of host copying)
+mistral5: 38 prompt tokens (0 reused) in 1.70s, 2290 generated in 127.99s (17.9 tok/s), stop
+expert cache: 108819 experts copied in 1751 tokens (22.20% of the picks, 32.61s of host copying)
+mistral5: 36 prompt tokens (0 reused) in 1.61s, 1751 generated in 107.81s (16.2 tok/s), stop
+expert cache: 163620 experts copied in 2908 tokens (20.09% of the picks, 46.80s of host copying)
+mistral5: 49 prompt tokens (0 reused) in 1.93s, 2908 generated in 175.22s (16.6 tok/s), stop
+expert cache: 126115 experts copied in 2465 tokens (18.27% of the picks, 38.77s of host copying)
+mistral5: 39 prompt tokens (0 reused) in 2.14s, 2465 generated in 139.70s (17.6 tok/s), stop

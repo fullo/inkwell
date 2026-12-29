@@ -43,7 +43,7 @@ pub fn load(n_phys: usize, n_expert: usize) -> Option<Profile> {
     }
 }
 
-fn parse(text: &str, n_phys: usize, n_expert: usize) -> Result<Option<Vec<Vec<f64>>>> {
+pub(crate) fn parse(text: &str, n_phys: usize, n_expert: usize) -> Result<Option<Vec<Vec<f64>>>> {
     let v: serde_json::Value = serde_json::from_str(text).context("not JSON")?;
     let rows = v.get("decode").and_then(|d| d.as_array()).context("no \"decode\" array")?;
     if rows.is_empty() {

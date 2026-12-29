@@ -65,7 +65,7 @@ __device__ float block_sum(float v, float* red) {
 // ---------------------------------------------------------------------------------------------
 enum { T_F32 = 0, T_F16 = 1, T_BF16 = 2, T_Q8_0 = 3, T_Q4_K = 4, T_Q5_K = 5, T_Q6_K = 6,
        T_IQ2_XXS = 7, T_IQ2_XS = 8, T_IQ2_S = 9, T_IQ3_XXS = 10, T_IQ4_NL = 11, T_NVFP4 = 12,
-       T_Q2_0 = 13, T_IQ1_S = 14, T_IQ4_XS = 15 };
+       T_Q2_0 = 13, T_IQ1_S = 14, T_IQ4_XS = 15, T_IQ3_S = 16 };
 
 __device__ __forceinline__ void scale_min_k4(int j, const u8* q, int* d, int* m) {
     if (j < 4) { *d = q[j] & 63; *m = q[j + 4] & 63; }
@@ -168,6 +168,24 @@ __device__ __forceinline__ void deq8(const u8* __restrict__ row, int g, float* v
             v[j] = db * (float)((g1 >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
             v[j + 4] = db * (float)((g2 >> (8 * j)) & 0xff) * ((signs >> (j + 4)) & 1 ? -1.f : 1.f);
         }
+    } else if (T == T_IQ3_S) {
+        // 256 values in 110 bytes: f16 d, 64 low index bytes, 8 bytes of index high bits, 32 sign bytes, 4 bytes of
+        // 4-bit scales (llama.cpp dequantize_row_iq3_s, quant.rs); not an Inkling type: only the Qwen4 path reads it
+        const u8* b = row + (g >> 5) * 110;
+        int ib = (g & 31) >> 2, l = g & 3;
+        float d = h2f(ld16(b));
+        int sc = (b[106 + (ib >> 1)] >> (4 * (ib & 1))) & 0xf;
+        float db = d * (float)(1 + 2 * sc);
+        int h = b[66 + ib];
+        const u32* G3 = G32 ? G32 : IQ3S_GRID;
+        u32 g1 = G3[b[2 + 8 * ib + 2 * l] | ((h << (8 - 2 * l)) & 256)];
+        u32 g2 = G3[b[2 + 8 * ib + 2 * l + 1] | ((h << (7 - 2 * l)) & 256)];
+        u8 signs = b[74 + 4 * ib + l];
+        #pragma unroll
+        for (int j = 0; j < 4; ++j) {
+            v[j] = db * (float)((g1 >> (8 * j)) & 0xff) * ((signs >> j) & 1 ? -1.f : 1.f);
+            v[j + 4] = db * (float)((g2 >> (8 * j)) & 0xff) * ((signs >> (j + 4)) & 1 ? -1.f : 1.f);
+        }
     } else if (T == T_IQ4_NL) {
         const u8* b = row + (g >> 2) * 18;
         int e0 = (g & 3) * 8;
@@ -226,7 +244,7 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
                           int rows, int cols, int rpc) {
     extern __shared__ float xs[];
     __shared__ u64 s64[(T == T_IQ2_S) ? 1024 : (T == T_IQ2_XS) ? 512 : (T == T_IQ2_XXS) ? 256 : 1];
-    __shared__ u32 s32[(T == T_IQ3_XXS) ? 256 : 1];
+    __shared__ u32 s32[(T == T_IQ3_XXS) ? 256 : (T == T_IQ3_S) ? 512 : 1];
     __shared__ u8 ssg[(T >= T_IQ2_XXS && T <= T_IQ3_XXS) ? 128 : 1];
     int slot = blockIdx.y;
     int mat = ids ? ids[slot] : 0;
@@ -236,6 +254,7 @@ __device__ void gemv_impl(const u8* __restrict__ W, long long mat_stride, int ro
     if constexpr (T == T_IQ2_XS) for (int i = threadIdx.x; i < 512; i += blockDim.x) s64[i] = IQ2XS_GRID[i];
     if constexpr (T == T_IQ2_XXS) for (int i = threadIdx.x; i < 256; i += blockDim.x) s64[i] = IQ2XXS_GRID[i];
     if constexpr (T == T_IQ3_XXS) for (int i = threadIdx.x; i < 256; i += blockDim.x) s32[i] = IQ3XXS_GRID[i];
+    if constexpr (T == T_IQ3_S) for (int i = threadIdx.x; i < 512; i += blockDim.x) s32[i] = IQ3S_GRID[i];
     if constexpr (T >= T_IQ2_XXS && T <= T_IQ3_XXS) for (int i = threadIdx.x; i < 128; i += blockDim.x) ssg[i] = KSIGNS_IQ2XS[i];
     __syncthreads();
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
@@ -278,6 +297,7 @@ GEMV_KERNEL(gemv_nvfp4, T_NVFP4)
 GEMV_KERNEL(gemv_q2_0, T_Q2_0)
 GEMV_KERNEL(gemv_iq1_s, T_IQ1_S)
 GEMV_KERNEL(gemv_iq4_xs, T_IQ4_XS)
+GEMV_KERNEL(gemv_iq3_s, T_IQ3_S)
 
 // token embedding (Q4_K row of the current token) + RMS norm with weight
 __device__ __forceinline__ void deq8_any(int type, const u8* row, int g, float* v) {

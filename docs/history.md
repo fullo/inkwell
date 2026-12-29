@@ -20,7 +20,8 @@ questions, and the answers are hidden in blocks you can open.
 - how to check that a faster engine did not get worse;
 - what 0.8 checks before it trusts a file or a request, and how it keeps several projects of one person apart;
 - what another engine for the same card, Strata, does faster and slower, and what Inkwell could learn from it;
-- how 0.9.0 tells whoever drives it why it stopped, and how a fixed task shows regressions.
+- how 0.9.0 tells whoever drives it why it stopped, and how a fixed task shows regressions;
+- how 0.10.0 adds two models (Qwen4 and Mistral 5 Nano) and checks them the same way.
 
 **What you need to know first:** what a neural network layer is (weights multiplied by numbers), that a graphics
 card (GPU) has its own memory (VRAM), and how to run a command in a terminal. Terms are explained the first time
@@ -49,6 +50,8 @@ they appear and collected in the [glossary](#glossary).
    apart, and the matrix units of the M5.
 11. [0.9.0](#090-talking-to-whoever-drives-inkwell): what Inkwell tells Claude and pi when it stops, and the fixed
    code-generation test.
+12. [0.10.0](#0100-two-new-models-the-same-method): Qwen4 and Mistral 5 Nano, a CPU reference first, the same
+   answer every time, a model larger than the card.
 
 All numbers, except those of chapter 10 and of the Mac part of chapter 13 (measured on a Mac, as they say), come from measurements on one machine:
 AMD Ryzen 5 3600, 48 GB RAM, NVIDIA RTX 5060 Ti 16 GB, Windows 11, with the model file UD-IQ3_XXS unless stated
@@ -85,6 +88,7 @@ timeline
     v0.8.2 (2026-12-21) : smaller checkpoints and repeatable prompt reading (ideas of basalt)
     v0.9.0 (2026-12-22) : the context of a loop in every response, the Claude Code skill as a plugin
                         : a fixed code-generation test; engine unchanged
+    v0.10.0 (2026-12-29) : Qwen4-35B-A3B (CUDA and Metal) and Mistral 5 Nano (CUDA), with LoRA and disk cache
 ```
 
 ![Inkwell's speed by version, and llama.cpp](history_speed.png)
@@ -1766,6 +1770,50 @@ it makes them up as confidently as it writes the right ones, and the writer copi
 it can lead. And whoever leads, the work is as good as the tests that check it.
 
 The limit: it is a single run of each kind. It says what can happen, not how often it does.
+
+## 0.10.0: two new models, the same method
+
+Up to 0.9.0 Inkwell ran one model. 0.10.0 adds two more, for tests and course work next to Inkling:
+**Qwen4-35B-A3B** and **Mistral 5 Nano**. Both are mixtures of experts, like Inkling, but built differently: most of
+their layers use a *linear* attention (DeltaNet in Qwen4, DeltaProduct in the Nano), which keeps a state of fixed size
+instead of a row for every past token, and the few full-attention layers read only the blocks of the past that a small
+indexer picks. Inkwell recognizes the model from the GGUF file (`general.architecture`) and starts the right engine;
+the HTTP side, the clients and the disk cache are those of Inkling.
+
+**1. First a slow, simple reference.** Before writing a single GPU kernel we wrote each model in plain Rust on the CPU,
+step by step from llama.cpp's code, and checked it against llama.cpp. It is like translating a book: first a literal
+translation checked word by word against the original, then a fluent one checked against the literal one. For Qwen4
+the two perplexities on a 387-token text are the same, 4.066 and 4.066
+([data](measurements/2026-12-27_qwen4-oracle/README.md)). Then each GPU engine is checked against that reference,
+position by position: mean KLD 0.000079 for Qwen4 on CUDA ([data](measurements/2026-12-28_qwen4-cuda/README.md)).
+For scale: on the 387-token text, llama.cpp reading in one block or token by token differs from itself by 0.037,
+because in this model a choice of expert that is almost a tie flips easily; the GPU against its reference, on the same
+text, differs by 0.0018, twenty times less ([data](measurements/2026-12-28_qwen4-prefill/README.md)).
+
+**2. The same answer every time.** One run in four gave a slightly different check (0.000354 instead of 0.000079).
+The cause was a kernel that added the partial sums of many warps with `atomicAdd`, in the order in which the warps
+arrived. With decimal numbers the order matters in the last digit: (a + b) + c is not always a + (b + c) once every
+step is rounded. That last digit was enough, now and then, to change which expert the router picked. The fix adds the
+partial sums in a fixed order; now ten runs give the same bytes
+([data](measurements/2026-12-28_qwen4-determinism/README.md)). A check that only passes "most of the time" hides
+bugs, so this matters even when the average quality does not change.
+
+**3. A model larger than the card.** The Nano has 95 billion parameters: the file is 53.4 GB, the card has 16. Only
+about 2,900 of its 14,336 experts fit in VRAM; the others stay in the file, which the system keeps in RAM, and are
+copied to the card when the router picks them. It is like a desk with room for a few books, next to a big shelf:
+the books you use often stay on the desk, the others are fetched when needed, and the one left untouched the longest
+goes back to the shelf (an LRU cache). Writing reaches 15.9 tokens/s, and about half of the time of a token is these
+copies ([data](measurements/2026-12-28_nano-gpu/README.md)). For the same reason the 8-bit KV does not make the Nano
+faster: it saves room, not time ([data](measurements/2026-12-29_nano-kv/README.md)).
+
+**4. The LoRA "uncensored" for each model.** As for Inkling, a small adapter is loaded once and switched on per
+request by the model name. With the Nano we learned one more thing: the model reasons for a long time, and with a
+budget of 1,024 tokens many answers came back empty, because the reasoning used up everything. With 4,096 tokens
+every answer came back, and the partial refusals on 16 cybersecurity prompts went from 4 to 0
+([data](measurements/2026-12-29_nano-server/lora.md)).
+
+**Question to think about.** The Nano copies about 47 experts per token from RAM. If you had 8 GB more of VRAM, would
+the speed double? What would you measure before buying the card?
 
 ## Try it yourself
 

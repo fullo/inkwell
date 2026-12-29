@@ -1,0 +1,11 @@
+qwen4 gpu: 13.63 GiB in VRAM, 5.94 GiB of experts in RAM (3740 of 10240 experts; 6500 slots in VRAM, profile built-in, cache on)
+qwen4 ready in 11.3s (context 32768)
+inkwell (qwen4) listening on http://127.0.0.1:8091  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+expert cache: 1628 experts brought from RAM in 300 tokens (1.70% of the picks)
+qwen4: 36 prompt tokens (0 reused) in 0.63s, 300 generated in 5.61s (53.4 tok/s), length
+expert cache: 612 experts brought from RAM in 300 tokens (0.64% of the picks)
+qwen4: 36 prompt tokens (0 reused) in 0.40s, 300 generated in 7.17s (41.8 tok/s), length
+expert cache: 0 experts brought from RAM in 300 tokens (0.00% of the picks)
+qwen4: 36 prompt tokens (0 reused) in 0.39s, 300 generated in 4.21s (71.3 tok/s), length
+expert cache: 0 experts brought from RAM in 300 tokens (0.00% of the picks)
+qwen4: 36 prompt tokens (0 reused) in 0.39s, 300 generated in 6.39s (46.9 tok/s), length

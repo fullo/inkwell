@@ -18,6 +18,21 @@ use std::sync::{Arc, Mutex};
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 const MODEL_NAME: &str = "inkling-2-mini";
+
+#[path = "server_qwen4.rs"]
+mod q4;
+pub use q4::Q4Models;
+#[path = "server_mistral5.rs"]
+mod n5;
+pub use n5::N5Models;
+
+/// The model family the server runs: its chat template, its names and its worker.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Family {
+    Inkling,
+    Qwen4,
+    Nano,
+}
 const GUI_HTML: &str = include_str!("gui.html");
 const CONSOLE_HTML: &str = include_str!("console.html");
 
@@ -1605,6 +1620,11 @@ fn rfc3339_now() -> String {
 }
 
 struct Ctx {
+    family: Family,
+    /// a LoRA a model name with "uncensored" turns on
+    lora: bool,
+    /// bytes of the weight files (Ollama's size)
+    weights_bytes: usize,
     jobs: Mutex<Sender<Job>>,
     default_effort: f32,
     max_ctx: usize,
@@ -1622,6 +1642,31 @@ struct Ctx {
     access: crate::access::Access,
     /// the index of the named sessions of the disk cache, and --sessions-keep
     sessions: Option<(Arc<Mutex<crate::sessions::Index>>, usize)>,
+}
+
+impl Ctx {
+    /// The model name of the responses.
+    fn name(&self) -> &'static str {
+        match self.family {
+            Family::Inkling => MODEL_NAME,
+            Family::Qwen4 => q4::NAME,
+            Family::Nano => n5::NAME,
+        }
+    }
+
+    /// One model and its snapshots (Qwen4, the Nano) rather than Inkling's modes.
+    fn single(&self) -> bool {
+        self.family != Family::Inkling
+    }
+
+    /// The prompt of the family's chat template, with the checkpoints asked for.
+    fn render(&self, messages: &[Value], tools: Option<&Vec<Value>>, effort: f32) -> Result<(String, Vec<Mark>)> {
+        match self.family {
+            Family::Inkling => render_marked(messages, tools, effort),
+            Family::Qwen4 => q4::render(messages, tools, effort),
+            Family::Nano => n5::render(messages, tools, effort),
+        }
+    }
 }
 
 /// Guidance for agent harnesses, served with the profile.
@@ -1701,6 +1746,7 @@ fn random_seed() -> u64 {
 
 /// OpenAI /v1/chat/completions
 fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+    let model_name = ctx.name();
     let messages = body
         .get("messages")
         .and_then(Value::as_array)
@@ -1710,7 +1756,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
             .or(body.pointer("/reasoning/effort")),
         ctx.default_effort,
     );
-    let (prompt, marks) = render_marked(
+    let (prompt, marks) = ctx.render(
         messages,
         body.get("tools").and_then(Value::as_array),
         effort,
@@ -1783,7 +1829,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
             msg["tool_calls"] = json!(calls);
         }
         let v = json!({
-            "id": id, "object": "chat.completion", "created": created, "model": MODEL_NAME,
+            "id": id, "object": "chat.completion", "created": created, "model": model_name,
             "choices": [{"index": 0, "message": msg, "finish_reason": openai_reason(reason)}],
             "usage": {"prompt_tokens": prompt_tokens, "completion_tokens": gen_tokens, "total_tokens": prompt_tokens + gen_tokens,
                       "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info},
@@ -1805,7 +1851,7 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
     let (btx, brx) = channel::<Vec<u8>>();
     std::thread::spawn(move || {
         let chunk = |delta: Value, finish: Value| {
-            let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
+            let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model_name,
                            "choices": [{"index": 0, "delta": delta, "finish_reason": finish}]});
             format!("data: {}\n\n", v).into_bytes()
         };
@@ -1843,13 +1889,13 @@ fn openai_chat(ctx: &Ctx, body: &Value, session: Option<String>) -> Result<tiny_
                                        "prompt_tokens_details": {"cached_tokens": cached}, "inkwell_checkpoints": checkpoints, "inkwell_stop_reason": reason, "inkwell_queue_s": queue_s, "inkwell_loop": loop_info});
                     let timings = json!({"prompt_per_second": (prompt_tokens - cached) as f64 / prefill_s.max(1e-9), "predicted_per_second": gen_tokens as f64 / decode_s.max(1e-9),
                                          "prompt_n": prompt_tokens - cached, "predicted_n": gen_tokens});
-                    let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME,
+                    let v = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model_name,
                                    "choices": if include_usage { json!([]) } else { json!([]) }, "usage": usage, "timings": timings});
                     if include_usage {
                         b.extend(format!("data: {v}\n\n").into_bytes());
                     } else {
                         // timings only, as llama.cpp does
-                        let t = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": MODEL_NAME, "choices": [], "timings": timings});
+                        let t = json!({"id": id, "object": "chat.completion.chunk", "created": created, "model": model_name, "choices": [], "timings": timings});
                         b.extend(format!("data: {t}\n\n").into_bytes());
                     }
                     b.extend(b"data: [DONE]\n\n");
@@ -2040,7 +2086,7 @@ fn tool_use_id() -> String {
 fn anthropic_prompt(ctx: &Ctx, body: &Value) -> Result<(String, Vec<Mark>, bool)> {
     let (msgs, tools) = anthropic_to_openai(body)?;
     let (effort, show_thinking) = anthropic_effort(body, ctx.default_effort);
-    let (prompt, marks) = render_marked(&msgs, Some(&tools), effort)?;
+    let (prompt, marks) = ctx.render(&msgs, Some(&tools), effort)?;
     Ok((prompt, marks, show_thinking))
 }
 
@@ -2074,7 +2120,7 @@ fn anthropic_messages(ctx: &Ctx, body: &Value, session: Option<String>) -> Resul
         seed: random_seed(),
         stop: stop_list(body.get("stop_sequences")),
     };
-    let model = body.get("model").and_then(Value::as_str).unwrap_or(MODEL_NAME).to_string();
+    let model = body.get("model").and_then(Value::as_str).unwrap_or(ctx.name()).to_string();
     let id = format!("msg_{:024x}", random_seed());
     let stream = body.get("stream").and_then(Value::as_bool).unwrap_or(false);
     let (rx, cancel) = submit(ctx, p);
@@ -2214,6 +2260,7 @@ fn ollama(
     generate: bool,
     session: Option<String>,
 ) -> Result<tiny_http::Response<Box<dyn Read + Send>>> {
+    let model_name = ctx.name();
     let opts = body.get("options").cloned().unwrap_or(json!({}));
     let think = body.get("think");
     let effort = match think {
@@ -2235,14 +2282,14 @@ fn ollama(
                 msgs.push(json!({"role": "system", "content": sys}));
             }
             msgs.push(json!({"role": "user", "content": body.get("prompt").and_then(Value::as_str).unwrap_or("")}));
-            (render(&msgs, None, effort)?, Vec::new())
+            (ctx.render(&msgs, None, effort)?.0, Vec::new())
         }
     } else {
         let messages = body
             .get("messages")
             .and_then(Value::as_array)
             .ok_or_else(|| anyhow!("missing messages"))?;
-        render_marked(
+        ctx.render(
             messages,
             body.get("tools").and_then(Value::as_array),
             effort,
@@ -2279,7 +2326,7 @@ fn ollama(
     let (rx, cancel) = submit(ctx, p);
     let line = move |content: &str, thinking: &str, calls: &[Value], done: Option<&Ev>| -> Value {
         let mut v =
-            json!({"model": MODEL_NAME, "created_at": rfc3339_now(), "done": done.is_some()});
+            json!({"model": model_name, "created_at": rfc3339_now(), "done": done.is_some()});
         if generate {
             v["response"] = json!(content);
             if !thinking.is_empty() {
@@ -2392,8 +2439,31 @@ fn ollama(
     ))
 }
 
-fn model_info(g: &Gguf) -> Value {
+fn model_info(ctx: &Ctx, g: &Gguf) -> Value {
     let size = g.mmap.len();
+    if ctx.family == Family::Nano {
+        return json!({
+            "name": format!("{}:latest", n5::NAME), "model": format!("{}:latest", n5::NAME),
+            "modified_at": rfc3339_now(), "size": ctx.weights_bytes, "digest": "mistral5",
+            "details": {"format": "gguf", "family": "nemochonk", "families": ["nemochonk"], "parameter_size": "95B-A7B",
+                        "quantization_level": "MXFP4"}
+        });
+    }
+    if ctx.family == Family::Qwen4 {
+        // the quantization of the file in use (llama.cpp file types; Unsloth's dynamic quants: UD-)
+        let quant = match g.kv.get("general.file_type").and_then(|v| v.as_u64()) {
+            Some(23) => "UD-IQ3_XXS".to_string(),
+            Some(30) => "UD-IQ4_XS".to_string(),
+            Some(n) => format!("file type {n}"),
+            None => "unknown".to_string(),
+        };
+        return json!({
+            "name": format!("{}:latest", q4::NAME), "model": format!("{}:latest", q4::NAME),
+            "modified_at": rfc3339_now(), "size": ctx.weights_bytes, "digest": "qwen4",
+            "details": {"format": "gguf", "family": "qwen4exp", "families": ["qwen4exp"], "parameter_size": "35B-A3B",
+                        "quantization_level": quant}
+        });
+    }
     json!({
         "name": format!("{MODEL_NAME}:latest"), "model": format!("{MODEL_NAME}:latest"),
         "modified_at": rfc3339_now(), "size": size, "digest": "inkling",
@@ -2528,13 +2598,24 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
                 let mut v = ctx.status.lock().unwrap().clone();
                 v["version"] = json!(env!("CARGO_PKG_VERSION"));
                 v["measured"] = ctx.profile.clone();
-                v["hints"] = harness_hints();
+                v["hints"] = match ctx.family {
+                    Family::Qwen4 => q4::hints(),
+                    Family::Nano => n5::hints(),
+                    Family::Inkling => harness_hints(),
+                };
                 v["side_branches"] = json!(true);
                 v["checkpoints"] = json!({"request": "cache_control on a message, content block or tool", "max_per_request": MAX_MARKS,
-                                          "kept_in_memory": MAX_MEM_CKPTS, "reported_in": "usage.inkwell_checkpoints"});
-                v["models"] = json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise"),
-                                     "ultra_fast": format!("{MODEL_NAME}-ultra-fast")});
+                                          "kept_in_memory": match ctx.family { Family::Qwen4 => q4::MAX_SNAPS, Family::Nano => n5::MAX_SNAPS, Family::Inkling => MAX_MEM_CKPTS }, "reported_in": "usage.inkwell_checkpoints"});
+                v["models"] = if ctx.single() { json!({"auto": ctx.name()}) } else { json!({"auto": MODEL_NAME, "fast": format!("{MODEL_NAME}-fast"), "precise": format!("{MODEL_NAME}-precise"),
+                                     "ultra_fast": format!("{MODEL_NAME}-ultra-fast")}) };
                 boxed(json_response(200, &v))
+            }
+            (Get, "/v1/models") if ctx.single() => {
+                let mut data = vec![json!({"id": ctx.name(), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx})];
+                if ctx.lora {
+                    data.push(json!({"id": format!("{}-uncensored", ctx.name()), "object": "model", "created": now_secs(), "owned_by": "inkwell", "context_length": ctx.max_ctx}));
+                }
+                boxed(json_response(200, &json!({"object": "list", "data": data})))
             }
             (Get, "/v1/models") => {
                 let mut data = vec![
@@ -2552,21 +2633,35 @@ fn handle(ctx: &Ctx, g: &Gguf, mut req: tiny_http::Request, slot: Open) {
             (Post, "/v1/messages") => anthropic_messages(ctx, &parse()?, sess_hdr()?)?,
             (Post, "/v1/messages/count_tokens") => boxed(json_response(200, &anthropic_count(ctx, g, &parse()?)?)),
             (Get, "/api/version") => boxed(json_response(200, &json!({"version": "0.13.0"}))),
+            (Get, "/api/tags") if ctx.single() => {
+                let mut list = vec![model_info(ctx, g)];
+                if ctx.lora {
+                    let mut u = model_info(ctx, g);
+                    u["name"] = json!(format!("{}-uncensored:latest", ctx.name()));
+                    u["model"] = u["name"].clone();
+                    list.push(u);
+                }
+                boxed(json_response(200, &json!({"models": list})))
+            }
             (Get, "/api/tags") => {
-                let mut fast = model_info(g);
+                let mut fast = model_info(ctx, g);
                 fast["name"] = json!(format!("{MODEL_NAME}-fast:latest"));
                 fast["model"] = fast["name"].clone();
-                let mut precise = model_info(g);
+                let mut precise = model_info(ctx, g);
                 precise["name"] = json!(format!("{MODEL_NAME}-precise:latest"));
                 precise["model"] = precise["name"].clone();
                 precise["details"]["quantization_level"] = json!("UD-Q4_K_XL");
-                boxed(json_response(200, &json!({"models": [model_info(g), fast, precise]})))
+                boxed(json_response(200, &json!({"models": [model_info(ctx, g), fast, precise]})))
             }
-            (Get, "/api/ps") => boxed(json_response(200, &json!({"models": [model_info(g)]}))),
+            (Get, "/api/ps") => boxed(json_response(200, &json!({"models": [model_info(ctx, g)]}))),
             (Post, "/api/show") => {
-                let mut v = model_info(g);
+                let mut v = model_info(ctx, g);
                 v["capabilities"] = json!(["completion", "tools", "thinking"]);
-                v["model_info"] = json!({"general.architecture": "inkling2", "inkling2.context_length": ctx.max_ctx});
+                v["model_info"] = match ctx.family {
+                    Family::Inkling => json!({"general.architecture": "inkling2", "inkling2.context_length": ctx.max_ctx}),
+                    Family::Qwen4 => json!({"general.architecture": "qwen4exp", "qwen4exp.context_length": ctx.max_ctx}),
+                    Family::Nano => json!({"general.architecture": "nemochonk", "nemochonk.context_length": ctx.max_ctx}),
+                };
                 boxed(json_response(200, &v))
             }
             (Get, "/v1/inkwell/sessions") => {
@@ -2761,6 +2856,9 @@ pub fn serve(
     let _ = has_precise;
     let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
     let ctx = Arc::new(Ctx {
+        family: Family::Inkling,
+        lora: crate::lora::get().is_some(),
+        weights_bytes: g.mmap.len(),
         jobs: Mutex::new(jtx),
         default_effort: effort,
         max_ctx: ctx_len,
@@ -2778,6 +2876,112 @@ pub fn serve(
         (true, true) => ", API key required from other machines",
     };
     eprintln!("inkwell listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Ollama: /api{auth})");
+    accept_loop(&server, ctx, g);
+    Ok(())
+}
+
+/// `serve` for Qwen4: the same HTTP side, the Qwen4 worker (server_qwen4.rs).
+#[allow(clippy::too_many_arguments)]
+pub fn serve_q4(
+    models: Q4Models,
+    host: &str,
+    port: u16,
+    effort: f32,
+    profile_path: std::path::PathBuf,
+    max_tokens_default: usize,
+    loop_guard: Option<LoopConfig>,
+    access: crate::access::Access,
+) -> Result<()> {
+    let (jtx, jrx) = channel::<Job>();
+    let (rtx, rrx) = channel();
+    let g = models.files.meta();
+    let ctx_len = models.ctx;
+    let lora = models.lora.is_some();
+    let weights_bytes = models.files.bytes();
+    let status = Arc::new(Mutex::new(json!({
+        "policy": "qwen4",
+        "contexts": {"qwen4": ctx_len},
+        "kv": std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
+    })));
+    let status_w = status.clone();
+    let profile: Value = std::fs::read_to_string(&profile_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    std::thread::spawn(move || q4::worker(models, jrx, rtx, status_w));
+    rrx.recv()?.map_err(|e| anyhow!(e))?;
+    let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
+    let ctx = Arc::new(Ctx {
+        family: Family::Qwen4,
+        lora,
+        weights_bytes,
+        jobs: Mutex::new(jtx),
+        default_effort: effort,
+        max_ctx: ctx_len,
+        contexts: ModelContexts { auto: ctx_len, fast: ctx_len, precise: ctx_len, ultra: ctx_len },
+        max_tokens_default: max_tokens_default.min(ctx_len),
+        loop_guard,
+        status,
+        profile,
+        access,
+        sessions: None,
+    });
+    let auth = match (ctx.access.has_key(), ctx.access.local_is_open()) {
+        (false, _) => "",
+        (true, false) => ", API key required",
+        (true, true) => ", API key required from other machines",
+    };
+    eprintln!("inkwell (qwen4) listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api{auth})");
+    accept_loop(&server, ctx, g);
+    Ok(())
+}
+
+/// `serve` for Mistral 5 Nano: the same HTTP side, the Nano worker (server_mistral5.rs).
+#[allow(clippy::too_many_arguments)]
+pub fn serve_n5(
+    models: N5Models,
+    host: &str,
+    port: u16,
+    effort: f32,
+    profile_path: std::path::PathBuf,
+    max_tokens_default: usize,
+    loop_guard: Option<LoopConfig>,
+    access: crate::access::Access,
+) -> Result<()> {
+    let (jtx, jrx) = channel::<Job>();
+    let (rtx, rrx) = channel();
+    let g = models.files.meta();
+    let ctx_len = models.ctx;
+    let weights_bytes = models.files.bytes();
+    let lora = models.lora.is_some();
+    let status = Arc::new(Mutex::new(json!({
+        "policy": "mistral5",
+        "contexts": {"mistral5": ctx_len},
+        "kv": std::env::var("INKWELL_KV").unwrap_or_else(|_| "f16".into()),
+    })));
+    let status_w = status.clone();
+    let profile: Value = std::fs::read_to_string(&profile_path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+    std::thread::spawn(move || n5::worker(models, jrx, rtx, status_w));
+    rrx.recv()?.map_err(|e| anyhow!(e))?;
+    let server = tiny_http::Server::http((host, port)).map_err(|e| anyhow!("{e}"))?;
+    let ctx = Arc::new(Ctx {
+        family: Family::Nano,
+        lora,
+        weights_bytes,
+        jobs: Mutex::new(jtx),
+        default_effort: effort,
+        max_ctx: ctx_len,
+        contexts: ModelContexts { auto: ctx_len, fast: ctx_len, precise: ctx_len, ultra: ctx_len },
+        max_tokens_default: max_tokens_default.min(ctx_len),
+        loop_guard,
+        status,
+        profile,
+        access,
+        sessions: None,
+    });
+    let auth = match (ctx.access.has_key(), ctx.access.local_is_open()) {
+        (false, _) => "",
+        (true, false) => ", API key required",
+        (true, true) => ", API key required from other machines",
+    };
+    eprintln!("inkwell (mistral5) listening on http://{host}:{port}  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api{auth})");
     accept_loop(&server, ctx, g);
     Ok(())
 }
@@ -3043,6 +3247,9 @@ mod access_flow {
         let mmap = memmap2::MmapOptions::new().len(4096).map_anon().unwrap().make_read_only().unwrap();
         let g: &'static Gguf = Box::leak(Box::new(Gguf { mmap, version: 3, kv: Default::default(), tensors: Default::default(), data_offset: 0 }));
         let ctx = Arc::new(Ctx {
+            family: Family::Inkling,
+            lora: false,
+            weights_bytes: 0,
             jobs: Mutex::new(jtx),
             default_effort: 0.5,
             max_ctx: 1024,

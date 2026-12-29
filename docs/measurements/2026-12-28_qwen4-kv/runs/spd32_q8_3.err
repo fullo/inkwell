@@ -1,0 +1,6 @@
+qwen4 gpu: 13.63 GiB in VRAM, 6.01 GiB of experts in RAM (3789 of 10240 experts; 6451 slots in VRAM, profile built-in, cache on)
+loaded in 11.12s
+prompt 5 tok in 285.26ms (17.5 tok/s, one token at a time)
+generation 127 tok in 2.07s (61.3 tok/s)
+expert cache: 42240 picks, 1857 swaps (4.40% misses), 3164.2 MB brought into VRAM
+exit 0

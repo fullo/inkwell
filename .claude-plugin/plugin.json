@@ -1,7 +1,7 @@
 {
   "name": "inkwell",
-  "version": "0.9.0",
-  "description": "Claude coordinates Inkwell, the local inference engine for Inkling-2-Mini: send tasks with ask.py (prefix cache checkpoint, saved sessions, resume after a loop stop, files written from the answer), check the server with status.py, and the rules for briefs learned on real projects",
+  "version": "0.10.0",
+  "description": "Claude coordinates Inkwell, the local inference engine for Inkling-2-Mini: send tasks with ask.py (prefix cache checkpoint, saved sessions, resume after a loop stop, files written from the answer), check the server with status.py, serve the experimental Qwen4-35B-A3B and Mistral 5 Nano models, measure Qwen4 with qwen4.py (one JSON object out), and the rules for briefs learned on real projects",
   "author": {
     "name": "Francesco Fullone — Daruma Consulting"
   },
@@ -14,6 +14,7 @@
     "inference",
     "delegation",
     "coordinator",
-    "prefix-cache"
+    "prefix-cache",
+    "qwen4"
   ]
 }

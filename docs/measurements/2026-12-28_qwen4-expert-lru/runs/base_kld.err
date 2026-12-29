@@ -1,0 +1,5 @@
+qwen4 gpu: 13.02 GiB in VRAM, 5.69 GiB of experts in RAM (14 of 40 layers), context 4096
+loaded in 18.20s
+prompt 93 tok in 39.92s (2.3 tok/s, one token at a time)
+generation 7 tok in 354.06ms (19.8 tok/s)
+exit 0

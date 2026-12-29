@@ -1,0 +1,5 @@
+Added doctest examples to the `fib` docstring in `fib.py` (showing fib(0)=0, fib(1)=1, fib(10)=55).
+
+Command: `python -c "import fib; print(fib.fib(10))"`
+
+Output: **55**

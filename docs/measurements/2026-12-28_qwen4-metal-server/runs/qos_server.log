@@ -1,0 +1,7 @@
+qwen4 metal: Apple M5 Pro kernels compiled in 59.43ms
+qwen4 metal: 16.03 GiB of weights mapped without a copy, 1.00 GiB of own buffers (context 32768), 17.76 GiB recommended for the GPU
+qwen4 ready in 0.1s (context 32768)
+inkwell (qwen4) listening on http://127.0.0.1:8091  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+qwen4: 39 prompt tokens (0 reused) in 2.32s, 256 generated in 4.68s (54.7 tok/s), length
+qwen4: 39 prompt tokens (0 reused) in 0.31s, 256 generated in 4.52s (56.6 tok/s), length
+qwen4: 39 prompt tokens (0 reused) in 0.26s, 256 generated in 4.58s (55.9 tok/s), length

@@ -487,7 +487,7 @@ impl Engine {
             GgmlType::Q2_0 => ("gemm_q2_0", 32),
             GgmlType::IQ1_S => ("gemm_iq1_s", 32),
             GgmlType::IQ4_XS => ("gemm_iq4_xs", 64),
-            GgmlType::F16 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
+            GgmlType::F16 | GgmlType::IQ3_S | GgmlType::MXFP4 | GgmlType::Other(_) => bail!("no gemm for {:?}", w.ty),
         };
         let (mut gz, alist, off) = if grouped {
             (self.cfg.n_expert as u32, self.pbuf().alist, self.pbuf().off)

@@ -1,0 +1,5 @@
+gpu memory.used before start (MiB): 1629
+gpu memory.used peak during run (MiB): 15496
+process peak working set sampled (MiB): 25021
+process peak private bytes sampled (MiB): 19990
+exit 0

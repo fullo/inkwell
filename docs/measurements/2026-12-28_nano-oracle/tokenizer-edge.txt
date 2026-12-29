@@ -1,0 +1,15 @@
+Numbers: 1 12 123 1234 12345 123456 1234567 3.14159 1,000,000 and 2026-12-28.
+Contractions: I'm, you're, they've, it'll, he'd, DON'T, We'Re.
+Accents: perché, città, naïve café, Ångström, Straße, ÉCOLE.
+CJK: 東京は日本の首都です。 中文测试，韩国어 테스트.
+Emoji: 👍🏽 👨‍👩‍👧‍👦 🇮🇹 ❤️
+	Tabs	and   spaces   
+
+Windows lines
+
+
+Code: def f(x):
+    return x**2 // 3  # ok?!
+URL https://example.com/a/b?c=d&e=f; path C:\Users\x
+Control tokens: [INST]hello[/INST] </s> <s> [THINK]x[/THINK]
+CamelCaseWords HTTPServer iPhone XMLHttpRequest MiXeD

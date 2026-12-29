@@ -1,0 +1,6 @@
+speed_base_1.err 1585 MiB generation 127 tok in 2.23s (57.0 tok/s)
+speed_base_2.err 1225 MiB generation 127 tok in 2.24s (56.6 tok/s)
+speed_base_3.err 1091 MiB generation 127 tok in 1.97s (64.4 tok/s)
+speed_fix_1.err 1324 MiB generation 127 tok in 2.16s (58.9 tok/s)
+speed_fix_2.err 1035 MiB generation 127 tok in 2.00s (63.5 tok/s)
+speed_fix_3.err 612 MiB generation 127 tok in 1.95s (65.2 tok/s)

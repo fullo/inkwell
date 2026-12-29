@@ -1,0 +1,19 @@
+The history of the printing press begins in the fifteenth century, when Johannes Gutenberg combined movable metal type, oil-based ink and a wooden screw press adapted from wine making. Before his workshop in Mainz, books were copied by hand, and a single Bible could take a scribe more than a year. Within fifty years of the first printed Bible, presses were running in more than two hundred cities across Europe, and historians estimate that over twenty million volumes had been produced by 1500. The consequences reached far beyond the book trade. Cheap pamphlets spread the arguments of the Reformation, scientific results could be checked by readers in distant countries, and standardized spelling slowly emerged as printers chose one form of each word.
+
+Un indicatore chiave di prestazione serve solo se guida una decisione. Se un numero viene raccolto ogni mese ma nessuno cambia comportamento quando sale o scende, quel numero è rumore, non un KPI. Per questo conviene partire dal risultato che si vuole ottenere, per esempio clienti che rinnovano il contratto, e solo dopo chiedersi quali attività lo producono. Misurare le attività senza il risultato porta a premiare l'impegno invece dell'impatto.
+
+def merge_sorted(a, b):
+    """Merge two sorted lists into one sorted list."""
+    i, j, out = 0, 0, []
+    while i < len(a) and j < len(b):
+        if a[i] <= b[j]:
+            out.append(a[i])
+            i += 1
+        else:
+            out.append(b[j])
+            j += 1
+    out.extend(a[i:])
+    out.extend(b[j:])
+    return out
+
+The function above runs in linear time because each element is appended exactly once. A common mistake is to sort the concatenated list instead, which costs n log n and hides the fact that both inputs were already ordered.

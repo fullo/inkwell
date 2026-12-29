@@ -1,0 +1,6 @@
+snapshot at 200: 34111488 bytes (34111488 of KV rows)
+straight:            85a1ee311d197a54 [1065, 5648, 38688, 1460, 1376, 41460, 1327, 23238, 26450, 4750, 2906, 3381, 1460, 128140, 1046, 1879]
+restore in place:    85a1ee311d197a54 same
+restore from memory: 85a1ee311d197a54 same
+restore from file:   85a1ee311d197a54 same
+another signature: refused

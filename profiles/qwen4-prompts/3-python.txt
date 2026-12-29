@@ -1,0 +1,1 @@
+I have a pandas DataFrame with columns date, store, product and sales. Show me how to compute, for each store, the 7-day rolling average of total sales, find the three days with the biggest drop compared to the previous day, and plot the result with matplotlib. Explain each step.

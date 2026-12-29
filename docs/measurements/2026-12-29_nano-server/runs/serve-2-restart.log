@@ -1,0 +1,7 @@
+mistral5 gpu: 13.82 GiB in VRAM, 2866 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 32768, KV mix:8192
+mistral5 ready in 22.4s (context 32768)
+disk cache: F:/Claude-Data/F--GitHub-Inference/qwen4det/srv/kv (14 usable snapshots)
+inkwell (mistral5) listening on http://127.0.0.1:8097  (GUI: /  OpenAI: /v1  Anthropic: /v1/messages  Ollama: /api)
+disk cache: 106 tokens restored in 0.09s
+expert cache: 3110 experts copied in 61 tokens (18.21% of the picks, 8.08s of host copying)
+mistral5: 117 prompt tokens (106 reused) in 2.99s, 61 generated in 10.28s (5.9 tok/s), stop

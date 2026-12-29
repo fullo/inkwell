@@ -1,0 +1,3 @@
+<s>[SYSTEM_PROMPT]Sei un assistente.[/SYSTEM_PROMPT][MODEL_SETTINGS]{"reasoning_effort": "high"}[/MODEL_SETTINGS][INST]Ciao, come va?[/INST]Bene, grazie!</s>[INST]Riassumi.
+
+In breve.[/INST]

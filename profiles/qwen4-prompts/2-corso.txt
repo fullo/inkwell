@@ -1,0 +1,1 @@
+Spiegami, come in una lezione per studenti universitari, come funziona la cache di una CPU: livelli L1, L2 e L3, linee di cache, località temporale e spaziale, e perché un ciclo che scorre una matrice per colonne è più lento che per righe. Usa esempi concreti.

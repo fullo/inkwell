@@ -1,0 +1,3 @@
+mistral5 gpu: 13.82 GiB in VRAM, 2943 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 4096, KV f16
+loaded in 6.64s
+prompt 371 tok, GPU path 30.65 s (12.10 tok/s, chunks of 512), CPU reference 0.0 s; experts: 2943 in VRAM, 103880 picks, 9685 copied (9.3%), host copying 29.04 s

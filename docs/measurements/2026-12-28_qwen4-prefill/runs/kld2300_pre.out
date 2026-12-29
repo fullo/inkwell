@@ -1,0 +1,4 @@
+nll: 247 predictions from position 2052, mean NLL 0.8841, perplexity 2.421
+check: 2300 positions, mean KLD 0.004979, same top 2235/2300, max |dlogit| 5.0440
+generated: 71093
+text: "```"

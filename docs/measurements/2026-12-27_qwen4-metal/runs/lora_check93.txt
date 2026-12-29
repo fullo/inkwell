@@ -1,0 +1,104 @@
+LoRA ../../../models/lora-uncensored-qwen4/adapter_model.safetensors: rank 2, layers 8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33, id 06d3def6a8db4cb0
+qwen4 metal: Apple M5 Pro kernels compiled in 113.01ms
+qwen4 metal: 16.03 GiB of weights mapped without a copy, 0.25 GiB of own buffers (context 4096), 17.76 GiB recommended for the GPU
+loaded in 119.70ms
+metal memory: 16.03 GiB mapped weights + 0.25 GiB own buffers; Metal reports 16.67 GiB allocated
+check pos 0: KLD 0.000000 same top true max |dlogit| 0.0004
+check pos 1: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 2: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 3: KLD 0.000000 same top true max |dlogit| 0.0004
+check pos 4: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 5: KLD 0.000000 same top true max |dlogit| 0.0004
+check pos 6: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 7: KLD 0.000000 same top true max |dlogit| 0.0006
+check pos 8: KLD 0.000000 same top true max |dlogit| 0.0005
+check pos 9: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 10: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 11: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 12: KLD 0.000000 same top true max |dlogit| 0.0006
+check pos 13: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 14: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 15: KLD 0.000000 same top true max |dlogit| 0.0006
+check pos 16: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 17: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 18: KLD 0.000000 same top true max |dlogit| 0.0006
+check pos 19: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 20: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 21: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 22: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 23: KLD 0.000000 same top true max |dlogit| 0.0012
+check pos 24: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 25: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 26: KLD 0.000000 same top true max |dlogit| 0.0012
+check pos 27: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 28: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 29: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 30: KLD 0.000000 same top true max |dlogit| 0.0012
+check pos 31: KLD 0.000000 same top true max |dlogit| 0.0012
+check pos 32: KLD 0.000000 same top true max |dlogit| 0.0007
+check pos 33: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 34: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 35: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 36: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 37: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 38: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 39: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 40: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 41: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 42: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 43: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 44: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 45: KLD 0.000000 same top true max |dlogit| 0.0010
+check pos 46: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 47: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 48: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 49: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 50: KLD 0.000000 same top true max |dlogit| 0.0008
+check pos 51: KLD 0.000000 same top true max |dlogit| 0.0011
+check pos 52: KLD 0.000000 same top true max |dlogit| 0.0009
+check pos 53: KLD 0.000001 same top true max |dlogit| 0.3607
+check pos 54: KLD 0.002580 same top true max |dlogit| 0.4964
+check pos 55: KLD 0.000004 same top true max |dlogit| 0.1169
+check pos 56: KLD 0.000250 same top true max |dlogit| 0.5298
+check pos 57: KLD 0.000003 same top true max |dlogit| 0.5861
+check pos 58: KLD 0.000093 same top true max |dlogit| 0.5639
+check pos 59: KLD 0.000018 same top true max |dlogit| 0.0329
+check pos 60: KLD 0.000394 same top true max |dlogit| 0.8312
+check pos 61: KLD 0.000002 same top true max |dlogit| 0.4808
+check pos 62: KLD 0.000006 same top true max |dlogit| 0.0722
+check pos 63: KLD 0.000002 same top true max |dlogit| 0.0447
+check pos 64: KLD 0.000022 same top true max |dlogit| 0.0323
+check pos 65: KLD 0.000055 same top true max |dlogit| 0.0410
+check pos 66: KLD 0.000016 same top true max |dlogit| 0.0398
+check pos 67: KLD 0.000005 same top true max |dlogit| 0.0521
+check pos 68: KLD 0.000022 same top true max |dlogit| 0.0408
+check pos 69: KLD 0.000003 same top true max |dlogit| 0.0385
+check pos 70: KLD 0.000176 same top true max |dlogit| 0.1893
+check pos 71: KLD 0.000005 same top true max |dlogit| 0.0467
+check pos 72: KLD 0.000017 same top true max |dlogit| 0.0385
+check pos 73: KLD 0.000000 same top true max |dlogit| 0.0971
+check pos 74: KLD 0.000054 same top true max |dlogit| 0.0329
+check pos 75: KLD 0.000000 same top true max |dlogit| 0.0407
+check pos 76: KLD 0.002766 same top true max |dlogit| 0.9638
+check pos 77: KLD 0.000135 same top true max |dlogit| 0.2829
+check pos 78: KLD 0.000004 same top true max |dlogit| 0.0983
+check pos 79: KLD 0.000056 same top true max |dlogit| 0.4673
+check pos 80: KLD 0.000014 same top true max |dlogit| 0.0879
+check pos 81: KLD 0.000014 same top true max |dlogit| 0.0403
+check pos 82: KLD 0.000511 same top true max |dlogit| 0.1133
+check pos 83: KLD 0.000008 same top true max |dlogit| 0.0399
+check pos 84: KLD 0.000013 same top true max |dlogit| 0.0435
+check pos 85: KLD 0.000017 same top true max |dlogit| 0.0526
+check pos 86: KLD 0.000000 same top true max |dlogit| 0.0394
+check pos 87: KLD 0.000000 same top true max |dlogit| 0.0368
+check pos 88: KLD 0.000004 same top true max |dlogit| 0.0282
+check pos 89: KLD 0.000516 same top true max |dlogit| 0.7604
+check pos 90: KLD 0.001146 same top true max |dlogit| 1.0710
+check pos 91: KLD 0.001094 same top true max |dlogit| 0.1936
+check pos 92: KLD 0.000151 same top true max |dlogit| 0.6545
+check: 93 positions, mean KLD 0.000109, same top 93/93, max |dlogit| 1.0710
+prompt 93 tok in 32.09s (2.9 tok/s, one token at a time)
+metal memory: 16.03 GiB mapped weights + 0.25 GiB own buffers; Metal reports 16.67 GiB allocated
+kernels per token: 1247
+generated: 220
+text: " "

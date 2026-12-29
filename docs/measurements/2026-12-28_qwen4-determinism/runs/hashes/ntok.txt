@@ -1,0 +1,3 @@
+ntok-1 exit 0 f508b4530c272c43 generation 7 tok in 781.49ms (8.96 tok/s); experts 1960 picks, 541 copied (27.6%), host copying 61.7 ms/token
+ntok-2 exit 0 f508b4530c272c43 generation 7 tok in 752.59ms (9.30 tok/s); experts 1960 picks, 541 copied (27.6%), host copying 55.1 ms/token
+ntok-3 exit 0 f508b4530c272c43 generation 7 tok in 712.88ms (9.82 tok/s); experts 1960 picks, 541 copied (27.6%), host copying 50.6 ms/token

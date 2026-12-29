@@ -1,0 +1,5 @@
+7:mistral5: 29 prompt tokens (0 reused) in 3.71s, 28 generated in 4.39s (6.4 tok/s), stop
+8:LoRA on
+10:mistral5: 29 prompt tokens (0 reused) in 1.30s, 35 generated in 2.92s (12.0 tok/s), stop
+11:LoRA off
+13:mistral5: 29 prompt tokens (0 reused) in 0.99s, 28 generated in 1.37s (20.5 tok/s), stop

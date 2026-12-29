@@ -215,7 +215,7 @@ __device__ void gemm_impl(const u8* __restrict__ W, long long mat_stride, int ro
             int r = r0 + rr;
             if (r < rows) deq8<T>(Wm + (long long)r * row_bytes, (k0 >> 3) + gg, v,
                                   (const u64*)(T == T_IQ2_S ? IQ2S_GRID : T == T_IQ2_XS ? IQ2XS_GRID : IQ2XXS_GRID),
-                                  IQ3XXS_GRID, KSIGNS_IQ2XS);
+                                  T == T_IQ3_S ? IQ3S_GRID : IQ3XXS_GRID, KSIGNS_IQ2XS);
             else for (int j = 0; j < 8; ++j) v[j] = 0.0f;
             #pragma unroll
             for (int j = 0; j < 8; ++j) Ws[gg * 8 + j][rr] = v[j];
@@ -276,6 +276,7 @@ GEMM_KERNEL(gemm_nvfp4, T_NVFP4, 32)
 GEMM_KERNEL(gemm_q2_0, T_Q2_0, 32)
 GEMM_KERNEL(gemm_iq1_s, T_IQ1_S, 32)
 GEMM_KERNEL(gemm_iq4_xs, T_IQ4_XS, 64)
+GEMM_KERNEL(gemm_iq3_s, T_IQ3_S, 32)
 
 // causal short convolution over a chunk: x [T][C], hist [3][C] (updated), dyn [T][n_heads*4] or null,
 // out[t] = resid[t] + (x[t] + conv)/div. One thread per channel walking the chunk.

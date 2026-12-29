@@ -103,7 +103,7 @@ fn inject_pdl(src: &str) -> String {
     out
 }
 
-fn tables_cuda() -> String {
+pub(crate) fn tables_cuda() -> String {
     fn arr<T: std::fmt::Display>(name: &str, ty: &str, v: &[T], hex: bool) -> String {
         let body: Vec<String> = v
             .iter()
@@ -127,6 +127,7 @@ fn tables_cuda() -> String {
     s += &arr("IQ2XS_GRID", "unsigned long long", &IQ2XS_GRID, true);
     s += &arr("IQ2S_GRID", "unsigned long long", &IQ2S_GRID, true);
     s += &arr("IQ3XXS_GRID", "unsigned int", &IQ3XXS_GRID, false);
+    s += &arr("IQ3S_GRID", "unsigned int", &IQ3S_GRID, false);
     s += &arr("KVALUES_IQ4NL", "signed char", &KVALUES_IQ4NL, false);
     s += &arr("KVALUES_FP4", "signed char", &KVALUES_FP4, false);
     s += &arr("IQ1S_GRID", "unsigned long long", &IQ1S_GRID, true);
@@ -507,7 +508,7 @@ fn type_code(t: GgmlType) -> i32 {
         GgmlType::Q2_0 => 13,
         GgmlType::IQ1_S => 14,
         GgmlType::IQ4_XS => 15,
-        GgmlType::Other(_) => -1,
+        GgmlType::IQ3_S | GgmlType::MXFP4 | GgmlType::Other(_) => -1,
     }
 }
 
@@ -2319,6 +2320,8 @@ impl Engine {
             GgmlType::Q2_0 => "gemv_q2_0",
             GgmlType::IQ1_S => "gemv_iq1_s",
             GgmlType::IQ4_XS => "gemv_iq4_xs",
+            GgmlType::IQ3_S => bail!("no gemv for type IQ3_S"),
+            GgmlType::MXFP4 => bail!("no gemv for type MXFP4"),
             GgmlType::Other(t) => bail!("no gemv for type {t}"),
         };
         // enough CTAs to fill the 36 SMs: small matrices get fewer rows per CTA

@@ -1,0 +1,2 @@
+docs/measurements/2026-12-28_nano-oracle/tokenizer-edge.txt -text
+src/testdata/mistral5_chat_*.txt -text

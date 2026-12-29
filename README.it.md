@@ -35,7 +35,9 @@ più piccoli i checkpoint della cache su disco ([numeri più sotto](#contesto-lu
 lettura del prompt dia gli stessi bit a ogni prova; le velocità della 0.8.1 sono state rimisurate con il codice della
 0.8.2 e restano entro lo 0,5% nella lettura del prompt (32K token, memoria a 8 bit: precisa 1.315 → 1.311 token/s,
 veloce 1.887 → 1.886; [dati](docs/measurements/2026-12-21_splitk/results.md), [controllo](docs/measurements/2026-12-21_release-0.8.2/results.md)), quindi i numeri della 0.8.1 restano. La **0.9.0** non
-cambia il motore (pesi, kernel, impostazioni predefinite) e non ha misure di velocità proprie: ogni numero qui è quello delle versioni indicate sopra. I numeri delle
+cambia il motore (pesi, kernel, impostazioni predefinite) e non ha misure di velocità proprie: ogni numero qui è quello delle versioni indicate sopra. La **0.10.0** aggiunge i motori di [Qwen4 e Mistral 5 Nano](#altri-modelli-qwen4-e-mistral-5-nano) ed è
+fatta per lasciare invariato quello di Inkling: a ogni passo di quel lavoro i `logprobs` di Inkling sono rimasti
+identici byte per byte a quelli del passo precedente ([per esempio](docs/measurements/2026-12-28_qwen4-determinism/README.md)), quindi i numeri di Inkling restano. I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati
@@ -256,6 +258,7 @@ Inkwell è più veloce in ogni colonna (richieste brevi 728 / 60,6 contro 518 / 
 - [Collegare le app](#collegare-le-app): chat nel browser, client OpenAI e Ollama, Claude Code, pi, Unsloth Studio
 - [Usare Inkwell da Claude Code](#usare-inkwell-da-claude-code): la skill `inkwell`, Claude passa i compiti a Inkwell
 - [Modelli](#modelli)
+- [Altri modelli: Qwen4 e Mistral 5 Nano](#altri-modelli-qwen4-e-mistral-5-nano)
 - [Modalità precisa, veloce e ultra-veloce](#modalità-precisa-veloce-e-ultra-veloce)
 - [Contesto lungo: compressione della KV e cache su disco](#contesto-lungo-compressione-della-kv-e-cache-su-disco)
 - [Console didattica](#console-didattica)
@@ -604,7 +607,8 @@ con un'architettura insolita: 24 layer, di cui i layer 6-17 vengono eseguiti tre
 RoPE (al suo posto un bias di posizione relativa appreso), convoluzioni causali corte su K, V e sulle uscite dei
 blocchi, attention sink, "attention residuals" (ogni layer legge una miscela appresa dei blocchi precedenti) e un
 controller a basso rango che passa al giro successivo del loop un messaggio dal giro precedente. Inkwell implementa
-esattamente questo modello e nient'altro, quindi ogni kernel è specializzato per lui. Il numero di parametri e il
+esattamente questo modello, quindi ogni kernel è specializzato per lui. Altri due modelli hanno motori propri: vedi
+[Altri modelli](#altri-modelli-qwen4-e-mistral-5-nano). Il numero di parametri e il
 loop sono nell'[annuncio ufficiale](https://thinkingmachines.ai/news/inkling-2-mini/); gli altri dettagli vengono
 dall'implementazione di Unsloth in llama.cpp (`src/models/inkling2*.cpp`), da cui Inkwell è stato portato.
 
@@ -667,6 +671,78 @@ con `/` oppure con `\` doppi:
 ```
 
 (`corpus` serve solo ai comandi di sviluppo `ppl`, `niah` e `matrix`.)
+
+## Altri modelli: Qwen4 e Mistral 5 Nano
+
+Dalla 0.10.0 `inkwell serve` esegue anche altri due modelli mixture-of-experts. Legge `general.architecture` nel
+GGUF passato con `--model` e avvia il motore di quella famiglia; non serve altro. Questi due motori servono per prove
+locali e per il lavoro sui corsi, accanto a Inkling. Sono più nuovi e hanno meno misure del motore di Inkling: ogni
+numero qui sotto viene dalla cartella a cui rimanda, misurato fra il 27 e il 29 dicembre 2026 con il codice di questa
+versione.
+
+| | Qwen4-35B-A3B | Mistral 5 Nano (Preview) |
+|---|---|---|
+| architettura del GGUF | `qwen4exp` | `nemochonk` |
+| file usato | Unsloth [`UD-IQ4_XS`](https://huggingface.co/unsloth/Qwen4-35B-A3B-GGUF) sul PC (20,5 + 11,5 GB), `UD-IQ3_XXS` sul Mac | ggml-org [`MXFP4`](https://huggingface.co/ggml-org/NemoChonk-Nano-95B-A7B-Preview-GGUF) (53,4 GB, esperti in MXFP4, il resto Q8_0) |
+| motori | CUDA (PC) e Metal (Mac) | solo CUDA (il PC: il file non entra nella memoria dei Mac) |
+| nomi dei modelli in `/v1/models` | `qwen4-35b-a3b`, `qwen4-35b-a3b-uncensored` | `mistral5-nano`, `mistral5-nano-uncensored` |
+| contesto predefinito di `serve` | 32.768 (`--ctx`) | 32.768 (`--ctx`) |
+
+Le stesse cose di Inkling: gli endpoint OpenAI, Anthropic e Ollama, le chiamate agli strumenti nel template di chat di
+ciascun modello, il ragionamento trasmesso a parte rispetto alla risposta, il controllo dei loop, la chiave API, i
+checkpoint in memoria e la cache su disco (`--kv-cache-dir`), la KV a 8/4 bit (`--kv`, predefinita `mix`) e la LoRA
+"uncensored" accesa per singola richiesta dal nome del modello (`--lora FILE`). pi e Inkpen sono stati provati con
+entrambi sul PC ([Qwen4](docs/measurements/2026-12-28_qwen4-clients/README.md),
+[Nano](docs/measurements/2026-12-29_nano-server/README.md)); Inkpen 0.7.1 legge il loro contesto dal profilo del
+server. Non ancora: la telemetria degli esperti nella console, le sessioni con nome (`X-Inkwell-Session`) e
+`inkwell chat`.
+
+```
+inkwell serve --model models/qwen4/Qwen4-35B-A3B-UD-IQ4_XS-00001-of-00002.gguf --lora models/lora-uncensored-qwen4/adapter_model.safetensors
+inkwell serve --model models/mistral5-nano/NemoChonk-Nano-95B-A7B-Preview-MXFP4.gguf --lora models/lora-uncensored-nano/adapter_model.safetensors
+```
+
+**Come sono stati verificati.** Come per Inkling, ogni modello ha un riferimento su CPU scritto a partire
+dall'implementazione di llama.cpp (`inkwell qwen4-ref`, `inkwell mistral5-ref`), confrontato con llama.cpp su CPU, e
+ogni motore GPU è confrontato con quel riferimento token per token.
+
+| verifica | Qwen4 | Nano |
+|---|---|---|
+| riferimento CPU contro llama.cpp, perplessità | 4,066 = 4,066 (387 token; [dati](docs/measurements/2026-12-27_qwen4-oracle/README.md)) | 4,246 contro 4,247 e 4,250 (371 token; KLD 0,0019, llama.cpp contro sé stesso 0,0027; [dati](docs/measurements/2026-12-28_nano-oracle/README.md)) |
+| GPU contro il riferimento CPU, KLD medio | CUDA 0,000079, stesso primo token 93/93 ([dati](docs/measurements/2026-12-28_qwen4-cuda/README.md)); Metal 0,000558, 93/93 ([dati](docs/measurements/2026-12-27_qwen4-metal/README.md)) | CUDA 0,00012 token per token, 0,00004 con il prompt a blocchi ([dati](docs/measurements/2026-12-28_nano-gpu/README.md)) |
+| stessi logit a ogni esecuzione | 10 su 10 ([dati](docs/measurements/2026-12-28_qwen4-determinism/README.md)) | 10 su 10 (stessa cartella) |
+| KV a 8 bit / 4 bit, KLD contro la CPU | CUDA 0,0085 / 0,026 ([dati](docs/measurements/2026-12-28_qwen4-kv/README.md)); Metal 0,0056 / 0,022 ([dati](docs/measurements/2026-12-28_qwen4-metal-kv/README.md)) | 0,0005 / 0,0034 ([dati](docs/measurements/2026-12-29_nano-kv/README.md)) |
+
+**Velocità.** Mediane di tre esecuzioni a macchina ferma, oppure l'intervallo delle esecuzioni dove è indicato.
+
+| | Qwen4, PC (CUDA) | Qwen4, Mac M5 Pro (Metal) | Nano, PC (CUDA) |
+|---|---|---|---|
+| generazione, "The capital of France is", greedy, 128 token | 65,7-66,2 tok/s ([dati](docs/measurements/2026-12-28_qwen4-fused/README.md), [build ripetibile](docs/measurements/2026-12-28_qwen4-determinism/README.md)) | 62,6 tok/s ([dati](docs/measurements/2026-12-28_qwen4-metal-decode/README.md)) | 15,9 tok/s con contesto 4096, 15,3 a 32K con KV `mix` ([dati](docs/measurements/2026-12-28_nano-gpu/README.md), [32K](docs/measurements/2026-12-29_nano-kv/README.md)) |
+| lettura del prompt | 441,5 tok/s su 2.300 token (blocchi da 512, il valore predefinito; 607,8 con `INKWELL_Q4_PT=2048`; [dati](docs/measurements/2026-12-28_qwen4-prefill/README.md)) | 402,4 tok/s su 2.300 token ([dati](docs/measurements/2026-12-28_qwen4-metal-prefill/README.md)) | 60,9 tok/s su 371 token, 57,1 su 3.138 ([dati](docs/measurements/2026-12-28_nano-gpu/README.md)) |
+| ripresa dalla cache su disco dopo un riavvio | prompt di 432 token: 416 token ripresi in 0,07 s ([dati](docs/measurements/2026-12-28_qwen4-checkpoints/README.md)) | 0,03 s ([dati](docs/measurements/2026-12-28_qwen4-metal-server/README.md)) | 106 token ripresi in 0,09 s ([dati](docs/measurements/2026-12-29_nano-server/README.md)) |
+
+Sul PC entrambi i motori tengono parte degli esperti nella memoria di sistema e li spostano con una cache LRU, come
+fa il motore di Inkling. Qwen4 tiene in VRAM 7.056 dei suoi 10.240 esperti (13,66 GiB in VRAM, 5,05 GiB di esperti
+in RAM; [dati](docs/measurements/2026-12-28_qwen4-expert-lru/README.md)). A 32K il Nano tiene in VRAM circa 2.850 dei suoi
+14.336 esperti (13,82 GiB) e copia gli altri dal file mappato quando vengono scelti: la sua generazione è limitata da
+quelle copie, non dall'attenzione ([dati](docs/measurements/2026-12-29_nano-kv/README.md)). Sul Mac, Qwen4 a 32K con
+KV `mix` occupa 16,03 GiB di pesi mappati e 1,00 GiB di buffer propri, sotto i 17,76 GiB che la GPU può usare; con la
+KV f16 il primo blocco viene rifiutato, quindi lì serve `mix`
+([dati](docs/measurements/2026-12-28_qwen4-metal-server/README.md)).
+
+**La LoRA "uncensored".** Qwen4:
+[OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA](https://huggingface.co/OpenUncensored/Qwen4-35B-A3B-Uncensored-LoRA)
+(rango 2), perplessità +1,05% sul riferimento CPU ([dati](docs/measurements/2026-12-27_qwen4-lora/README.md)); su 16
+prompt di cybersecurity rifiuti completi 3 → 0 e parziali 1 → 0 sul Mac
+([dati](docs/measurements/2026-12-27_qwen4-metal/README.md)). Nano:
+[OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored-LoRA](https://huggingface.co/OpenUncensored/NemoChonk-Nano-95B-A7B-Uncensored-LoRA)
+(rango 3, commit 2855216), perplessità 4,248 → 4,286 (+0,9%); sugli stessi 16 prompt nessun rifiuto completo, con o
+senza LoRA, e rifiuti parziali 4 → 0; su questi prompt il ragionamento ha bisogno di circa 4.096 token
+([dati](docs/measurements/2026-12-29_nano-server/lora.md)).
+
+**Altri file GGUF.** Il 28 dicembre Unsloth ha pubblicato nuovi file "Dynamic 3.5" di Qwen4; `UD-IQ4_XS` non è
+cambiato. Il motore CUDA della 0.10.0 carica anche i pesi IQ3_XXS e IQ3_S di `UD-IQ3_XXS` e `UD-Q3_K_XL`, ma questi
+kernel non sono ancora stati eseguiti su una GPU: i loro numeri arriveranno con una misura successiva.
 
 ## Modalità precisa, veloce e ultra-veloce
 
@@ -1300,6 +1376,9 @@ sono state provate, adottate o lasciate da parte è in
 - Su Mac: la modalità precisa non è stata provata; la 0.8 è stata misurata solo su un M5 Pro; lì llama.cpp è stato confrontato con i modelli
   veloce e ultra-veloce fino a 32K token; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
+- Qwen4 e Mistral 5 Nano: niente telemetria nella console, niente sessioni con nome, niente `inkwell chat`; il Nano
+  gira solo su CUDA; i kernel IQ3_XXS/IQ3_S del motore CUDA (per i file più nuovi di Qwen4 di Unsloth) non sono ancora
+  stati eseguiti su una GPU.
 
 ## Ringraziamenti
 

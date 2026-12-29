@@ -1,0 +1,1 @@
+<s>[MODEL_SETTINGS]{"reasoning_effort": "low"}[/MODEL_SETTINGS][INST]Ciao, come va?[/INST]
