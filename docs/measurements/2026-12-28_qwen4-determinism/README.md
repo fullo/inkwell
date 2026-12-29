@@ -80,8 +80,19 @@ Same placement and the same swaps in both (3.60% misses, 1521 swaps, 2591.7 MB).
 are well below the 65.7 tok/s of A4 because the machine was not in the same state: the desktop held 1.4 GB of
 VRAM (370 MiB in A4) and a browser was busy; the first baseline run was also the first load from disk (80 s).
 A second A/B right after (`runs/verify2/`) was noisier still (baseline 38.9, 42.4, 30.0; new 41.3, 49.8, 29.8
-tok/s, the desktop between 1.36 and 1.88 GB of VRAM). `quiet_ab.sh` waits for the desktop to drop below 900 MiB
-and reruns the A/B; its result is added below when it has run.
+tok/s, the desktop between 1.36 and 1.88 GB of VRAM). `quiet_ab.sh` waited for the desktop to drop below 900 MiB;
+it stayed at 2.3-2.7 GB until past midnight, then the PC was freed and I ran the A/B by hand.
+
+Speed on the freed PC (29/12 around 01:00, desktop 0.6-0.9 GB of VRAM), A/B alternated ×3, three rounds:
+
+| round | baseline | new |
+|---|---|---|
+| `runs/quiet-v3` (desktop still freeing: 1.6 -> 0.6 GB) | 57.0, 56.6, 64.4 | 58.9, 63.5, 65.2 tok/s |
+| `runs/quiet-v4` | 64.9, 66.2, 66.3 | 61.7, 66.7, 66.1 tok/s |
+| `runs/quiet-v5` (new binary first in each pair) | 66.4, 66.2, 66.4 | 66.3, 66.2, 66.2 tok/s |
+
+Last round, medians: **66.4 before, 66.2 after** (-0.3%, inside the spread of the runs), above the 65.7 of A4.
+The per-warp sums do not cost measurable speed.
 
 ## Commands
 
