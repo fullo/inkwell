@@ -1,0 +1,73 @@
+{"created_at":"2026-12-29T00:50:46Z","done":false,"message":{"content":"","role":"assistant","thinking":"I"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:46Z","done":false,"message":{"content":"","role":"assistant","thinking":" need"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:46Z","done":false,"message":{"content":"","role":"assistant","thinking":" to"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:46Z","done":false,"message":{"content":"","role":"assistant","thinking":" respond"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:46Z","done":false,"message":{"content":"","role":"assistant","thinking":" in"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" Italian"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":","},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" user"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" asks"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" \""},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":"Dim"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":"mi"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" tre"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" colori"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":","},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" solo"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:47Z","done":false,"message":{"content":"","role":"assistant","thinking":" i"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" nomi"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":".\""},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" I"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":"'ll"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" give"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" three"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" color"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" names"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" only"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":"."},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" Could"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" be"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:48Z","done":false,"message":{"content":"","role":"assistant","thinking":" \""},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":"Ros"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":"so"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":","},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":" blu"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":","},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":" verde"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":"\""},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":" but"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:49Z","done":false,"message":{"content":"","role":"assistant","thinking":" only"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" names"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" perhaps"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" each"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" line"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":"."},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" No"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" extra"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":"."},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" Make"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" sure"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:50Z","done":false,"message":{"content":"","role":"assistant","thinking":" no"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":" punctuation"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"?"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":" \""},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"Ros"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"so"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"\\n"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"Blu"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"\\n"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"Ver"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"de"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"\"."},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":" That"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:51Z","done":false,"message":{"content":"","role":"assistant","thinking":"'s"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"","role":"assistant","thinking":" it"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"","role":"assistant","thinking":"."},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"Ros","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"so","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"\n","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"Blu","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"\n","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"Ver","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":false,"message":{"content":"de","role":"assistant"},"model":"mistral5-nano"}
+{"created_at":"2026-12-29T00:50:52Z","done":true,"done_reason":"stop","eval_count":75,"eval_duration":6013561000,"inkwell_checkpoints":[],"inkwell_loop":{"fragment":null,"last_coherent":null,"part":"thinking","repeats":1,"settings":{"loop_guard":{"answer":40,"ngram":30,"thinking":20},"mode":"mistral5","reasoning_effort":"low","temperature":0.0,"top_p":1.0},"started_at_token":null,"stopped_at_token":null,"tokens":{"cached":0,"generated":75,"max_context":32768,"prompt":24}},"inkwell_queue_s":0.0003127,"inkwell_stop_reason":"stop","load_duration":0,"message":{"content":"","role":"assistant"},"model":"mistral5-nano","prompt_eval_count":24,"prompt_eval_duration":1427369100,"total_duration":7440930100}

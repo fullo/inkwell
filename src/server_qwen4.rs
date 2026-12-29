@@ -322,7 +322,7 @@ impl Parser {
 }
 
 /// xorshift64*
-struct Rng(u64);
+pub(super) struct Rng(pub(super) u64);
 
 impl Rng {
     fn next_f32(&mut self) -> f32 {
@@ -334,7 +334,7 @@ impl Rng {
 }
 
 /// The next token: greedy at temperature 0, else from the softmax at the temperature within top_p.
-fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
+pub(super) fn sample(logits: &[f32], temp: f32, top_p: f32, rng: &mut Rng) -> u32 {
     let (mut best, mut mx) = (0usize, f32::NEG_INFINITY);
     for (i, &l) in logits.iter().enumerate() {
         if l > mx {
@@ -507,7 +507,7 @@ impl Q4 {
 
 /// The token position of a byte offset of the prompt, when the tokens of the text before it are a prefix of the
 /// prompt's tokens (a cut right before a control token).
-fn token_cut(tok: &Tokenizer, prompt: &str, off: usize, toks: &[u32]) -> Option<usize> {
+pub(super) fn token_cut(tok: &Tokenizer, prompt: &str, off: usize, toks: &[u32]) -> Option<usize> {
     if off == 0 || off >= prompt.len() || !prompt.is_char_boundary(off) {
         return None;
     }

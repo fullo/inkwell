@@ -1,0 +1,3 @@
+Ho salvato la regola: le risposte vanno date in italiano.
+
+L’ultima riga di `lista.txt` è: **gamma**.

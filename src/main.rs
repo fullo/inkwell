@@ -246,6 +246,11 @@ fn is_qwen4(p: &std::path::Path) -> bool {
     gguf::Gguf::open(p).is_ok_and(|g| g.kv.get("general.architecture").and_then(|v| v.as_str()) == Some("qwen4exp"))
 }
 
+/// A GGUF file of Mistral 5 Nano (general.architecture nemochonk).
+fn is_nano(p: &std::path::Path) -> bool {
+    gguf::Gguf::open(p).is_ok_and(|g| g.kv.get("general.architecture").and_then(|v| v.as_str()) == Some("nemochonk"))
+}
+
 fn server_effort(s: &str) -> f32 {
     match s {
         "none" => 0.0,
@@ -272,7 +277,9 @@ fn main() -> Result<()> {
     // serve --model with a Qwen4 file (general.architecture qwen4exp): its LoRA is a PEFT adapter (qwen4_lora.rs)
     let serve_q4 = args.get(1).map(String::as_str) == Some("serve")
         && args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).is_some_and(|p| is_qwen4(std::path::Path::new(p)));
-    lora::init(if serve_q4 { None } else { lora_path.as_deref() }, args.get(1).map(String::as_str) != Some("serve"))?;
+    let serve_n5 = args.get(1).map(String::as_str) == Some("serve")
+        && args.iter().position(|a| a == "--model").and_then(|i| args.get(i + 1)).is_some_and(|p| is_nano(std::path::Path::new(p)));
+    lora::init(if serve_q4 || serve_n5 { None } else { lora_path.as_deref() }, args.get(1).map(String::as_str) != Some("serve"))?;
     if args.get(1).map(String::as_str) == Some("verify") {
         let mut files: Vec<PathBuf> = args[2..].iter().map(PathBuf::from).collect();
         if files.is_empty() {
@@ -341,6 +348,32 @@ fn main() -> Result<()> {
         let kv = get("kv", "mix");
         unsafe { std::env::set_var("INKWELL_KV", &kv) };
         gpu::setup_cuda_path();
+        if serve_n5 {
+            // Mistral 5 Nano: one engine, no LoRA yet
+            if lora_path.is_some() {
+                anyhow::bail!("--lora: there is no LoRA for Mistral 5 Nano yet");
+            }
+            let files: &'static qwen4::Files = Box::leak(Box::new(qwen4::Files::open(&PathBuf::from(get("model", "")))?));
+            let gb: f64 = get("kv-cache-gb", "40").parse()?;
+            let disk = (gb > 0.0).then(|| server::DiskConf {
+                dir: PathBuf::from(get("kv-cache-dir", "kvcache")),
+                max_bytes: (gb * 1073741824.0) as u64,
+                min_tokens: get("kv-cache-min", "8192").parse().unwrap_or(8192),
+                keep: 0,
+            });
+            let models = server::N5Models { files, ctx: get("ctx", "32768").parse()?, disk };
+            return server::serve_n5(
+                models,
+                &get("host", "127.0.0.1"),
+                get("port", "8085").parse()?,
+                server_effort(&get("effort", "medium")),
+                PathBuf::from(get("profile", "inkwell-profile.json")),
+                get("max-tokens", "32768").parse()?,
+                loopguard::LoopConfig::parse(&get("loop-guard", "30:20"))
+                    .ok_or_else(|| anyhow::anyhow!("--loop-guard: use NGRAM:REPEATS (for example 30:20) or off"))?,
+                access,
+            );
+        }
         if serve_q4 {
             // Qwen4: one engine, the LoRA per request (a model name with "uncensored")
             let files: &'static qwen4::Files = Box::leak(Box::new(qwen4::Files::open(&PathBuf::from(get("model", "")))?));
@@ -925,7 +958,7 @@ fn main() -> Result<()> {
             let snap = eng.snapshot(true)?;
             let light = eng.snapshot(false)?;
             snap.write_to(&mut std::io::BufWriter::new(std::fs::File::create(&file)?), sig)?;
-            println!("snapshot at {split}: {} bytes ({} of KV rows)", snap.bytes(), eng.snapshot_bytes(split));
+            println!("snapshot at {split}: {} bytes (expected {}: recurrent state and KV rows)", snap.bytes(), eng.snapshot_bytes(split));
             let (h0, g0) = rest(&mut eng)?;
             println!("straight:            {h0:016x} {g0:?}");
             // in place, without the KV (the engine still holds the prompt's rows)
