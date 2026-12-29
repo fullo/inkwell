@@ -1,0 +1,5 @@
+LoRA F:/GitHub/Inference/models/lora-uncensored-nano/adapter_model.safetensors (rank 3, id 5ed08bc1eab63bec): 28 blocks
+mistral5 gpu: 13.82 GiB in VRAM, 2942 of 14336 experts in VRAM slots (profile none, cache on), the others read from the file, context 4096, KV f16
+loaded in 39.66s
+prompt 64 tok, GPU path 23.36 s (2.74 tok/s, chunks of 512), CPU reference 28.3 s; experts: 2942 in VRAM, 17920 picks, 4298 copied (24.0%), host copying 22.95 s
+generation 3 tok in 603.41ms (4.97 tok/s); experts 840 picks, 224 copied (26.7%), host copying 157.3 ms/token
