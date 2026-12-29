@@ -911,6 +911,7 @@ fn main() -> Result<()> {
             }
             return Ok(());
         }
+        #[cfg(not(target_os = "macos"))]
         Some("mistral5-snapcheck") => {
             // mistral5-snapcheck <gguf> <ids or @FILE> <split> [n_gen]: checkpoints of the CUDA path. Reads the
             // prompt up to `split`, takes a snapshot with the KV, reads the rest and generates n_gen tokens (greedy);
@@ -1003,6 +1004,7 @@ fn main() -> Result<()> {
             std::fs::remove_file(&file)?;
             Ok(())
         }
+        #[cfg(not(target_os = "macos"))]
         Some("mistral5-gpu") => {
             // mistral5-gpu <first part.gguf> <comma-separated token ids, or @FILE> <n_gen>: the CUDA path of Mistral 5
             // Nano, greedy. INKWELL_N5_CHECK=N also runs the CPU reference on the first N prompt tokens and prints,

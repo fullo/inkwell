@@ -8,9 +8,11 @@
 //! context). Snapshots are taken at the end of every prompt, before its last message and after each message marked
 //! with `cache_control`.
 
+#[cfg(not(target_os = "macos"))]
 use super::q4::{Rng, sample, token_cut};
 use super::*;
 use anyhow::bail;
+#[cfg(not(target_os = "macos"))]
 use crate::mistral5;
 
 /// The model name the clients see.
@@ -399,6 +401,7 @@ pub struct N5Models {
     pub disk: Option<DiskConf>,
 }
 
+#[cfg(not(target_os = "macos"))]
 struct N5 {
     eng: mistral5::gpu::Engine<'static>,
     /// host snapshots, the most recently used last
@@ -410,6 +413,7 @@ struct N5 {
     has_lora: bool,
 }
 
+#[cfg(not(target_os = "macos"))]
 /// The disk cache of snapshots: files `n5-<hash>-<tokens>.n5snap` in the --kv-cache-dir folder.
 struct Disk {
     conf: DiskConf,
@@ -417,8 +421,10 @@ struct Disk {
     files: Vec<(std::path::PathBuf, Vec<u32>)>,
 }
 
+#[cfg(not(target_os = "macos"))]
 const EXT: &str = "n5snap";
 
+#[cfg(not(target_os = "macos"))]
 impl N5 {
     fn sig(&self) -> String {
         format!("{}:lora-{}", self.sig_base, if self.lora_on { "on" } else { "off" })
@@ -529,6 +535,7 @@ impl N5 {
     }
 }
 
+#[cfg(not(target_os = "macos"))]
 /// Runs one request; returns the prompt's tokens and the positions of its snapshots to save to disk.
 fn n5_job(q: &mut N5, tok: &Tokenizer, job: &Job, marks: &Markers, status: &Arc<Mutex<Value>>) -> Result<(Vec<u32>, Vec<usize>)> {
     let toks = tok.encode(&job.prompt);
@@ -755,6 +762,7 @@ fn n5_job(q: &mut N5, tok: &Tokenizer, job: &Job, marks: &Markers, status: &Arc<
     Ok((toks, to_save))
 }
 
+#[cfg(not(target_os = "macos"))]
 /// The control tokens of the template the parser reacts to.
 struct Markers {
     think: u32,
@@ -763,6 +771,7 @@ struct Markers {
     args: u32,
 }
 
+#[cfg(not(target_os = "macos"))]
 pub(super) fn worker(models: N5Models, rx: Receiver<Job>, ready: Sender<Result<(), String>>, status: Arc<Mutex<Value>>) {
     let load = || -> Result<(N5, Tokenizer)> {
         let t = Instant::now();
@@ -836,6 +845,12 @@ pub(super) fn worker(models: N5Models, rx: Receiver<Job>, ready: Sender<Result<(
         }
         status.lock().unwrap()["activity"] = Value::Null;
     }
+}
+
+/// The Nano engine is CUDA-only: on macOS `serve` with a Nano file says so and stops.
+#[cfg(target_os = "macos")]
+pub(super) fn worker(_models: N5Models, _rx: Receiver<Job>, ready: Sender<Result<(), String>>, _status: Arc<Mutex<Value>>) {
+    let _ = ready.send(Err("Mistral 5 Nano runs on the CUDA engine only (no Metal engine yet)".to_string()));
 }
 
 #[cfg(test)]
