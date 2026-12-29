@@ -207,11 +207,19 @@ __device__ void q4_gemv2_impl(const u8* __restrict__ Wg, long long msg, const u8
                               const int* __restrict__ ids, const float* __restrict__ x, int x_stride, float* __restrict__ h,
                               int h_stride, int rows, int cols, int rpc) {
     extern __shared__ float xs[];
+    // the IQ3 grids (and the IQ3_XXS sign table) in shared memory, as in gemv_impl
+    __shared__ u32 s32[(T == T_IQ3_XXS) ? 256 : (T == T_IQ3_S) ? 512 : 1];
+    __shared__ u8 ssg[(T == T_IQ3_XXS) ? 128 : 1];
     int slot = blockIdx.y;
     int mat = ids ? ids[slot] : 0;
     const float* xin = x + (long long)slot * x_stride;
     for (int i = threadIdx.x; i < cols; i += blockDim.x) xs[i] = xin[i];
+    if constexpr (T == T_IQ3_XXS) for (int i = threadIdx.x; i < 256; i += blockDim.x) s32[i] = IQ3XXS_GRID[i];
+    if constexpr (T == T_IQ3_XXS) for (int i = threadIdx.x; i < 128; i += blockDim.x) ssg[i] = KSIGNS_IQ2XS[i];
+    if constexpr (T == T_IQ3_S) for (int i = threadIdx.x; i < 512; i += blockDim.x) s32[i] = IQ3S_GRID[i];
     __syncthreads();
+    const u32* g32 = (T == T_IQ3_XXS || T == T_IQ3_S) ? s32 : 0;
+    const u8* sg = (T == T_IQ3_XXS) ? ssg : 0;
     int warp = threadIdx.x >> 5, lane = threadIdx.x & 31, nw = blockDim.x >> 5;
     int G = cols >> 3;
     int r_end = min(rows, (int)(blockIdx.x + 1) * rpc);
@@ -224,8 +232,8 @@ __device__ void q4_gemv2_impl(const u8* __restrict__ Wg, long long msg, const u8
         #pragma unroll 2
         for (int g = lane; g < G; g += 32) {
             float v[8], w[8];
-            deq8<T>(gp, g, v);
-            deq8<T>(up, g, w);
+            deq8<T>(gp, g, v, 0, g32, sg);
+            deq8<T>(up, g, w, 0, g32, sg);
             const float4* xp = (const float4*)(xs + g * 8);
             float4 a = xp[0], c = xp[1];
             ag += v[0] * a.x + v[1] * a.y + v[2] * a.z + v[3] * a.w + v[4] * c.x + v[5] * c.y + v[6] * c.z + v[7] * c.w;
@@ -248,6 +256,8 @@ Q4_GEMV2(q4_gemv2_q5_k, T_Q5_K)
 Q4_GEMV2(q4_gemv2_q6_k, T_Q6_K)
 Q4_GEMV2(q4_gemv2_iq4_nl, T_IQ4_NL)
 Q4_GEMV2(q4_gemv2_iq4_xs, T_IQ4_XS)
+Q4_GEMV2(q4_gemv2_iq3_xxs, T_IQ3_XXS)
+Q4_GEMV2(q4_gemv2_iq3_s, T_IQ3_S)
 
 // hc_combine: res_s += y * 2 sigmoid(w_s)
 extern "C" __global__ void q4_hc_combine(float* res, const float* y, const float* w, int d, int hc) {

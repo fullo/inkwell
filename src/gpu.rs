@@ -127,6 +127,7 @@ pub(crate) fn tables_cuda() -> String {
     s += &arr("IQ2XS_GRID", "unsigned long long", &IQ2XS_GRID, true);
     s += &arr("IQ2S_GRID", "unsigned long long", &IQ2S_GRID, true);
     s += &arr("IQ3XXS_GRID", "unsigned int", &IQ3XXS_GRID, false);
+    s += &arr("IQ3S_GRID", "unsigned int", &IQ3S_GRID, false);
     s += &arr("KVALUES_IQ4NL", "signed char", &KVALUES_IQ4NL, false);
     s += &arr("KVALUES_FP4", "signed char", &KVALUES_FP4, false);
     s += &arr("IQ1S_GRID", "unsigned long long", &IQ1S_GRID, true);

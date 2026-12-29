@@ -40,13 +40,13 @@ pub fn compile() -> Result<cudarc::nvrtc::Ptx> {
 }
 
 const FUNCS: &[&str] = &[
-    "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs",
+    "gemv_f32", "gemv_f16", "gemv_bf16", "gemv_q8_0", "gemv_q4_k", "gemv_q5_k", "gemv_q6_k", "gemv_iq4_nl", "gemv_iq4_xs", "gemv_iq3_xxs", "gemv_iq3_s",
     "q4_embed", "q4_gnorm", "q4_hc_lo", "q4_hc_mixed", "q4_hc_down", "q4_hc_mixed_n", "q4_gemv2_q8_0", "q4_gemv2_q4_k", "q4_gemv2_q5_k",
-    "q4_gemv2_q6_k", "q4_gemv2_iq4_nl", "q4_gemv2_iq4_xs", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
+    "q4_gemv2_q6_k", "q4_gemv2_iq4_nl", "q4_gemv2_iq4_xs", "q4_gemv2_iq3_xxs", "q4_gemv2_iq3_s", "q4_hc_combine", "q4_gdn_conv", "q4_gdn_step", "q4_qk_post",
     "q4_qsa_pool", "q4_qsa_score", "q4_attn", "q4_topk", "q4_swiglu", "q4_moe_out", "q4_ple_gate", "q4_ple_gated",
     "q4_ple_conv", "q4_lora", "q4_lora_moe", "q4_lru", "q4_swap", "q4_count", "q4_qsa_select",
     // prompt reading in chunks
-    "gemm_f32", "gemm_f16", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq4_nl", "gemm_iq4_xs",
+    "gemm_f32", "gemm_f16", "gemm_bf16", "gemm_q8_0", "gemm_q4_k", "gemm_q5_k", "gemm_q6_k", "gemm_iq4_nl", "gemm_iq4_xs", "gemm_iq3_xxs", "gemm_iq3_s",
     "moe_sort", "q4_embed_b", "q4_gnorm_b", "q4_hc_lo_b", "q4_hc_mixed_b", "q4_hc_combine_b", "q4_gdn_conv_b", "q4_gdn_scan",
     "q4_qk_post_b", "q4_qsa_pool_b", "q4_qsa_score_b", "q4_qsa_select_b", "q4_attn_b", "q4_topk_b", "q4_moe_out_b",
     "q4_ple_gate_b", "q4_ple_gated_b", "q4_ple_conv_b", "q4_lora_b", "q4_lora_moe_b",
@@ -62,7 +62,9 @@ fn type_code(t: GgmlType) -> Result<i32> {
         GgmlType::Q5_K => 5,
         GgmlType::Q6_K => 6,
         GgmlType::IQ4_NL => 11,
+        GgmlType::IQ3_XXS => 10,
         GgmlType::IQ4_XS => 15,
+        GgmlType::IQ3_S => 16,
         t => bail!("Qwen4 GPU path: no kernel for weight type {t:?}"),
     })
 }
@@ -1024,6 +1026,8 @@ impl<'m> Engine<'m> {
             GgmlType::Q6_K => "gemv_q6_k",
             GgmlType::IQ4_NL => "gemv_iq4_nl",
             GgmlType::IQ4_XS => "gemv_iq4_xs",
+            GgmlType::IQ3_XXS => "gemv_iq3_xxs",
+            GgmlType::IQ3_S => "gemv_iq3_s",
             t => bail!("no gemv for {t:?}"),
         };
         let rpc = if w.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
@@ -1054,6 +1058,8 @@ impl<'m> Engine<'m> {
             GgmlType::Q6_K => "q4_gemv2_q6_k",
             GgmlType::IQ4_NL => "q4_gemv2_iq4_nl",
             GgmlType::IQ4_XS => "q4_gemv2_iq4_xs",
+            GgmlType::IQ3_XXS => "q4_gemv2_iq3_xxs",
+            GgmlType::IQ3_S => "q4_gemv2_iq3_s",
             _ => return Ok(false),
         };
         let rpc = if g.rows * n_slots >= 36 * 4 * 32 { 32 } else { 8 };
@@ -1531,6 +1537,8 @@ impl Engine<'_> {
             GgmlType::Q6_K => ("gemm_q6_k", 64),
             GgmlType::IQ4_NL => ("gemm_iq4_nl", 32),
             GgmlType::IQ4_XS => ("gemm_iq4_xs", 64),
+            GgmlType::IQ3_XXS => ("gemm_iq3_xxs", 32),
+            GgmlType::IQ3_S => ("gemm_iq3_s", 32),
             t => bail!("no gemm for {t:?}"),
         };
         let f = self.f.get(name).unwrap();
