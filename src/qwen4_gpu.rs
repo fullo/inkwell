@@ -1988,11 +1988,12 @@ impl Engine<'_> {
 /// The state at a position, in host memory: the recurrent part (delta-net states, convolution histories, PLE ring)
 /// and, when taken with `kv`, the KV rows, indexer keys and pooled blocks before the position. Without the KV a
 /// snapshot can be restored only while the engine still holds its tokens in those rows.
+/// The same format holds the Mistral 5 Nano's state (mistral5_gpu.rs), told apart by the signature.
 pub struct Snap {
     pub pos: usize,
-    toks: Vec<u32>,
-    data: Vec<u8>,
-    kv: Vec<u8>,
+    pub(crate) toks: Vec<u32>,
+    pub(crate) data: Vec<u8>,
+    pub(crate) kv: Vec<u8>,
 }
 
 const SNAP_MAGIC: &[u8; 8] = b"Q4SNAP01";

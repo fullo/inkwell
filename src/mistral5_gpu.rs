@@ -71,6 +71,34 @@ enum A {
 }
 
 /// Device and pinned host allocations, freed on drop.
+/// The quantized KV of one attention layer (kernels_mistral5.cu N5KV, one KV head of hd): the 8-bit ring of r8
+/// positions and/or the 4-bit store of c4. Returns the device struct and its parts: [q8 K, q8 V, s8 K, s8 V, q4 K,
+/// q4 V, s4 K, s4 V, tag].
+fn kv_quant(mem: &mut Mem, r8: usize, c4: usize, hd: usize) -> Result<(u64, [u64; 9])> {
+    let g = hd / 32;
+    let mut d = [0u64; 9];
+    for isv in 0..2 {
+        if r8 > 0 {
+            d[isv] = mem.dev(r8 * hd)?;
+            d[2 + isv] = mem.dev(r8 * g * 2)?;
+        }
+        if c4 > 0 {
+            d[4 + isv] = mem.dev(c4 * hd / 2)?;
+            d[6 + isv] = mem.dev(c4 * g * 2)?;
+        }
+    }
+    if r8 > 0 {
+        // no ring row holds a position yet
+        d[8] = mem.dev(r8 * 4)?;
+        unsafe { result::memset_d8_sync(d[8], 0xff, r8 * 4) }?;
+    }
+    let mut bytes: Vec<u8> = d.iter().flat_map(|x| x.to_le_bytes()).collect();
+    for v in [r8 as i32, c4 as i32, 1, 0] {
+        bytes.extend_from_slice(&v.to_le_bytes());
+    }
+    Ok((mem.up(&bytes)?, d))
+}
+
 struct Mem {
     list: Vec<(u64, bool)>,
     vram: usize,
@@ -136,7 +164,8 @@ enum Mx {
     /// proj: q, k, v, beta, alpha and gate as one matrix (the same rows in that order), when their types match
     Dp { q: T, k: T, v: T, gate: T, out: T, conv: u64, alpha: T, beta: T, a: u64, dt_bias: u64, norm: u64, s: u64, hist: u64, proj: Option<T> },
     /// proj: q, k, v and the indexer key as one matrix, when their types match
-    Attn { q: T, k: T, v: T, o: T, iqn: (u64, u64), ikn: (u64, u64), iq: T, ik: T, iproj: T, kc: u64, vc: u64, kidx: u64, slot: usize, proj: Option<T> },
+    /// kc, vc: the f16 KV (empty with a quantized KV); kq: the quantized KV (kernels_mistral5.cu N5KV), 0 for f16
+    Attn { q: T, k: T, v: T, o: T, iqn: (u64, u64), ikn: (u64, u64), iq: T, ik: T, iproj: T, kc: u64, vc: u64, kq: u64, kidx: u64, slot: usize, proj: Option<T> },
 }
 
 enum FfnG {
@@ -308,6 +337,11 @@ pub struct Engine<'m> {
     /// the prompt in chunks (INKWELL_N5_CHUNK=T, default 512; 0 or 1: token by token)
     ch: Option<Chunk>,
     ch_pend: [bool; 2],
+    /// the KV mode (INKWELL_KV) and, with a quantized KV, the parts of each attention layer (kv_quant, r8, c4)
+    pub kv_mode: crate::gpu::KvMode,
+    kv_parts: Vec<([u64; 9], usize, usize)>,
+    /// the tokens read, in order (the KV rows 0..pos hold them)
+    toks: Vec<u32>,
 }
 
 impl Drop for Engine<'_> {
@@ -370,6 +404,17 @@ impl<'m> Engine<'m> {
         let k = c.n_expert_used;
         let mut layers = Vec::with_capacity(c.n_layer);
         let mut n_attn = 0;
+        // the KV of the attention layers (INKWELL_KV): f16, or the 8-bit ring of r8 positions and/or the 4-bit store
+        // of c4 positions (kernels_mistral5.cu N5KV)
+        let kv_mode = crate::gpu::KvMode::from_env();
+        let kvq: Option<(usize, usize)> = match kv_mode {
+            crate::gpu::KvMode::F16 => None,
+            crate::gpu::KvMode::Q8 => Some((max_ctx, 0)),
+            crate::gpu::KvMode::Q4 => Some((0, max_ctx)),
+            crate::gpu::KvMode::Mix(n) if n >= max_ctx => Some((max_ctx, 0)),
+            crate::gpu::KvMode::Mix(n) => Some((n, max_ctx)),
+        };
+        let mut kv_parts: Vec<([u64; 9], usize, usize)> = Vec::new();
         let mut moe_src = Vec::new();
         let (mut up_bytes, mut down_bytes, mut ff_exp, mut ff_dense, mut ff_sh) = (0, 0, 0, 0, 0);
         for (il, l) in m.layers.iter().enumerate() {
@@ -417,8 +462,16 @@ impl<'m> Engine<'m> {
                         iq: mem.w(iq)?,
                         ik: pv[3],
                         iproj: mem.w(iproj)?,
-                        kc: mem.dev(max_ctx * c.head_dim * 2)?,
-                        vc: mem.dev(max_ctx * c.head_dim * 2)?,
+                        kc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * c.head_dim * 2 })?,
+                        vc: mem.dev(if kvq.is_some() { 0 } else { max_ctx * c.head_dim * 2 })?,
+                        kq: match kvq {
+                            Some((r8, c4)) => {
+                                let (p, d) = kv_quant(&mut mem, r8, c4, c.head_dim)?;
+                                kv_parts.push((d, r8, c4));
+                                p
+                            }
+                            None => 0,
+                        },
                         kidx: mem.dev(max_ctx * c.idx_dim * 4)?,
                         slot: n_attn - 1,
                         proj,
@@ -654,9 +707,15 @@ impl<'m> Engine<'m> {
             Err(_) => None,
         };
         eprintln!(
-            "mistral5 gpu: {:.2} GiB in VRAM, {n_fit} of {n_g} experts in VRAM slots (profile {source}, cache {}), the others read from the file, context {max_ctx}",
+            "mistral5 gpu: {:.2} GiB in VRAM, {n_fit} of {n_g} experts in VRAM slots (profile {source}, cache {}), the others read from the file, context {max_ctx}, KV {}",
             mem.vram as f64 / 1073741824.0,
-            if lru { "on" } else { "off" }
+            if lru { "on" } else { "off" },
+            match kv_mode {
+                crate::gpu::KvMode::F16 => "f16".to_string(),
+                crate::gpu::KvMode::Q8 => "q8".to_string(),
+                crate::gpu::KvMode::Q4 => "q4".to_string(),
+                crate::gpu::KvMode::Mix(n) => format!("mix:{n}"),
+            }
         );
         let ex = Experts {
             k,
@@ -710,6 +769,9 @@ impl<'m> Engine<'m> {
             prof: (std::env::var_os("INKWELL_NO_GRAPH").is_some() && std::env::var_os("INKWELL_N5_PROF").is_some()).then(|| (std::time::Instant::now(), [0f64; 8])),
             ch,
             ch_pend: [false; 2],
+            kv_mode,
+            kv_parts,
+            toks: Vec::new(),
         })
     }
 
@@ -744,6 +806,7 @@ impl<'m> Engine<'m> {
             unsafe { result::memset_d8_sync(p, 0, n) }?;
         }
         self.pos = 0;
+        self.toks.clear();
         Ok(())
     }
 
@@ -850,7 +913,7 @@ impl<'m> Engine<'m> {
                 )?;
                 self.mv(out, b.o, b.y)
             }
-            Mx::Attn { q, k, v, o, iqn, ikn, iq, ik, iproj, kc, vc, kidx, slot, proj } => {
+            Mx::Attn { q, k, v, o, iqn, ikn, iq, ik, iproj, kc, vc, kq, kidx, slot, proj } => {
                 let (id, ih) = (c.idx_dim, c.idx_heads);
                 if let Some(p) = proj {
                     self.mv(p, b.x, b.q)?;
@@ -865,7 +928,7 @@ impl<'m> Engine<'m> {
                     1,
                     256,
                     0,
-                    &[A::P(b.kk), A::P(b.vv), A::P(b.kr), A::P(ikn.0), A::P(ikn.1), A::P(*kc), A::P(*vc), A::P(*kidx), A::P(b.par), A::I(c.head_dim as i32), A::I(id as i32), A::F(c.ln_eps)],
+                    &[A::P(b.kk), A::P(b.vv), A::P(b.kr), A::P(ikn.0), A::P(ikn.1), A::P(*kc), A::P(*vc), A::P(*kidx), A::P(b.par), A::I(c.head_dim as i32), A::I(id as i32), A::F(c.ln_eps), A::P(*kq)],
                 )?;
                 let n = self.pos + 1;
                 let meta = b.meta[*slot];
@@ -914,7 +977,7 @@ impl<'m> Engine<'m> {
                     c.n_head as u32,
                     256,
                     0,
-                    &[A::P(b.q), A::P(*kc), A::P(*vc), A::P(meta + 8), A::P(meta), A::P(b.sc), A::P(b.ao), A::I(max_cells as i32), A::F(1.0 / (c.head_dim as f32).sqrt())],
+                    &[A::P(b.q), A::P(*kc), A::P(*vc), A::P(meta + 8), A::P(meta), A::P(b.sc), A::P(b.ao), A::I(max_cells as i32), A::F(1.0 / (c.head_dim as f32).sqrt()), A::P(*kq)],
                 )?;
                 self.mv(o, b.ao, b.y)
             }
@@ -1118,6 +1181,7 @@ impl<'m> Engine<'m> {
         unsafe { result::memcpy_dtoh_async(&mut logits, self.b.logits, cs) }?;
         self.stream.synchronize()?;
         self.pos += 1;
+        self.toks.push(token);
         Ok(logits)
     }
 
@@ -1280,6 +1344,7 @@ impl Engine<'_> {
         }
         self.stream.synchronize()?;
         self.pos += n;
+        self.toks.extend_from_slice(tokens);
         Ok(out)
     }
 
@@ -1326,7 +1391,7 @@ impl Engine<'_> {
                 )?;
                 self.gemm(out, ch.o, ch.y, n)
             }
-            Mx::Attn { q, k, v, o, iqn, ikn, iq, iproj, kc, vc, kidx, proj, .. } => {
+            Mx::Attn { q, k, v, o, iqn, ikn, iq, iproj, kc, vc, kq, kidx, proj, .. } => {
                 let p = proj.context("no stacked projection")?;
                 let (id, ih) = (c.idx_dim, c.idx_heads);
                 let stride = p.rows;
@@ -1353,6 +1418,7 @@ impl Engine<'_> {
                         A::I(c.head_dim as i32),
                         A::I(id as i32),
                         A::F(c.ln_eps),
+                        A::P(*kq),
                     ],
                 )?;
                 let mstride = 2 + c.idx_topk;
@@ -1383,7 +1449,7 @@ impl Engine<'_> {
                     (c.n_head as u32, n as u32, 1),
                     256,
                     0,
-                    &[A::P(ch.proj), A::I(stride as i32), A::P(*kc), A::P(*vc), A::P(ch.meta), A::I(mstride as i32), A::P(ch.ao), A::I(c.n_head as i32), A::F(1.0 / (c.head_dim as f32).sqrt())],
+                    &[A::P(ch.proj), A::I(stride as i32), A::P(*kc), A::P(*vc), A::P(ch.meta), A::I(mstride as i32), A::P(ch.ao), A::I(c.n_head as i32), A::F(1.0 / (c.head_dim as f32).sqrt()), A::P(*kq)],
                 )?;
                 self.gemm(o, ch.ao, ch.y, n)
             }
@@ -1560,6 +1626,108 @@ impl Engine<'_> {
         }
         self.ch_pend = pend;
         self.ex.route_s += t0.elapsed().as_secs_f64();
+        Ok(())
+    }
+}
+
+/// Checkpoints: the state at a position in host memory (qwen4_gpu.rs `Snap`, the same format), the recurrent part
+/// (DeltaProduct states, conv histories) and, taken with `kv`, the KV rows and indexer keys before the position.
+impl Engine<'_> {
+    /// The tokens the engine has read, in order.
+    pub fn tokens(&self) -> &[u32] {
+        &self.toks
+    }
+
+    pub fn max_ctx(&self) -> usize {
+        self.max_ctx
+    }
+
+    /// The device regions of the KV rows before `pos`, in a fixed order: (address, bytes).
+    fn kv_regions(&self, pos: usize) -> Vec<(u64, usize)> {
+        let c = &self.m.cfg;
+        let (hd, g) = (c.head_dim, c.head_dim / 32);
+        let mut v = Vec::new();
+        for l in &self.layers {
+            let Mx::Attn { kc, vc, kidx, slot, .. } = &l.mx else { continue };
+            match self.kv_parts.get(*slot) {
+                None => {
+                    v.push((*kc, pos * hd * 2));
+                    v.push((*vc, pos * hd * 2));
+                }
+                Some(&(d, r8, c4)) => {
+                    if c4 > 0 {
+                        for isv in 0..2 {
+                            v.push((d[4 + isv], pos * hd / 2));
+                            v.push((d[6 + isv], pos * g * 2));
+                        }
+                    }
+                    if r8 > 0 {
+                        let n = pos.min(r8);
+                        for isv in 0..2 {
+                            v.push((d[isv], n * hd));
+                            v.push((d[2 + isv], n * g * 2));
+                        }
+                        v.push((d[8], n * 4));
+                    }
+                }
+            }
+            v.push((*kidx, pos * c.idx_dim * 4));
+        }
+        v
+    }
+
+    /// Bytes of a snapshot with its KV at `pos`.
+    pub fn snapshot_bytes(&self, pos: usize) -> usize {
+        self.state.iter().map(|s| s.1).sum::<usize>() + self.kv_regions(pos).iter().map(|r| r.1).sum::<usize>()
+    }
+
+    /// Copy the state to host memory; `kv`: with the KV rows before the position.
+    pub fn snapshot(&self, kv: bool) -> Result<crate::qwen4::gpu::Snap> {
+        self.stream.synchronize()?;
+        let read = |regions: &[(u64, usize)]| -> Result<Vec<u8>> {
+            let n: usize = regions.iter().map(|s| s.1).sum();
+            let mut data = vec![0u8; n];
+            let mut o = 0;
+            for &(p, b) in regions {
+                if b > 0 {
+                    unsafe { result::memcpy_dtoh_sync(&mut data[o..o + b], p) }?;
+                }
+                o += b;
+            }
+            Ok(data)
+        };
+        let data = read(&self.state)?;
+        let kv = if kv { read(&self.kv_regions(self.pos))? } else { Vec::new() };
+        Ok(crate::qwen4::gpu::Snap { pos: self.pos, toks: self.toks.clone(), data, kv })
+    }
+
+    /// Go back to a snapshot. Without its KV the engine must still hold the snapshot's tokens in its rows.
+    pub fn restore(&mut self, s: &crate::qwen4::gpu::Snap) -> Result<()> {
+        let holds = self.toks.len() >= s.pos && self.toks[..s.pos] == s.toks[..];
+        if s.toks.len() != s.pos || s.pos > self.max_ctx || (!holds && !s.has_kv()) {
+            bail!("snapshot at {} does not match the engine", s.pos);
+        }
+        self.stream.synchronize()?;
+        let write = |regions: &[(u64, usize)], data: &[u8]| -> Result<()> {
+            let n: usize = regions.iter().map(|s| s.1).sum();
+            if n != data.len() {
+                bail!("snapshot of another layout ({} bytes, {n} expected)", data.len());
+            }
+            let mut o = 0;
+            for &(p, b) in regions {
+                if b > 0 {
+                    unsafe { result::memcpy_htod_sync(p, &data[o..o + b]) }?;
+                }
+                o += b;
+            }
+            Ok(())
+        };
+        write(&self.state, &s.data)?;
+        if !holds {
+            write(&self.kv_regions(s.pos), &s.kv)?;
+        }
+        self.pos = s.pos;
+        self.toks = s.toks.clone();
         Ok(())
     }
 }

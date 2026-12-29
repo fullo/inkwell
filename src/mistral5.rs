@@ -584,6 +584,11 @@ impl Model {
             vv = qsim(GgmlType::F16, &vv).unwrap();
             qs = qsim(GgmlType::F16, &qs).unwrap();
         }
+        // INKWELL_N5_REF_KV=q8|q4: the KV quantization of the GPU engine (kernels_mistral5.cu N5KV), to check it
+        if let Some(bits) = ref_kv_bits() {
+            crate::qwen4::kv_sim(&mut kk, bits);
+            crate::qwen4::kv_sim(&mut vv, bits);
+        }
         kc.extend_from_slice(&kk);
         vc.extend_from_slice(&vv);
         // the indexer key of this token (kept in the KV cache's type)
@@ -720,4 +725,13 @@ impl Model {
         st.pos += 1;
         Ok(self.output.mv(&x))
     }
+}
+
+fn ref_kv_bits() -> Option<u32> {
+    static B: std::sync::OnceLock<Option<u32>> = std::sync::OnceLock::new();
+    *B.get_or_init(|| match std::env::var("INKWELL_N5_REF_KV").as_deref() {
+        Ok("q8") => Some(8),
+        Ok("q4") => Some(4),
+        _ => None,
+    })
 }

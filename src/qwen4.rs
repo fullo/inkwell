@@ -240,7 +240,7 @@ fn ref_kv_bits() -> Option<u32> {
 
 /// Round a K or V row as the GPU's quantized KV stores it: groups of 32, scale amax/127 (8 bits) or amax/7 (4 bits,
 /// -7..7), kept in f16.
-fn kv_sim(x: &mut [f32], bits: u32) {
+pub(crate) fn kv_sim(x: &mut [f32], bits: u32) {
     let qmax = if bits == 8 { 127.0 } else { 7.0 };
     for b in x.chunks_mut(32) {
         let amax = b.iter().fold(0f32, |m, v| m.max(v.abs()));

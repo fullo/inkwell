@@ -865,6 +865,93 @@ fn main() -> Result<()> {
             Ok(())
         }
         #[cfg(not(target_os = "macos"))]
+        Some("mistral5-snapcheck") => {
+            // mistral5-snapcheck <gguf> <ids or @FILE> <split> [n_gen]: checkpoints of the CUDA path. Reads the
+            // prompt up to `split`, takes a snapshot with the KV, reads the rest and generates n_gen tokens (greedy);
+            // then reads other tokens over the KV and goes back to the snapshot from memory, from a file and (without
+            // its KV, while the engine holds its tokens) in place, and generates again. Prints a hash of the logits of
+            // every run: they must be the same.
+            gpu::setup_cuda_path();
+            let files = qwen4::Files::open(&path)?;
+            let m = mistral5::Model::load(&files)?;
+            let ids_arg = match args[3].strip_prefix('@') {
+                Some(f) => std::fs::read_to_string(f)?,
+                None => args[3].clone(),
+            };
+            let toks: Vec<u32> = ids_arg.trim().split(',').map(|s| s.trim().parse()).collect::<Result<_, _>>()?;
+            let split: usize = args[4].parse()?;
+            let n_gen: usize = args.get(5).map(|s| s.parse()).transpose()?.unwrap_or(16);
+            let ctx: usize = std::env::var("INKWELL_CTX").ok().map(|s| s.parse()).transpose()?.unwrap_or(4096);
+            let mut eng = mistral5::gpu::Engine::new(&m, ctx)?;
+            let chunk = eng.chunk_len().max(1);
+            let read = |eng: &mut mistral5::gpu::Engine, ts: &[u32]| -> anyhow::Result<Vec<f32>> {
+                let mut last = Vec::new();
+                for piece in ts.chunks(chunk) {
+                    last = if eng.chunk_len() > 0 { eng.forward_chunk(piece, false)? } else {
+                        let mut l = Vec::new();
+                        for &t in piece {
+                            l = eng.forward(t)?;
+                        }
+                        l
+                    };
+                }
+                Ok(last)
+            };
+            // the rest of the prompt and n_gen greedy tokens: (fnv hash of every logit row, generated ids)
+            let rest = |eng: &mut mistral5::gpu::Engine| -> anyhow::Result<(u64, Vec<u32>)> {
+                let mut h = 0xcbf29ce484222325u64;
+                let mut eat = |l: &[f32]| {
+                    for v in l {
+                        for b in v.to_le_bytes() {
+                            h = (h ^ b as u64).wrapping_mul(0x100000001b3);
+                        }
+                    }
+                };
+                let mut l = read(eng, &toks[split..])?;
+                eat(&l);
+                let mut out = Vec::new();
+                for _ in 0..n_gen {
+                    let t = l.iter().enumerate().fold(0, |b, (j, &v)| if v > l[b] { j } else { b }) as u32;
+                    out.push(t);
+                    l = eng.forward(t)?;
+                    eat(&l);
+                }
+                Ok((h, out))
+            };
+            let dir = std::env::var("TMP").unwrap_or_else(|_| ".".into());
+            let file = std::path::Path::new(&dir).join("n5-snapcheck.n5snap");
+            let sig = "snapcheck";
+            read(&mut eng, &toks[..split])?;
+            let snap = eng.snapshot(true)?;
+            let light = eng.snapshot(false)?;
+            snap.write_to(&mut std::io::BufWriter::new(std::fs::File::create(&file)?), sig)?;
+            println!("snapshot at {split}: {} bytes ({} of KV rows)", snap.bytes(), eng.snapshot_bytes(split));
+            let (h0, g0) = rest(&mut eng)?;
+            println!("straight:            {h0:016x} {g0:?}");
+            // in place, without the KV (the engine still holds the prompt's rows)
+            eng.restore(&light)?;
+            let (h1, g1) = rest(&mut eng)?;
+            println!("restore in place:    {h1:016x} {}", if h1 == h0 && g1 == g0 { "same" } else { "DIFFERENT" });
+            // other tokens over the KV, then the snapshot from memory
+            eng.reset()?;
+            let other: Vec<u32> = toks.iter().rev().cloned().collect();
+            read(&mut eng, &other[..other.len().min(split + 64)])?;
+            eng.restore(&snap)?;
+            let (h2, g2) = rest(&mut eng)?;
+            println!("restore from memory: {h2:016x} {}", if h2 == h0 && g2 == g0 { "same" } else { "DIFFERENT" });
+            eng.reset()?;
+            read(&mut eng, &other[..other.len().min(split + 64)])?;
+            let s2 = qwen4::gpu::Snap::read_from(&mut std::io::BufReader::new(std::fs::File::open(&file)?), sig)?;
+            eng.restore(&s2)?;
+            let (h3, g3) = rest(&mut eng)?;
+            println!("restore from file:   {h3:016x} {}", if h3 == h0 && g3 == g0 { "same" } else { "DIFFERENT" });
+            if qwen4::gpu::Snap::read_from(&mut std::io::BufReader::new(std::fs::File::open(&file)?), "other").is_ok() {
+                anyhow::bail!("a snapshot was read with another signature");
+            }
+            println!("another signature: refused");
+            std::fs::remove_file(&file)?;
+            Ok(())
+        }
         Some("mistral5-gpu") => {
             // mistral5-gpu <first part.gguf> <comma-separated token ids, or @FILE> <n_gen>: the CUDA path of Mistral 5
             // Nano, greedy. INKWELL_N5_CHECK=N also runs the CPU reference on the first N prompt tokens and prints,

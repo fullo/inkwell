@@ -8,6 +8,68 @@
 #define N5_HD 256  // attention head size (attention.key_length)
 #define N5_NEG_INF __int_as_float(0xff800000)
 
+// quantized KV cache of the attention layers (INKWELL_KV q8, q4, mix[:N]), the format of kernels_qwen4.cu Q4KV with
+// one KV head of N5_HD: an 8-bit ring of the latest r8 positions and/or a 4-bit store of every position, groups of
+// 32 values (one warp) with an f16 scale. A row is read from the ring when the ring still holds that position (tag),
+// else from the 4-bit store, so a checkpoint that goes back never reads a row of a later position.
+struct N5KV {
+    u64 q8[2], s8[2];  // [K, V]: int8 [r8][N5_HD], f16 scales [r8][8]
+    u64 q4[2], s4[2];  // [K, V]: packed int4 [c4][N5_HD / 2], f16 scales [c4][8]
+    u64 tag;           // int [r8]: the position each ring row holds
+    int r8, c4, nkv, pad;
+};
+
+// store value t of row pos of K (isv 0) or V (isv 1), in the ring too when `ring`; every thread of the warp calls it
+__device__ __forceinline__ void n5kv_store(const N5KV* d, int isv, int pos, float v, int t, bool ring) {
+    float am = fabsf(v);
+    for (int o = 16; o > 0; o >>= 1) am = fmaxf(am, __shfl_xor_sync(0xffffffffu, am, o));
+    int g = t >> 5, lane = t & 31;
+    if (d->r8 > 0 && ring) {
+        long long row = pos % d->r8;
+        float sc = am / 127.0f, inv = sc > 0.0f ? 1.0f / sc : 0.0f;
+        ((signed char*)d->q8[isv])[row * N5_HD + t] = (signed char)__float2int_rn(v * inv);
+        if (lane == 0) ((u16*)d->s8[isv])[row * 8 + g] = f2h(sc);
+    }
+    if (d->c4 > 0) {
+        long long row = pos;
+        float sc = am / 7.0f, inv = sc > 0.0f ? 1.0f / sc : 0.0f;
+        int q = min(7, max(-7, __float2int_rn(v * inv))) + 8;
+        int qn = __shfl_down_sync(0xffffffffu, q, 1);
+        if ((t & 1) == 0) ((u8*)d->q4[isv])[row * (N5_HD / 2) + (t >> 1)] = (u8)(q | (qn << 4));
+        if (lane == 0) ((u16*)d->s4[isv])[row * 8 + g] = f2h(sc);
+    }
+}
+
+// the 8 values [e, e + 8) of row j
+__device__ __forceinline__ void n5kv_load8(const N5KV* d, int isv, int j, int e, float* out) {
+    if (d->r8 > 0 && ((const int*)d->tag)[j % d->r8] == j) {
+        long long row = j % d->r8;
+        float sc = h2f(((const u16*)d->s8[isv])[row * 8 + (e >> 5)]);
+        const signed char* q = (const signed char*)d->q8[isv] + row * N5_HD + e;
+        for (int i = 0; i < 8; i++) out[i] = q[i] * sc;
+    } else {
+        long long row = j;
+        float sc = h2f(((const u16*)d->s4[isv])[row * 8 + (e >> 5)]);
+        const u8* q = (const u8*)d->q4[isv] + row * (N5_HD / 2) + (e >> 1);
+        for (int i = 0; i < 4; i++) {
+            u8 b = q[i];
+            out[2 * i] = ((int)(b & 0xf) - 8) * sc;
+            out[2 * i + 1] = ((int)(b >> 4) - 8) * sc;
+        }
+    }
+}
+
+// value e of row j
+__device__ __forceinline__ float n5kv_load1(const N5KV* d, int isv, int j, int e) {
+    if (d->r8 > 0 && ((const int*)d->tag)[j % d->r8] == j) {
+        long long row = j % d->r8;
+        return ((const signed char*)d->q8[isv])[row * N5_HD + e] * h2f(((const u16*)d->s8[isv])[row * 8 + (e >> 5)]);
+    }
+    long long row = j;
+    u8 b = ((const u8*)d->q4[isv])[row * (N5_HD / 2) + (e >> 1)];
+    return ((int)((e & 1) ? (b >> 4) : (b & 0xf)) - 8) * h2f(((const u16*)d->s4[isv])[row * 8 + (e >> 5)]);
+}
+
 __device__ __forceinline__ float n5_sigm(float x) { return 1.0f / (1.0f + expf(-x)); }
 __device__ __forceinline__ float n5_silu(float x) { return x * n5_sigm(x); }
 // relu(16 tanh(x/16))^2 (relu_sqr)
@@ -212,12 +274,20 @@ extern "C" __global__ void n5_lnorm(const float* x, const float* w, const float*
 
 // this token's K and V into the f16 cache at pos, and its indexer key (layer norm of the raw key) into kidx
 extern "C" __global__ void n5_kv_store(const float* kk, const float* vv, const float* kr, const float* kw, const float* kb,
-                                       u16* kc, u16* vc, float* kidx, const int* p, int hd, int id, float eps) {
+                                       u16* kc, u16* vc, float* kidx, const int* p, int hd, int id, float eps,
+                                       const N5KV* kq) {
     __shared__ float red[32];
     const int pos = p[0];
-    for (int i = threadIdx.x; i < hd; i += blockDim.x) {
-        kc[(long long)pos * hd + i] = f2h(kk[i]);
-        vc[(long long)pos * hd + i] = f2h(vv[i]);
+    if (kq) {
+        // blockDim = N5_HD = hd
+        n5kv_store(kq, 0, pos, kk[threadIdx.x], threadIdx.x, true);
+        n5kv_store(kq, 1, pos, vv[threadIdx.x], threadIdx.x, true);
+        if (threadIdx.x == 0 && kq->r8 > 0) ((int*)kq->tag)[pos % kq->r8] = pos;
+    } else {
+        for (int i = threadIdx.x; i < hd; i += blockDim.x) {
+            kc[(long long)pos * hd + i] = f2h(kk[i]);
+            vc[(long long)pos * hd + i] = f2h(vv[i]);
+        }
     }
     float x = threadIdx.x < id ? kr[threadIdx.x] : 0.0f;
     float mean = block_sum(x, red) / (float)id;
@@ -249,7 +319,8 @@ extern "C" __global__ void n5_idx_score(const float* q, const float* w, const fl
 // attention of one query head per CTA (256 threads) over the cells: meta = [number of cells, sparse]; sparse: the
 // cells are listed in `cells`, else they are 0..n-1. K, V: f16 [pos][N5_HD] (one KV head). sc: [heads][max cells]
 extern "C" __global__ void __launch_bounds__(256) n5_attn(const float* q, const u16* kc, const u16* vc, const int* cells,
-                                                         const int* meta, float* sc, float* out, int max_cells, float scale) {
+                                                         const int* meta, float* sc, float* out, int max_cells, float scale,
+                                                         const N5KV* kq) {
     __shared__ float qs[N5_HD];
     __shared__ float red[32];
     const int h = blockIdx.x, t = threadIdx.x, warp = t >> 5, lane = t & 31;
@@ -260,10 +331,17 @@ extern "C" __global__ void __launch_bounds__(256) n5_attn(const float* q, const 
     float mx = N5_NEG_INF;
     for (int j = warp; j < n; j += 8) {
         int c = sparse ? cells[j] : j;
-        const u16* kr = kc + (long long)c * N5_HD + lane * 8;
         float d = 0.0f;
-        #pragma unroll
-        for (int i = 0; i < 8; i++) d += qs[lane * 8 + i] * h2f(kr[i]);
+        if (kq) {
+            float kx[8];
+            n5kv_load8(kq, 0, c, lane * 8, kx);
+            #pragma unroll
+            for (int i = 0; i < 8; i++) d += qs[lane * 8 + i] * kx[i];
+        } else {
+            const u16* kr = kc + (long long)c * N5_HD + lane * 8;
+            #pragma unroll
+            for (int i = 0; i < 8; i++) d += qs[lane * 8 + i] * h2f(kr[i]);
+        }
         d = warp_sum(d) * scale;
         if (lane == 0) s[j] = d;
         mx = fmaxf(mx, d);
@@ -286,7 +364,7 @@ extern "C" __global__ void __launch_bounds__(256) n5_attn(const float* q, const 
     float acc = 0.0f;
     for (int j = 0; j < n; j++) {
         int c = sparse ? cells[j] : j;
-        acc += s[j] / z * h2f(vc[(long long)c * N5_HD + t]);
+        acc += s[j] / z * (kq ? n5kv_load1(kq, 1, c, t) : h2f(vc[(long long)c * N5_HD + t]));
     }
     out[h * N5_HD + t] = acc;
 }
@@ -728,13 +806,23 @@ extern "C" __global__ void __launch_bounds__(256) n5_dp_b(const float* mixed, in
 
 // n5_kv_store per token: proj [T][stride] with K at ok, V at ov, the raw indexer key at oi; positions p0 + t
 extern "C" __global__ void n5_kv_store_b(const float* proj, int stride, int ok, int ov, int oi, const float* kw, const float* kb,
-                                         u16* kc, u16* vc, float* kidx, int p0, int hd, int id, float eps) {
+                                         u16* kc, u16* vc, float* kidx, int p0, int hd, int id, float eps,
+                                         const N5KV* kq) {
     __shared__ float red[32];
     const int tok = blockIdx.x, pos = p0 + tok;
     const float* pr = proj + (long long)tok * stride;
-    for (int i = threadIdx.x; i < hd; i += blockDim.x) {
-        kc[(long long)pos * hd + i] = f2h(pr[ok + i]);
-        vc[(long long)pos * hd + i] = f2h(pr[ov + i]);
+    if (kq) {
+        // blockDim = N5_HD = hd. With a ring shorter than the chunk, only the last token of the chunk that maps to a
+        // ring row writes it (and its tag); the earlier ones are read from the 4-bit store.
+        bool ring = kq->r8 > 0 && tok + kq->r8 >= (int)gridDim.x;
+        n5kv_store(kq, 0, pos, pr[ok + threadIdx.x], threadIdx.x, ring);
+        n5kv_store(kq, 1, pos, pr[ov + threadIdx.x], threadIdx.x, ring);
+        if (threadIdx.x == 0 && ring) ((int*)kq->tag)[pos % kq->r8] = pos;
+    } else {
+        for (int i = threadIdx.x; i < hd; i += blockDim.x) {
+            kc[(long long)pos * hd + i] = f2h(pr[ok + i]);
+            vc[(long long)pos * hd + i] = f2h(pr[ov + i]);
+        }
     }
     float x = threadIdx.x < id ? pr[oi + threadIdx.x] : 0.0f;
     float mean = block_sum(x, red) / (float)id;
@@ -755,7 +843,8 @@ extern "C" __global__ void n5_meta_dense_b(int* meta, int mstride, int p0, int T
 // attention of the chunk: CTA (head, token), 8 warps with an online softmax each over a share of the token's cells
 // (meta + t * mstride), merged at the end; lane l holds dims [8l, 8l + 8). q: [T][stride] (heads first)
 extern "C" __global__ void __launch_bounds__(256) n5_attn_b(const float* q, int stride, const u16* kc, const u16* vc,
-                                                           const int* meta, int mstride, float* out, int nh, float scale) {
+                                                           const int* meta, int mstride, float* out, int nh, float scale,
+                                                           const N5KV* kq) {
     __shared__ float wm[8], wl[8];
     __shared__ float wacc[8][N5_HD];
     const int h = blockIdx.x, tok = blockIdx.y, warp = threadIdx.x >> 5, lane = threadIdx.x & 31;
@@ -769,17 +858,27 @@ extern "C" __global__ void __launch_bounds__(256) n5_attn_b(const float* q, int 
     for (int i = 0; i < 8; i++) acc[i] = 0.0f;
     for (int j = warp; j < n; j += 8) {
         int c = sparse ? cells[j] : j;
-        const u16* kr = kc + (long long)c * N5_HD + lane * 8;
+        float kx[8], vx[8];
+        if (kq) {
+            n5kv_load8(kq, 0, c, lane * 8, kx);
+            n5kv_load8(kq, 1, c, lane * 8, vx);
+        } else {
+            const u16* kr = kc + (long long)c * N5_HD + lane * 8;
+            const u16* vr = vc + (long long)c * N5_HD + lane * 8;
+            for (int i = 0; i < 8; i++) {
+                kx[i] = h2f(kr[i]);
+                vx[i] = h2f(vr[i]);
+            }
+        }
         float d = 0.0f;
         #pragma unroll
-        for (int i = 0; i < 8; i++) d += qv[i] * h2f(kr[i]);
+        for (int i = 0; i < 8; i++) d += qv[i] * kx[i];
         d = warp_sum(d) * scale;
         float mn = fmaxf(m, d);
         float corr = expf(m - mn), p = expf(d - mn);
         l = l * corr + p;
-        const u16* vr = vc + (long long)c * N5_HD + lane * 8;
         #pragma unroll
-        for (int i = 0; i < 8; i++) acc[i] = acc[i] * corr + p * h2f(vr[i]);
+        for (int i = 0; i < 8; i++) acc[i] = acc[i] * corr + p * vx[i];
         m = mn;
     }
     if (lane == 0) {
