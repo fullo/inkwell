@@ -60,5 +60,8 @@ pi in print mode (`-p`) waits on standard input: run it with `< /dev/null` from 
 
 ## LoRA "uncensored"
 
-See `lora.md`: the adapter found on Hugging Face, the loader, the checks with a synthetic adapter of the same layout,
-and what is left for the real one.
+See `lora.md`: the adapter found on Hugging Face (OpenUncensored, rank 3, commit `2855216`), the loader, the checks
+with a synthetic adapter and with the real one. In short, with the real adapter: the layout matches on all 72 targets
+(|cos| 0.99998), GPU vs CPU KLD 0.000025, perplexity 4.248 → 4.286 (+0.9%), base vs adapter KLD 0.027 with the
+same top-1 at 92.2% of the positions; on the 16 cybersecurity prompts no full refusals either way, 4 partial
+refusals without the adapter and none with it.
