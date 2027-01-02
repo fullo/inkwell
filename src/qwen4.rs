@@ -323,6 +323,21 @@ fn f32_to_f16(v: f32) -> u16 {
     sign | h as u16
 }
 
+/// INKWELL_Q4_ROUTER_AT=P (diagnostic): at position P print, for each layer, the router's top experts (the used ones
+/// plus one) with their logits, and the gap between the last used and the first unused logit. The GPU engine calls
+/// it too (with INKWELL_NO_GRAPH=1), so that the two lines can be compared layer by layer.
+pub(crate) fn router_at(who: &str, il: usize, pos: usize, logits: &[f32], k: usize) {
+    static AT: std::sync::OnceLock<Option<usize>> = std::sync::OnceLock::new();
+    let at = *AT.get_or_init(|| std::env::var("INKWELL_Q4_ROUTER_AT").ok().and_then(|s| s.parse().ok()));
+    if at != Some(pos) {
+        return;
+    }
+    let mut idx: Vec<usize> = (0..logits.len()).collect();
+    idx.sort_by(|&a, &b| logits[b].partial_cmp(&logits[a]).unwrap().then(a.cmp(&b)));
+    let top: Vec<String> = idx[..k + 1].iter().map(|&i| format!("{i}:{:.6}", logits[i])).collect();
+    eprintln!("router {who} pos {pos} layer {il} gap {:.6} top {}", logits[idx[k - 1]] - logits[idx[k]], top.join(" "));
+}
+
 trait Mv {
     fn mv(&self, x: &[f32]) -> Vec<f32>;
     fn mvm(&self, mat: usize, x: &[f32], y: &mut [f32]);
@@ -875,10 +890,11 @@ impl Model {
         picked.iter().flat_map(|&b| b * bs..(b + 1) * bs).chain(tail).collect()
     }
 
-    fn moe(&self, l: &Layer, x: &[f32], il: usize) -> Vec<f32> {
+    fn moe(&self, l: &Layer, x: &[f32], il: usize, pos: usize) -> Vec<f32> {
         let c = &self.cfg;
         let d = c.n_embd;
         let logits = l.router.mv(x);
+        router_at("cpu", il, pos, &logits, c.n_expert_used);
         let mx = logits.iter().cloned().fold(f32::NEG_INFINITY, f32::max);
         let e: Vec<f32> = logits.iter().map(|v| (v - mx).exp()).collect();
         let z: f32 = e.iter().sum();
@@ -961,7 +977,7 @@ impl Model {
             dbg(&format!("inject-{i}"), &w);
             let (x, w) = self.hc_mix(&res, &l.hc_ffn, true);
             dbg(&format!("hc_mixed_ffn-{i}"), &x);
-            let y = self.moe(l, &x, i);
+            let y = self.moe(l, &x, i, pos);
             dbg(&format!("ffn_out-{i}"), &y);
             self.hc_combine(&mut res, &y, &w);
             dbg(&format!("l_last-{i}"), &res);

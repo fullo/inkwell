@@ -1,0 +1,41 @@
+layer  0  gap cpu 0.053352 gpu 0.053351  max|dlogit| of the top 9 0.000001
+layer  1  gap cpu 0.046810 gpu 0.046809  max|dlogit| of the top 9 0.000001
+layer  2  gap cpu 0.200179 gpu 0.200179  max|dlogit| of the top 9 0.000002
+layer  3  gap cpu 0.030917 gpu 0.030962  max|dlogit| of the top 9 0.000160
+layer  4  gap cpu 0.023272 gpu 0.023271  max|dlogit| of the top 9 0.000028
+layer  5  gap cpu 0.009338 gpu 0.009328  max|dlogit| of the top 9 0.000040
+layer  6  gap cpu 0.113729 gpu 0.113738  max|dlogit| of the top 9 0.000033
+layer  7  gap cpu 0.037597 gpu 0.037574  max|dlogit| of the top 9 0.000083
+layer  8  gap cpu 0.039689 gpu 0.039731  max|dlogit| of the top 9 0.000062
+layer  9  gap cpu 0.015800 gpu 0.015790  max|dlogit| of the top 9 0.000042
+layer 10  gap cpu 0.030759 gpu 0.030760  max|dlogit| of the top 9 0.000013
+layer 11  gap cpu 0.001295 gpu 0.001324  max|dlogit| of the top 9 0.000061
+layer 12  gap cpu 0.036760 gpu 0.036792  max|dlogit| of the top 9 0.000085
+layer 13  gap cpu 0.035548 gpu 0.035544  max|dlogit| of the top 9 0.000030
+layer 14  gap cpu 0.040529 gpu 0.040540  max|dlogit| of the top 9 0.000078
+layer 15  gap cpu 0.086325 gpu 0.086245  max|dlogit| of the top 9 0.000072
+layer 16  gap cpu 0.038873 gpu 0.038836  max|dlogit| of the top 9 0.000076
+layer 17  gap cpu 0.081849 gpu 0.081803  max|dlogit| of the top 9 0.000052
+layer 18  gap cpu 0.009846 gpu 0.009791  max|dlogit| of the top 9 0.000060
+layer 19  gap cpu 0.020937 gpu 0.020851  max|dlogit| of the top 9 0.000269
+layer 20  gap cpu 0.118293 gpu 0.118401  max|dlogit| of the top 9 0.000215
+layer 21  gap cpu 0.133612 gpu 0.133758  max|dlogit| of the top 9 0.000145
+layer 22  gap cpu 0.000149 gpu 0.000266  max|dlogit| of the top 9 0.000132
+layer 23  gap cpu 0.081182 gpu 0.081153  max|dlogit| of the top 9 0.000109
+layer 24  gap cpu 0.000013 gpu 0.000051  max|dlogit| of the top 9 0.000180  <-- top-8 differs: cpu [134] gpu [72]
+layer 25  gap cpu 0.019321 gpu 0.001462  max|dlogit| of the top 9 0.041061  <-- top-8 differs: cpu [160] gpu [16]
+layer 26  gap cpu 0.075076 gpu 0.029669  max|dlogit| of the top 9 0.056069
+layer 27  gap cpu 0.004088 gpu 0.000913  max|dlogit| of the top 9 0.103233  <-- top-8 differs: cpu [10] gpu [24]
+layer 28  gap cpu 0.021008 gpu 0.033154  max|dlogit| of the top 9 0.071258
+layer 29  gap cpu 0.046308 gpu 0.015819  max|dlogit| of the top 9 0.169452
+layer 30  gap cpu 0.054703 gpu 0.007895  max|dlogit| of the top 9 0.042830  <-- top-8 differs: cpu [138] gpu [60]
+layer 31  gap cpu 0.004531 gpu 0.006364  max|dlogit| of the top 9 0.045952  <-- top-8 differs: cpu [20] gpu [179]
+layer 32  gap cpu 0.002882 gpu 0.059845  max|dlogit| of the top 9 0.113982  <-- top-8 differs: cpu [0] gpu [126]
+layer 33  gap cpu 0.002750 gpu 0.001866  max|dlogit| of the top 9 0.049265  <-- top-8 differs: cpu [25] gpu [192]
+layer 34  gap cpu 0.044793 gpu 0.000803  max|dlogit| of the top 9 0.121871
+layer 35  gap cpu 0.017975 gpu 0.030619  max|dlogit| of the top 9 0.072579
+layer 36  gap cpu 0.001157 gpu 0.011808  max|dlogit| of the top 9 0.089693
+layer 37  gap cpu 0.000207 gpu 0.006013  max|dlogit| of the top 9 0.020049  <-- top-8 differs: cpu [95, 164] gpu [111, 213]
+layer 38  gap cpu 0.030215 gpu 0.013677  max|dlogit| of the top 9 0.029252
+layer 39  gap cpu 0.019110 gpu 0.002233  max|dlogit| of the top 9 0.069378
+first layer with a different top-8: 24

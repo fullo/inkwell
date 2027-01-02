@@ -1341,6 +1341,12 @@ impl<'m> Engine<'m> {
         let (d, k) = (c.n_embd, c.n_expert_used);
         let ff = l.gate_exps.rows;
         self.mv(&l.router, b.x, b.rl)?;
+        if self.no_graph && std::env::var_os("INKWELL_Q4_ROUTER_AT").is_some() {
+            self.stream.synchronize()?;
+            let mut rl = vec![0f32; c.n_expert];
+            unsafe { result::memcpy_dtoh_sync(&mut rl, b.rl) }?;
+            crate::qwen4::router_at("gpu", il, self.pos, &rl, k);
+        }
         self.launch("q4_topk", 1, c.n_expert as u32, 0, &[A::P(b.rl), A::I(c.n_expert as i32), A::I(k as i32), A::P(b.ids), A::P(b.wts)])?;
         if self.counts != 0 {
             self.launch("q4_count", 1, 32, 0, &[A::P(b.ids), A::I(k as i32), A::I(il as i32), A::I(c.n_expert as i32), A::P(self.counts)])?;
