@@ -1,0 +1,14 @@
+Fatto. Aggiunto a `calc.py`:
+
+```python
+def prodotto(a, b):
+    return a * b
+```
+
+Output del comando:
+
+```
+5 20
+```
+
+(`calc.somma(2,3)` → 5, `calc.prodotto(4,5)` → 20)

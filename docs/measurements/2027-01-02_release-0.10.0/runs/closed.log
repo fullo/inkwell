@@ -1,0 +1,8 @@
+{"tag": "closed-warm", "kind": "short", "prompt_tokens": 1127, "cached": 0, "completion_tokens": 174, "prompt_tps": 1636.2465636281408, "gen_tps": 76.26984692641722, "wall_s": 32.84, "warmup": true}
+{"tag": "closed-short0", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 195, "prompt_tps": 1612.5732680812994, "gen_tps": 76.35835044347755, "wall_s": 3.26}
+{"tag": "closed-short1", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 256, "prompt_tps": 1607.6130167627862, "gen_tps": 75.852406979097, "wall_s": 4.08}
+{"tag": "closed-short2", "kind": "short", "prompt_tokens": 1128, "cached": 0, "completion_tokens": 202, "prompt_tps": 1636.2841958736628, "gen_tps": 76.20008149636439, "wall_s": 3.34}
+{"tag": "closed-long0", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 188, "prompt_tps": 1831.6126625040408, "gen_tps": 73.02195090338057, "wall_s": 12.42}
+{"tag": "closed-long1", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 251, "prompt_tps": 1839.9550476135964, "gen_tps": 72.85977248534581, "wall_s": 14.59}
+{"tag": "closed-long2", "kind": "long", "prompt_tokens": 17976, "cached": 0, "completion_tokens": 200, "prompt_tps": 1836.9655658781317, "gen_tps": 72.83350370303742, "wall_s": 13.98}
+SUMMARY {"state": "closed", "short": {"prompt_tps": 1612.5732680812994, "gen_tps": 76.20008149636439, "prompt_tokens": 1128, "completion_tokens": [195, 256, 202]}, "long": {"prompt_tps": 1836.9655658781317, "gen_tps": 72.85977248534581, "prompt_tokens": 17976, "completion_tokens": [188, 251, 200]}}
