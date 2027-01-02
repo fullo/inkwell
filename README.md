@@ -35,9 +35,9 @@ the disk cache smaller ([numbers below](#long-context-kv-cache-compression-and-t
 every run; the speeds of 0.8.1 were measured again with 0.8.2 code and stay within 0.5% in prompt reading
 (32K tokens, 8-bit memory: precise 1,315 → 1,311 tokens/s, fast 1,887 → 1,886;
 [data](docs/measurements/2026-12-21_splitk/results.md), [control](docs/measurements/2026-12-21_release-0.8.2/results.md)), so the 0.8.1 numbers stay. **0.9.0** does not change
-the engine (weights, kernels, defaults) and has no speed measurements of its own: every number here is the one of the versions named above. **0.10.0** adds the engines of [Qwen4 and Mistral 5 Nano](#other-models-qwen4-and-mistral-5-nano) and is meant to leave
-Inkling's unchanged: at each step of that work Inkling's `logprobs` were byte for byte those of the step before
-([for example](docs/measurements/2026-12-28_qwen4-determinism/README.md)), so the Inkling numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
+the engine (weights, kernels, defaults) and has no speed measurements of its own: every number here is the one of the versions named above. **0.10.0** adds the engines of [Qwen4 and Mistral 5 Nano](#other-models-qwen4-and-mistral-5-nano) and leaves
+Inkling's unchanged: `gpu-check`, `pcheck` and `logprobs` of Inkling give byte for byte the output of the 0.9.0
+release binary ([data](docs/measurements/2027-01-02_inkling-010/README.md)), so the Inkling numbers stay. Numbers of older Inkwell versions are only in the [changelog](CHANGELOG.md)
 and in [the history](docs/history.md).
 
 **On a Mac.** Since 0.7.1 Inkwell has an engine for Macs with Apple chips (Metal). The Mac numbers were measured with
@@ -720,8 +720,23 @@ it and partial refusals 4 → 0; the reasoning needs a budget of about 4,096 tok
 ([data](docs/measurements/2026-12-29_nano-server/lora.md)).
 
 **Other GGUF files.** On 28 December Unsloth published new "Dynamic 3.5" files of Qwen4; `UD-IQ4_XS` did not
-change. The CUDA engine of 0.10.0 also loads the IQ3_XXS and IQ3_S weights of `UD-IQ3_XXS` and `UD-Q3_K_XL`, but
-these kernels have not run on a GPU yet: their numbers will come with a later measurement.
+change, and the second part (11.5 GB) is the same file in every folder. The CUDA engine of 0.10.0 also loads
+`UD-Q3_K_XL` (19.4 GB, experts partly IQ3_S) and `UD-Q4_K_XL` (25.1 GB). Measured on the PC on 2 January 2027 with
+the 0.10.0 code ([data](docs/measurements/2027-01-02_qwen4-ud35/README.md)):
+
+| | `UD-IQ4_XS` | `UD-Q3_K_XL` | `UD-Q4_K_XL` |
+|---|---|---|---|
+| GPU against the CPU reference, mean KLD, 387 tokens | 0.000976 | 0.000555 | 0.000112 |
+| perplexity, 387 tokens / NLL from 2052 of 2,300 tokens | 4.073 / 0.8841 | 4.165 / 0.9025 | 4.180 / 0.8666 |
+| generation, 128 tokens (3 runs) | 58.5-59.1 tok/s | 61.4-62.2 tok/s | 54.8-55.0 tok/s |
+| prompt reading, 2,300 tokens | 435-441 tok/s | 475-483 tok/s | 352-353 tok/s |
+| experts in system memory / lowest free system RAM during the run | 5.55 / 11.6 GiB | 4.67 / 13.4 GiB | 9.98 / 2.9 GiB |
+
+On the 93-token check `UD-Q3_K_XL` departs from the CPU at one position (mean KLD 0.0013): there the router of
+layer 24 has two experts 0.000013 apart, and the GPU and the CPU keep different ones; up to that position the two
+agree exactly, so the IQ3_S kernels compute what the CPU does
+([data](docs/measurements/2027-01-02_qwen4-ud35/README.md)). `UD-Q4_K_XL` leaves under 3 GiB of RAM free on a
+48 GB PC. `UD-IQ3_XXS` on CUDA has not been measured.
 
 ## Modes: precise, fast and ultra-fast
 
@@ -1338,7 +1353,7 @@ tried, adopted or set aside is in [What we tried from llama.cpp](docs/history.md
   models up to 32K tokens; the binary is not signed by Apple.
 - The ultra-fast mode is meant for 12 GB cards but has not been tested on one.
 - Qwen4 and Mistral 5 Nano: no console telemetry, no named sessions, no `inkwell chat`; the Nano runs on CUDA only;
-  the IQ3_XXS/IQ3_S kernels of the CUDA engine (for Unsloth's newer Qwen4 files) have not run on a GPU yet.
+  Qwen4 `UD-IQ3_XXS` on CUDA was not measured.
 
 ## Acknowledgements
 
