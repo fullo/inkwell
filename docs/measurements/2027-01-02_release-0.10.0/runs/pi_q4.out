@@ -1,0 +1,10 @@
+Done. Added the function to `calc.py`:
+
+```python
+def prodotto(a, b):
+    return a * b
+```
+
+The command output: **`5 20`**
+
+The `prodotto(a, b)` function has been added to `calc.py`, and the command output is `5 20` (`somma(2,3) = 5`, `prodotto(4,5) = 20`).

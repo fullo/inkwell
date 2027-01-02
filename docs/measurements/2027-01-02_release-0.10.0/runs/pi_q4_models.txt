@@ -1,0 +1,2 @@
+provider  model          context  max-out  thinking  images
+inkwell   qwen4-35b-a3b  32.8K    16.4K    yes       no    

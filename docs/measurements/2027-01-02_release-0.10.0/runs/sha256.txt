@@ -1,0 +1,2 @@
+6caae32128da72f554b73c8529ab1a74e391b417236c4ff4dfc4053c6d55cc3f  inkwell-v0.10.0-x86_64-pc-windows-msvc.zip
+f0ff6d1886cf76367f4ae830ec857fb5393791da098ce24bd4bde81522749400 *F:/Claude-Data/F--GitHub-Inference/release-v0.10.0/x/inkwell-v0.10.0-x86_64-pc-windows-msvc/inkwell.exe

@@ -35,9 +35,9 @@ più piccoli i checkpoint della cache su disco ([numeri più sotto](#contesto-lu
 lettura del prompt dia gli stessi bit a ogni prova; le velocità della 0.8.1 sono state rimisurate con il codice della
 0.8.2 e restano entro lo 0,5% nella lettura del prompt (32K token, memoria a 8 bit: precisa 1.315 → 1.311 token/s,
 veloce 1.887 → 1.886; [dati](docs/measurements/2026-12-21_splitk/results.md), [controllo](docs/measurements/2026-12-21_release-0.8.2/results.md)), quindi i numeri della 0.8.1 restano. La **0.9.0** non
-cambia il motore (pesi, kernel, impostazioni predefinite) e non ha misure di velocità proprie: ogni numero qui è quello delle versioni indicate sopra. La **0.10.0** aggiunge i motori di [Qwen4 e Mistral 5 Nano](#altri-modelli-qwen4-e-mistral-5-nano) ed è
-fatta per lasciare invariato quello di Inkling: a ogni passo di quel lavoro i `logprobs` di Inkling sono rimasti
-identici byte per byte a quelli del passo precedente ([per esempio](docs/measurements/2026-12-28_qwen4-determinism/README.md)), quindi i numeri di Inkling restano. I numeri delle
+cambia il motore (pesi, kernel, impostazioni predefinite) e non ha misure di velocità proprie: ogni numero qui è quello delle versioni indicate sopra. La **0.10.0** aggiunge i motori di [Qwen4 e Mistral 5 Nano](#altri-modelli-qwen4-e-mistral-5-nano) e lascia
+invariato quello di Inkling: `gpu-check`, `pcheck` e `logprobs` di Inkling danno byte per byte l'uscita del
+binario della release 0.9.0 ([dati](docs/measurements/2027-01-02_inkling-010/README.md)), quindi i numeri di Inkling restano. I numeri delle
 versioni precedenti di Inkwell stanno solo nel [changelog](CHANGELOG.md) e nella [storia](docs/storia.md).
 
 **Su Mac.** Dalla 0.7.1 Inkwell ha un motore per i Mac con chip Apple (Metal). I numeri del Mac sono stati misurati
@@ -741,8 +741,23 @@ senza LoRA, e rifiuti parziali 4 → 0; su questi prompt il ragionamento ha biso
 ([dati](docs/measurements/2026-12-29_nano-server/lora.md)).
 
 **Altri file GGUF.** Il 28 dicembre Unsloth ha pubblicato nuovi file "Dynamic 3.5" di Qwen4; `UD-IQ4_XS` non è
-cambiato. Il motore CUDA della 0.10.0 carica anche i pesi IQ3_XXS e IQ3_S di `UD-IQ3_XXS` e `UD-Q3_K_XL`, ma questi
-kernel non sono ancora stati eseguiti su una GPU: i loro numeri arriveranno con una misura successiva.
+cambiato, e la seconda parte (11,5 GB) è lo stesso file in tutte le cartelle. Il motore CUDA della 0.10.0 carica
+anche `UD-Q3_K_XL` (19,4 GB, esperti in parte IQ3_S) e `UD-Q4_K_XL` (25,1 GB). Misurati sul PC il 2 gennaio 2027 con
+il codice della 0.10.0 ([dati](docs/measurements/2027-01-02_qwen4-ud35/README.md)):
+
+| | `UD-IQ4_XS` | `UD-Q3_K_XL` | `UD-Q4_K_XL` |
+|---|---|---|---|
+| GPU contro il riferimento CPU, KLD medio, 387 token | 0,000976 | 0,000555 | 0,000112 |
+| perplessità, 387 token / NLL da 2052 su 2.300 token | 4,073 / 0,8841 | 4,165 / 0,9025 | 4,180 / 0,8666 |
+| generazione, 128 token (3 esecuzioni) | 58,5-59,1 tok/s | 61,4-62,2 tok/s | 54,8-55,0 tok/s |
+| lettura del prompt, 2.300 token | 435-441 tok/s | 475-483 tok/s | 352-353 tok/s |
+| esperti nella memoria di sistema / RAM libera minima durante l'esecuzione | 5,55 / 11,6 GiB | 4,67 / 13,4 GiB | 9,98 / 2,9 GiB |
+
+Nel controllo da 93 token `UD-Q3_K_XL` si allontana dalla CPU in una sola posizione (KLD medio 0,0013): lì il router
+del layer 24 ha due esperti distanti 0,000013, e GPU e CPU ne tengono uno diverso; fino a quella posizione i due
+coincidono, quindi i kernel IQ3_S calcolano quello che calcola la CPU
+([dati](docs/measurements/2027-01-02_qwen4-ud35/README.md)). `UD-Q4_K_XL` lascia meno di 3 GiB di RAM liberi su
+un PC da 48 GB. `UD-IQ3_XXS` su CUDA non è stato misurato.
 
 ## Modalità precisa, veloce e ultra-veloce
 
@@ -1377,8 +1392,7 @@ sono state provate, adottate o lasciate da parte è in
   veloce e ultra-veloce fino a 32K token; l'eseguibile non è firmato da Apple.
 - La modalità ultra-veloce è pensata per le schede da 12 GB ma non è stata provata su una di queste.
 - Qwen4 e Mistral 5 Nano: niente telemetria nella console, niente sessioni con nome, niente `inkwell chat`; il Nano
-  gira solo su CUDA; i kernel IQ3_XXS/IQ3_S del motore CUDA (per i file più nuovi di Qwen4 di Unsloth) non sono ancora
-  stati eseguiti su una GPU.
+  gira solo su CUDA; Qwen4 `UD-IQ3_XXS` su CUDA non è stato misurato.
 
 ## Ringraziamenti
 
