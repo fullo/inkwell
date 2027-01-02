@@ -22,13 +22,13 @@ never entered.
 
 ## Result
 
-| file, position | first layer with a different top-8 | 8th − 9th logit there (CPU / GPU) | swap (CPU → GPU) | largest CPU–GPU router logit difference in the layers before |
+| file, position | first layer with a different top-8 | 8th − 9th logit there (CPU / GPU) | swap (CPU → GPU) | largest CPU–GPU difference among the top-9 router logits, layers before it |
 |---|---|---|---|---|
-| UD-Q3_K_XL, 39 | 24 | 0.000013 / 0.000051 | expert 134 → 72 | ≤ 0.00018 |
-| UD-IQ4_XS, 69 | 33 | 0.000002 / 0.000045 | expert 147 → 154 | ≤ 0.00007 |
+| UD-Q3_K_XL, 39 | 24 | 0.000013 / 0.000051 | expert 134 → 72 | 0.00027 |
+| UD-IQ4_XS, 69 | 33 | 0.000002 / 0.000045 | expert 147 → 154 | 0.00014 |
 
 At layer 24 the CPU puts expert 134 at −4.407644 and 72 at −4.407657; the GPU puts 72 at −4.407579 and 134 at
-−4.407630. The two engines' logits differ by at most 0.00018, which is the usual float noise of a different
+−4.407630. Among the top-9 logits of layers 0-24 the two engines differ by at most 0.00027, which is the usual float noise of a different
 summation order. That is enough to swap two experts whose logits are 0.000013 apart. After the first swap, the
 layers further down differ by more (UD-Q3_K_XL at position 39: top-8 differs in 8 of the 17 layers from 24 to 40),
 and the effect persists in the recurrent and KV state, which is why the KLD does not return to zero after that
